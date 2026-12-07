@@ -1580,8 +1580,9 @@ void Game::update(float dt)
         applySettings();
         saveSettings();
     }
-    // Mode jury (soutenance) : tous les niveaux ouverts pour la session, la sauvegarde n'est pas touchee
-    if (IsKeyPressed(KEY_F9)) {
+    // Mode jury (soutenance) : tous les niveaux ouverts pour la session, la sauvegarde n'est pas touchee.
+    // Ignore tant qu'une transition attend : un niveau verrouille choisi en jury serait sinon sauvegarde
+    if (IsKeyPressed(KEY_F9) && !transit.waiting()) {
         juryMode = !juryMode;
         TraceLog(LOG_INFO, "GAME mode jury %s", juryMode ? "active" : "coupe");
         if (state == GameState::MainMenu || state == GameState::LevelSelect) {
