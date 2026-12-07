@@ -52,7 +52,7 @@ CMakeLists.txt
 assets/            modèles .glb, textures, sons, police (Tâche 3)
 src/
   main.cpp         boucle principale (Tâche 1)
-  core/            contract.hpp, World, états de jeu (Tâche 1)
+  core/            contract.hpp, game.cpp : états de jeu, caméra, planificateur de glitchs (Tâche 1)
   player/          lutin, mouvement, collisions (Tâche 1)
   level/           niveau de l'atelier (Tâche 1)
   glitches/        un fichier par glitch, registry (Tâche 2)
@@ -71,18 +71,41 @@ Fichier `src/core/contract.hpp`, propriété de la Tâche 1, figé après la pre
 
 // 3D, conventions raylib : Y vers le haut, 1 unite = 1 metre
 struct Vec3 { float x = 0, y = 0, z = 0; };
-struct Entity { Vec3 pos, vel, size; bool solid = true; bool visible = true; int model = 0; };
+
+// Ce qu'est une entite : decide des collisions et des interactions
+enum class Kind {
+    Floor,      // sol et plafond : toujours solides, meme en noclip
+    Wall,       // murs, etageres, etablis : traversables en noclip
+    Gift,       // cadeau a ramasser (non solide)
+    Chimney,    // zone de livraison (non solide)
+    Reindeer,   // renne : solide, sert de plateforme
+};
+
+// pos = centre de la boite, size = dimensions completes
+struct Entity {
+    Vec3 pos, vel, size;
+    Kind kind = Kind::Wall;
+    bool solid = true;
+    bool visible = true;
+    int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
+};
+
+// Identifiants de sons pour playSfx()
+enum Sfx { SFX_JUMP, SFX_PICKUP, SFX_DELIVER, SFX_GLITCH, SFX_CRASH, SFX_WIN, SFX_COUNT };
 
 struct World {
     Entity player;
-    std::vector<Entity> entities;   // murs, cadeaux, rennes
+    std::vector<Entity> entities;   // niveau, cadeaux, cheminees, rennes
     float gravity = 20.f;           // m/s^2, positif = vers le bas (vel.y -= gravity * dt)
-    float stability = 0.f;          // 0 a 1, monte quand on livre
+    float stability = 0.f;          // 0 a 1, monte quand on livre ; 1 = boss
     float timeLeft = 120.f;         // compte a rebours avant crash total
     bool noclip = false;            // glitch clipping
     bool texturesVisible = true;    // glitch textures
+    bool carryingGift = false;      // le lutin porte un cadeau
+    std::vector<const char*> activeGlitches;   // noms des glitchs actifs (pour le HUD)
 };
 
+// Duree et frequence des glitchs : gerees par le moteur (src/core/game.cpp)
 class Glitch {
 public:
     virtual ~Glitch() = default;
@@ -106,10 +129,10 @@ La Tâche 1 appelle tout depuis `main.cpp`. Chaque module livre un stub vide dè
 
 ## Cycle de vie d'un glitch
 
-1. Toutes les 20 secondes, le moteur prend un glitch dans `makeGlitches()`.
+1. Toutes les 20 secondes, le moteur prend au hasard un glitch de `makeGlitches()` qui n'est pas déjà actif. Il reste actif 30 secondes : deux glitchs se chevauchent donc souvent. Ces durées sont des constantes en haut de `src/core/game.cpp`, gérées par le moteur et non par le glitch.
 2. `start(world)` modifie l'état du monde.
 3. `update(world, dt)` est appelé à chaque frame, `draw(world)` pour les effets visuels (en 3D, entre `BeginMode3D` et `EndMode3D`).
-4. À la fin de sa durée, `stop(world)` restaure exactement l'état d'origine.
+4. À la fin de sa durée, `stop(world)` annule exactement ce que `start` a fait. Le moteur tient à jour `world.activeGlitches` (noms affichables par le HUD).
 
 Règles : un glitch ne connaît jamais les autres, ses constantes (durée, intensité) sont en haut de son fichier, et `start`/`stop` sont symétriques.
 
@@ -118,10 +141,20 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 ## 3D
 
 - Repère raylib : Y vers le haut, 1 unité = 1 mètre.
-- Ordre de rendu par frame : `BeginMode3D` → niveau, entités, `glitch->draw()`, `bossDraw()` → `EndMode3D` → `drawHUD()` en 2D.
+- Ordre de rendu par frame : `BeginMode3D` → niveau, lutin, `glitch->draw()` → `EndMode3D` → `bossDraw()` puis `drawHUD()` en 2D.
 - Modèles : `.glb` (glTF binaire : maillage, textures et animations dans un seul fichier) dans `assets/models/`. Moins de 2 Mo et quelques milliers de triangles par modèle. Textures PNG 1024 px max dans `assets/textures/`.
 - Chargement une seule fois au démarrage, avec repli : cube magenta si le modèle manque, jamais de crash.
 - Animations : `LoadModelAnimations` + `UpdateModelAnimation`, dans le même `.glb` que le modèle.
+
+## Moteur (Tâche 1)
+
+- **États** (`src/core/game.cpp`) : Titre → Partie → Boss → Victoire, ou Défaite quand le chrono atteint 0. Entrée lance ou relance. Les glitchs sont tous arrêtés en fin de partie et à l'entrée du boss.
+- **Partie** : 120 s. Chaque cadeau livré dans une cheminée ajoute 0,2 de stabilité (5 livraisons) ; à 1, le boss démarre. Après chaque livraison, un nouveau cadeau réapparaît sur la pile de départ : on ne peut jamais être bloqué faute de cadeau.
+- **Guidage** : l'écran titre explique le but. En partie, une barre en bas affiche l'objectif courant et le compteur de cadeaux, des flèches jaunes montrent les cadeaux (flèches rouges et colonne de lumière vers les cheminées quand on porte un cadeau), et « [E] Ramasser / Livrer » s'affiche quand l'action est possible.
+- **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
+- **Gravité** : le saut part toujours à l'opposé de la gravité et sa hauteur ne dépend pas de son intensité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
+- **Atelier** (`src/level/level.cpp`) : pièce de 30 × 20 × 8 m avec un établi, des caisses, un escalier de caisses (marches de 1 m max) qui mène à une étagère haute, une réserve fermée sans porte (cadeaux bonus accessibles en noclip) et trois cheminées en brique, solides : au sol (facile), sur l'étagère (par l'escalier), au plafond (gravité inversée). Chaque cheminée est un corps `Wall` invisible (collision) et une zone `Chimney` de même taille (dessin, livraison).
+- **Touches de debug** (en partie) : F1 déclenche un glitch, F2 inverse la gravité, F3 active le noclip, F4 ajoute 0,2 de stabilité.
 
 ## Conventions
 

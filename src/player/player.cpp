@@ -1,0 +1,158 @@
+#include "player/player.hpp"
+#include "ui/ui.hpp"
+#include "level/level.hpp"
+#include "raylib.h"
+#include <cmath>
+
+namespace {
+// --- Reglages du lutin ---
+constexpr float kSpeed = 6.f;          // m/s
+constexpr float kJumpHeight = 1.4f;    // m, quelle que soit l'intensite de la gravite
+constexpr float kMaxFall = 30.f;       // m/s
+constexpr float kPickupRange = 1.5f;   // m
+constexpr float kEps = 0.001f;
+
+bool grounded = false;
+float facing = 0.f;   // pour dessiner l'orientation du lutin
+
+bool overlaps(const Entity& a, const Entity& b)
+{
+    return std::fabs(a.pos.x - b.pos.x) * 2 < a.size.x + b.size.x
+        && std::fabs(a.pos.y - b.pos.y) * 2 < a.size.y + b.size.y
+        && std::fabs(a.pos.z - b.pos.z) * 2 < a.size.z + b.size.z;
+}
+
+bool blocks(const World& w, const Entity& e)
+{
+    if (!e.solid) return false;
+    if (e.kind == Kind::Wall) return !w.noclip;
+    return true;   // sol, plafond, rennes : toujours solides
+}
+
+// Deplace sur un axe puis repousse hors des solides. axis : 0 = x, 1 = y, 2 = z
+void moveAxis(World& w, int axis, float delta)
+{
+    Entity& p = w.player;
+    float* pp = axis == 0 ? &p.pos.x : axis == 1 ? &p.pos.y : &p.pos.z;
+    *pp += delta;
+    for (const Entity& e : w.entities) {
+        if (!blocks(w, e) || !overlaps(p, e)) continue;
+        float ep = axis == 0 ? e.pos.x : axis == 1 ? e.pos.y : e.pos.z;
+        float half = ((axis == 0 ? e.size.x + p.size.x : axis == 1 ? e.size.y + p.size.y : e.size.z + p.size.z)) / 2;
+        bool before = *pp < ep;
+        *pp = before ? ep - half - kEps : ep + half + kEps;
+        if (axis == 1) {
+            // Au sol si l'obstacle est du cote de la gravite
+            bool obstacleBelow = !before;
+            if ((w.gravity >= 0) == obstacleBelow) grounded = true;
+            p.vel.y = 0;
+        }
+    }
+}
+
+// Index du cadeau a portee, ou -1
+int giftInReach(const World& w)
+{
+    const Entity& p = w.player;
+    for (size_t i = 0; i < w.entities.size(); ++i) {
+        const Entity& e = w.entities[i];
+        if (e.kind != Kind::Gift || !e.visible) continue;
+        float dx = e.pos.x - p.pos.x, dy = e.pos.y - p.pos.y, dz = e.pos.z - p.pos.z;
+        if (dx * dx + dy * dy + dz * dz <= kPickupRange * kPickupRange) return (int)i;
+    }
+    return -1;
+}
+
+bool chimneyInReach(const World& w)
+{
+    Entity reach = w.player;   // zone d'interaction un peu plus large que le lutin
+    reach.size = { reach.size.x + 1.f, reach.size.y + 1.f, reach.size.z + 1.f };
+    for (const Entity& e : w.entities)
+        if (e.kind == Kind::Chimney && overlaps(reach, e)) return true;
+    return false;
+}
+
+void interact(World& w)
+{
+    if (!w.carryingGift) {
+        int i = giftInReach(w);
+        if (i < 0) return;
+        w.entities.erase(w.entities.begin() + i);
+        w.carryingGift = true;
+        playSfx(SFX_PICKUP);
+        return;
+    }
+    if (chimneyInReach(w)) {
+        w.carryingGift = false;
+        w.stability += kStabilityPerGift;
+        if (w.stability > 1.f) w.stability = 1.f;
+        playSfx(SFX_DELIVER);
+        spawnGiftAtPile(w);
+    }
+}
+}
+
+bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
+bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w); }
+
+void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
+{
+    Entity& p = w.player;
+
+    // Entrees : ZQSD sur AZERTY = WASD (touches physiques), ou fleches
+    float fwd = 0, side = 0;
+    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) fwd += 1;
+    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) fwd -= 1;
+    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) side += 1;
+    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) side -= 1;
+    if (mirrored) side = -side;
+
+    Vec3 forward = { std::sin(camYaw), 0, std::cos(camYaw) };
+    Vec3 right = { -std::cos(camYaw), 0, std::sin(camYaw) };
+    float mx = forward.x * fwd + right.x * side;
+    float mz = forward.z * fwd + right.z * side;
+    float len = std::sqrt(mx * mx + mz * mz);
+    if (len > 0) {
+        mx /= len; mz /= len;
+        facing = std::atan2(mx, mz);
+    }
+    p.vel.x = mx * kSpeed;
+    p.vel.z = mz * kSpeed;
+
+    // Gravite et saut (le saut part toujours a l'oppose de la gravite)
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    if (grounded && IsKeyPressed(KEY_SPACE)) {
+        p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight);
+        playSfx(SFX_JUMP);
+    }
+    p.vel.y -= w.gravity * dt;
+    if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
+    if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
+
+    grounded = false;
+    moveAxis(w, 0, p.vel.x * dt);
+    moveAxis(w, 2, p.vel.z * dt);
+    moveAxis(w, 1, p.vel.y * dt);
+
+    // Filet de securite : sorti du monde, retour au depart
+    if (p.pos.y < -20.f || p.pos.y > 30.f || std::fabs(p.pos.x) > 40.f || std::fabs(p.pos.z) > 40.f) {
+        p.pos = { -10.f, 0.6f, 2.f };
+        p.vel = {};
+    }
+
+    if (IsKeyPressed(KEY_E)) interact(w);
+}
+
+void drawPlayer(const World& w)
+{
+    const Entity& p = w.player;
+    Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    if (w.texturesVisible) DrawCube(c, p.size.x, p.size.y, p.size.z, RED);
+    DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
+    // Bonnet (cote "haut", qui suit la gravite) et nez (direction)
+    DrawCube({ c.x, c.y + up * (p.size.y / 2 + 0.15f), c.z }, 0.4f, 0.3f, 0.4f, GREEN);
+    DrawSphere({ c.x + std::sin(facing) * 0.35f, c.y + up * 0.3f, c.z + std::cos(facing) * 0.35f }, 0.08f, ORANGE);
+    if (w.carryingGift)
+        DrawCube({ c.x, c.y + up * (p.size.y / 2 + 0.6f), c.z }, 0.5f, 0.5f, 0.5f, LIME);
+}

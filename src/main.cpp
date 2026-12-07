@@ -1,8 +1,6 @@
 #include "raylib.h"
-#include "core/contract.hpp"
-#include "glitches/registry.hpp"
+#include "core/game.hpp"
 #include "ui/ui.hpp"
-#include "boss/boss.hpp"
 
 int main()
 {
@@ -11,43 +9,18 @@ int main()
     if (!DirectoryExists("assets"))
         ChangeDirectory(GetApplicationDirectory());
 
-    SetConfigFlags(FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE);
+    SetConfigFlags(FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1280, 720, "Merry Crash Mass");
     InitAudioDevice();
     SetTargetFPS(60);
     loadAssets();
 
-    World world;
-    world.player.pos = { 0.f, 0.5f, 0.f };
-    world.player.size = { 0.6f, 1.f, 0.6f };
-    auto glitches = makeGlitches();
-
-    Camera3D camera{};
-    camera.position = { 6.f, 6.f, 8.f };
-    camera.target = { 0.f, 0.5f, 0.f };
-    camera.up = { 0.f, 1.f, 0.f };
-    camera.fovy = 50.f;
-    camera.projection = CAMERA_PERSPECTIVE;
-
-    while (!WindowShouldClose()) {
-        float dt = GetFrameTime();
-        world.timeLeft -= dt;
-        if (world.timeLeft < 0.f) world.timeLeft = 0.f;
-
-        BeginDrawing();
-        ClearBackground({ 20, 24, 40, 255 });
-
-        BeginMode3D(camera);
-        DrawGrid(20, 1.f);
-        const Entity& p = world.player;
-        DrawCube({ p.pos.x, p.pos.y, p.pos.z }, p.size.x, p.size.y, p.size.z, RED);
-        for (auto& g : glitches) g->draw(world);
-        bossDraw(world);
-        EndMode3D();
-
-        DrawText("Merry Crash Mass", 10, GetScreenHeight() - 40, 30, RAYWHITE);
-        drawHUD(world);
-        EndDrawing();
+    {
+        Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
+        while (!WindowShouldClose()) {
+            game.update(GetFrameTime());
+            game.draw();
+        }
     }
 
     unloadAssets();

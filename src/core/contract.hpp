@@ -4,18 +4,41 @@
 
 // 3D, conventions raylib : Y vers le haut, 1 unite = 1 metre
 struct Vec3 { float x = 0, y = 0, z = 0; };
-struct Entity { Vec3 pos, vel, size; bool solid = true; bool visible = true; int model = 0; };
+
+// Ce qu'est une entite : decide des collisions et des interactions
+enum class Kind {
+    Floor,      // sol et plafond : toujours solides, meme en noclip
+    Wall,       // murs, etageres, etablis : traversables en noclip
+    Gift,       // cadeau a ramasser (non solide)
+    Chimney,    // zone de livraison (non solide)
+    Reindeer,   // renne : solide, sert de plateforme
+};
+
+// pos = centre de la boite, size = dimensions completes
+struct Entity {
+    Vec3 pos, vel, size;
+    Kind kind = Kind::Wall;
+    bool solid = true;
+    bool visible = true;
+    int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
+};
+
+// Identifiants de sons pour playSfx()
+enum Sfx { SFX_JUMP, SFX_PICKUP, SFX_DELIVER, SFX_GLITCH, SFX_CRASH, SFX_WIN, SFX_COUNT };
 
 struct World {
     Entity player;
-    std::vector<Entity> entities;   // murs, cadeaux, rennes
+    std::vector<Entity> entities;   // niveau, cadeaux, cheminees, rennes
     float gravity = 20.f;           // m/s^2, positif = vers le bas (vel.y -= gravity * dt)
-    float stability = 0.f;          // 0 a 1, monte quand on livre
+    float stability = 0.f;          // 0 a 1, monte quand on livre ; 1 = boss
     float timeLeft = 120.f;         // compte a rebours avant crash total
     bool noclip = false;            // glitch clipping
     bool texturesVisible = true;    // glitch textures
+    bool carryingGift = false;      // le lutin porte un cadeau
+    std::vector<const char*> activeGlitches;   // noms des glitchs actifs (pour le HUD)
 };
 
+// Duree et frequence des glitchs : gerees par le moteur (src/core/game.cpp)
 class Glitch {
 public:
     virtual ~Glitch() = default;
