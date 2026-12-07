@@ -109,6 +109,7 @@ int Game::bugsAvailable() const
 void Game::startLevel(int index)
 {
     stopAllGlitches();
+    glitches = makeGlitches();   // etat interne des glitchs remis a zero (historique du rollback...)
     level = index;
     world = World{};
     world.stability = (float)index / levelCount();
@@ -153,16 +154,28 @@ void Game::toggleGlitch(size_t index)
 {
     if ((int)index >= bugsAvailable()) return;   // bug pas encore debloque
     Glitch* g = glitches[index].get();
+    if (g->instant()) {
+        g->start(world);
+        g->stop(world);
+        unstickPlayer(world);
+        playSfx(SFX_GLITCH);
+        TraceLog(LOG_INFO, "GLITCH instant : %s", g->name());
+        return;
+    }
     auto it = std::find(active.begin(), active.end(), g);
     bool wasStuck = playerStuck(world);
     if (it != active.end()) {
         g->stop(world);
-        if (!wasStuck && playerStuck(world)) {
-            // Couper ce bug coincerait le lutin dans un solide (clipping au milieu d'un mur) : refuse
-            g->start(world);
-            showBanner("ACCESS DENIED", TextFormat("%s ne se coupe pas dans un mur : sors d'abord", g->name()));
-            playSfx(SFX_CRASH);
-            return;
+        if (playerStuck(world)) {
+            if (!wasStuck) {
+                // Couper ce bug coincerait le lutin dans un solide (clipping dans un mur, lutin qui
+                // regrandit sous un conduit) : refuse, il faut d'abord se degager
+                g->start(world);
+                showBanner("ACCESS DENIED", TextFormat("%s ne se coupe pas ici : sors d'abord", g->name()));
+                playSfx(SFX_CRASH);
+                return;
+            }
+            unstickPlayer(world);   // deja coince avant : on le sort
         }
         active.erase(it);
         auto& names = world.activeGlitches;
@@ -205,12 +218,15 @@ void Game::updateCamera(float dt)
     camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
     camPitch = std::clamp(camPitch, -0.2f, 1.2f);
 
+    // Camera rapprochee quand le lutin est miniature
+    float scale = std::clamp(world.player.size.y / 1.2f, 0.3f, 1.f);
+    float dist = kCamDistance * std::max(scale, 0.4f);
     const Vec3& p = world.player.pos;
-    Vector3 target = { p.x, p.y + camUp * kCamTargetHeight, p.z };
-    float horiz = std::cos(camPitch) * kCamDistance;
+    Vector3 target = { p.x, p.y + camUp * kCamTargetHeight * scale, p.z };
+    float horiz = std::cos(camPitch) * dist;
     Vector3 wanted = {
         target.x - std::sin(camYaw) * horiz,
-        target.y + camUp * std::sin(camPitch) * kCamDistance,
+        target.y + camUp * std::sin(camPitch) * dist,
         target.z - std::cos(camYaw) * horiz,
     };
     wanted = unoccluded(world, target, wanted);
@@ -250,7 +266,9 @@ void Game::updatePlaying(float dt)
 
     world.timeLeft -= dt;
     if (bannerTime > 0.f) bannerTime -= dt;
+    for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
+    updateMovers(world, dt);
     updatePlayer(world, dt, camYaw, camUp < 0);
     updateCamera(dt);
 
@@ -258,6 +276,10 @@ void Game::updatePlaying(float dt)
         respawnPlayer(world);
         playSfx(SFX_CRASH);
         showBanner("SEGMENTATION FAULT", "Tombe hors du niveau : retour au depart");
+    } else if (touchesHazard(world)) {
+        respawnPlayer(world);
+        playSfx(SFX_CRASH);
+        showBanner("KERNEL PANIC", "Ecrase par un piege : retour au depart");
     }
 
     int total = chimneyCount(world), done = chimneysDelivered(world);
@@ -443,7 +465,7 @@ void Game::drawControlsText(int y)
     const char* lines[] = {
         "ZQSD / fleches : se deplacer",   "Souris : camera",
         "Espace : sauter",                "E : ramasser / livrer",
-        "1 - 4 : activer / couper un bug","R : recommencer le niveau",
+        "1 - 8 : activer / couper un bug","R : recommencer le niveau",
         "Echap / P : pause",              "F11 : plein ecran",
     };
     int x0 = GetScreenWidth() / 2 - 300;
@@ -528,7 +550,7 @@ void Game::drawMenuScreen()
 void Game::drawGlitchPanel()
 {
     const int x = GetScreenWidth() - kPanelWidth - 10, y0 = 10;
-    const int rowH = 52;
+    const int rowH = 46;
     int h = 46 + rowH * (int)glitches.size() + 26;
     DrawRectangle(x, y0, kPanelWidth, h, { 0, 0, 30, 170 });
     DrawRectangleLines(x, y0, kPanelWidth, h, { 80, 140, 255, 200 });
@@ -548,9 +570,10 @@ void Game::drawGlitchPanel()
         if (on) DrawRectangle(x + 4, y - 4, kPanelWidth - 8, rowH - 4, { 120, 20, 20, 140 });
         DrawText(TextFormat("[%d] %s", i + 1, g->name()), x + 12, y, 18, c);
         DrawText(g->description(), x + 12, y + 22, 14, on ? RAYWHITE : GRAY);
-        DrawText(on ? "ON" : "OFF", x + kPanelWidth - 42, y, 18, on ? c : DARKGRAY);
+        const char* tag = g->instant() ? "INSTANT" : on ? "ON" : "OFF";
+        DrawText(tag, x + kPanelWidth - 12 - MeasureText(tag, 14), y + 2, 14, g->instant() ? GOLD : on ? c : DARKGRAY);
     }
-    DrawText(available > 0 ? "Touches 1-4 : activer / couper" : "Aucun bug... pour l'instant",
+    DrawText(available > 0 ? TextFormat("Touches 1-%d : activer / couper", (int)glitches.size()) : "Aucun bug... pour l'instant",
              x + 12, y0 + h - 22, 14, GRAY);
 }
 
@@ -594,6 +617,9 @@ void Game::draw()
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
     if (state == GameState::Playing) drawMarkers(world);
     for (Glitch* g : active) g->draw(world);
+    if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
+        for (int i = 0; i < bugsAvailable(); ++i)
+            if (glitches[i]->instant()) glitches[i]->draw(world);
     EndMode3D();
 
     switch (state) {
