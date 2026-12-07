@@ -19,7 +19,8 @@ struct Entity {
     Vec3 pos, vel, size;
     Kind kind = Kind::Wall;
     bool solid = true;
-    bool visible = true;
+    bool visible = true;        // false + solid = plateforme cachee (revelee par le glitch textures)
+    bool used = false;          // cheminee deja livree (une seule livraison par cheminee)
     int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
 };
 
@@ -43,6 +44,7 @@ class Glitch {
 public:
     virtual ~Glitch() = default;
     virtual const char* name() const = 0;
+    virtual const char* description() const { return ""; }   // ce que le joueur peut en faire (panneau des bugs)
     virtual void start(World&) = 0;
     virtual void update(World&, float dt) = 0;
     virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D

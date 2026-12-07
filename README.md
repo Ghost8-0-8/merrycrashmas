@@ -11,7 +11,7 @@ Le principe : on ne répare pas les bugs, on les utilise.
 - Gravité inversée : on marche au plafond pour atteindre la cheminée.
 - Clipping : on traverse les murs, cadeau en main.
 - Rennes dupliqués : ils servent de plateformes ou d'obstacles.
-- Textures qui disparaissent : on joue à l'aveugle.
+- Textures qui disparaissent : on joue à l'aveugle, mais les plateformes cachées apparaissent.
 
 La difficulté vient de la combinaison des glitchs.
 
@@ -19,7 +19,8 @@ La difficulté vient de la combinaison des glitchs.
 
 - Un seul niveau : l'atelier du Père Noël.
 - Un compte à rebours avant le crash total.
-- Une jauge de stabilité qui monte à chaque cadeau livré.
+- Une jauge de stabilité qui monte à chaque cadeau livré : 6 cheminées, une seule livraison par cheminée, il en faut 5. Deux sont accessibles normalement, les quatre autres demandent chacune un bug.
+- Un panneau à droite liste les bugs du serveur et ceux qui sont actifs.
 - Boss final : un écran bleu de Noël. Pour gagner, il faut provoquer volontairement le pire bug possible.
 
 ## Équipe et répartition

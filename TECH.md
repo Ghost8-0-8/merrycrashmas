@@ -86,7 +86,8 @@ struct Entity {
     Vec3 pos, vel, size;
     Kind kind = Kind::Wall;
     bool solid = true;
-    bool visible = true;
+    bool visible = true;        // false + solid = plateforme cachee (revelee par le glitch textures)
+    bool used = false;          // cheminee deja livree (une seule livraison par cheminee)
     int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
 };
 
@@ -110,6 +111,7 @@ class Glitch {
 public:
     virtual ~Glitch() = default;
     virtual const char* name() const = 0;
+    virtual const char* description() const { return ""; }   // ce que le joueur peut en faire (panneau des bugs)
     virtual void start(World&) = 0;
     virtual void update(World&, float dt) = 0;
     virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D
@@ -129,7 +131,7 @@ La Tâche 1 appelle tout depuis `main.cpp`. Chaque module livre un stub vide dè
 
 ## Cycle de vie d'un glitch
 
-1. Toutes les 20 secondes, le moteur prend au hasard un glitch de `makeGlitches()` qui n'est pas déjà actif. Il reste actif 30 secondes : deux glitchs se chevauchent donc souvent. Ces durées sont des constantes en haut de `src/core/game.cpp`, gérées par le moteur et non par le glitch.
+1. Toutes les 20 secondes, le moteur tire un glitch de `makeGlitches()` qui n'est pas déjà actif, sans remise : chaque glitch passe une fois avant qu'un glitch ne revienne. Il reste actif 30 secondes : deux glitchs se chevauchent donc souvent. Ces durées sont des constantes en haut de `src/core/game.cpp`, gérées par le moteur et non par le glitch.
 2. `start(world)` modifie l'état du monde.
 3. `update(world, dt)` est appelé à chaque frame, `draw(world)` pour les effets visuels (en 3D, entre `BeginMode3D` et `EndMode3D`).
 4. À la fin de sa durée, `stop(world)` annule exactement ce que `start` a fait. Le moteur tient à jour `world.activeGlitches` (noms affichables par le HUD).
@@ -149,12 +151,35 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 ## Moteur (Tâche 1)
 
 - **États** (`src/core/game.cpp`) : Titre → Partie → Boss → Victoire, ou Défaite quand le chrono atteint 0. Entrée lance ou relance. Les glitchs sont tous arrêtés en fin de partie et à l'entrée du boss.
-- **Partie** : 120 s. Chaque cadeau livré dans une cheminée ajoute 0,2 de stabilité (5 livraisons) ; à 1, le boss démarre. Après chaque livraison, un nouveau cadeau réapparaît sur la pile de départ : on ne peut jamais être bloqué faute de cadeau.
+- **Partie** : 120 s. Chaque cadeau livré dans une cheminée ajoute 0,2 de stabilité (5 livraisons) ; à 1, le boss démarre. Une cheminée n'accepte qu'un cadeau (`Entity::used`) : son ouverture passe au vert. Après chaque livraison, un nouveau cadeau réapparaît sur la pile de départ : on ne peut jamais être bloqué faute de cadeau.
 - **Guidage** : l'écran titre explique le but. En partie, une barre en bas affiche l'objectif courant et le compteur de cadeaux, des flèches jaunes montrent les cadeaux (flèches rouges et colonne de lumière vers les cheminées quand on porte un cadeau), et « [E] Ramasser / Livrer » s'affiche quand l'action est possible.
 - **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
 - **Gravité** : le saut part toujours à l'opposé de la gravité et sa hauteur ne dépend pas de son intensité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
-- **Atelier** (`src/level/level.cpp`) : pièce de 30 × 20 × 8 m avec un établi, des caisses, un escalier de caisses (marches de 1 m max) qui mène à une étagère haute, une réserve fermée sans porte (cadeaux bonus accessibles en noclip) et trois cheminées en brique, solides : au sol (facile), sur l'étagère (par l'escalier), au plafond (gravité inversée). Chaque cheminée est un corps `Wall` invisible (collision) et une zone `Chimney` de même taille (dessin, livraison).
-- **Touches de debug** (en partie) : F1 déclenche un glitch, F2 inverse la gravité, F3 active le noclip, F4 ajoute 0,2 de stabilité.
+- **Atelier** (`src/level/level.cpp`, plan en commentaire en tête de `buildWorkshop`) : pièce de 30 × 20 × 8 m, **6 cheminées, il en faut 5**, donc au moins 3 bugs à exploiter :
+
+  | Cheminée | Où | Comment l'atteindre |
+  |---|---|---|
+  | C1 | au sol, coin | sans bug |
+  | C2 | étagère à 3,2 m | escalier de caisses, sans bug |
+  | C3 | accrochée au plafond | `GRAVITY_OVERFLOW` |
+  | C4 | réserve fermée (murs de 2 m sans porte) | `COLLISION_NOT_FOUND`, ou marcher au plafond puis retomber dedans ; une caisse intérieure permet de ressortir |
+  | C5 | corniche à 4,2 m | `REINDEER_OVERFLOW` : le renne se duplique en escalier jusqu'à la corniche |
+  | C6 | flottante sur une plateforme cachée | `TEXTURE_NOT_FOUND` révèle les marches invisibles (en bleu) |
+
+  Chaque cheminée est un corps `Wall` invisible (collision) et une zone `Chimney` de même taille (dessin, livraison). Une plateforme cachée est une entité `solid` et `visible = false`.
+- **Panneau des bugs** (à droite, en partie) : tous les glitchs de `makeGlitches()`, leur description, ceux qui sont actifs avec le temps restant, et le délai avant le prochain. Un bandeau « ERREUR FATALE » annonce chaque nouveau bug.
+- **Touches de debug** (en partie) : 1 à 9 forcent ou coupent le glitch correspondant du panneau, F1 en tire un au hasard, F2 inverse la gravité, F3 active le noclip, F4 ajoute 0,2 de stabilité.
+
+## Glitchs livrés (`src/glitches/`)
+
+| Touche | Nom | Effet | Fichier |
+|---|---|---|---|
+| 1 | `GRAVITY_OVERFLOW` | gravité inversée (relatif : `gravity = -gravity`) | `inverted_gravity.cpp` |
+| 2 | `COLLISION_NOT_FOUND` | `noclip` : murs traversables, sol et plafond restent solides | `noclip.cpp` |
+| 3 | `REINDEER_OVERFLOW` | chaque renne est copié 4 fois en escalier vers +x (+0,8 m par copie) ; les copies sont retirées à l'arrêt | `duplicated_reindeer.cpp` |
+| 4 | `TEXTURE_NOT_FOUND` | rendu fil de fer, révèle les plateformes cachées | `missing_textures.cpp` |
+
+Écrits par la Tâche 1 pour rendre le level design jouable : la Tâche 2 les reprend, les améliore (effets visuels dans `draw()`, sons) et en ajoute d'autres.
 
 ## Conventions
 

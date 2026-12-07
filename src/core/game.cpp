@@ -12,6 +12,8 @@ namespace {
 constexpr float kRoundTime = 120.f;       // secondes avant crash total
 constexpr float kGlitchInterval = 20.f;   // un nouveau glitch toutes les N secondes
 constexpr float kGlitchDuration = 30.f;   // duree de vie d'un glitch (> intervalle : ils se cumulent)
+constexpr float kBannerDuration = 3.f;    // bandeau "nouveau bug" au centre de l'ecran
+constexpr int kPanelWidth = 330;          // panneau des bugs, a droite
 
 // --- Camera troisieme personne ---
 constexpr float kCamDistance = 7.f;
@@ -65,7 +67,7 @@ void drawMarkers(const World& w)
         float dir = e.pos.y > 4.f ? -1.f : 1.f;   // cibles au plafond : fleche en dessous
         Vector3 top = { e.pos.x, e.pos.y + dir * e.size.y / 2, e.pos.z };
         if (!w.carryingGift && e.kind == Kind::Gift) drawArrow(top, dir, GOLD);
-        if (w.carryingGift && e.kind == Kind::Chimney) {
+        if (w.carryingGift && e.kind == Kind::Chimney && !e.used) {
             drawArrow(top, dir, RED);
             // Colonne de lumiere pour reperer les cheminees de loin
             Vector3 far = { top.x, top.y + dir * 6.f, top.z };
@@ -97,6 +99,8 @@ void Game::reset()
     world.timeLeft = kRoundTime;
     buildWorkshop(world);
     glitchTimer = kGlitchInterval;
+    banner = nullptr;
+    bannerTime = 0.f;
     camYaw = 0.f;
     camUp = 1.f;
     camera.position = { world.player.pos.x, world.player.pos.y + 4.f, world.player.pos.z - kCamDistance };
@@ -104,26 +108,61 @@ void Game::reset()
 
 void Game::stopAllGlitches()
 {
-    for (auto& a : active) a.glitch->stop(world);
-    active.clear();
-    world.activeGlitches.clear();
+    while (!active.empty()) stopGlitch(active.size() - 1);
+    usedThisCycle.clear();
+}
+
+bool Game::isActive(const Glitch* g) const
+{
+    return std::any_of(active.begin(), active.end(), [&](const ActiveGlitch& a) { return a.glitch == g; });
+}
+
+void Game::startGlitch(Glitch* g)
+{
+    g->start(world);
+    active.push_back({ g, kGlitchDuration });
+    world.activeGlitches.push_back(g->name());
+    usedThisCycle.push_back(g);
+    if (usedThisCycle.size() >= glitches.size()) usedThisCycle.clear();
+    banner = g;
+    bannerTime = kBannerDuration;
+    playSfx(SFX_GLITCH);
+    TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
+}
+
+void Game::stopGlitch(size_t i)
+{
+    Glitch* g = active[i].glitch;
+    g->stop(world);
+    TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
+    auto& names = world.activeGlitches;
+    auto it = std::find(names.begin(), names.end(), g->name());
+    if (it != names.end()) names.erase(it);
+    active.erase(active.begin() + i);
+}
+
+void Game::toggleGlitch(size_t index)
+{
+    if (index >= glitches.size()) return;
+    Glitch* g = glitches[index].get();
+    for (size_t i = 0; i < active.size(); ++i)
+        if (active[i].glitch == g) { stopGlitch(i); return; }
+    startGlitch(g);
 }
 
 void Game::triggerRandomGlitch()
 {
+    // Sac melange : chaque bug passe une fois avant qu'un bug ne revienne
     std::vector<Glitch*> candidates;
     for (auto& g : glitches) {
-        bool running = std::any_of(active.begin(), active.end(),
-                                   [&](const ActiveGlitch& a) { return a.glitch == g.get(); });
-        if (!running) candidates.push_back(g.get());
+        bool used = std::find(usedThisCycle.begin(), usedThisCycle.end(), g.get()) != usedThisCycle.end();
+        if (!used && !isActive(g.get())) candidates.push_back(g.get());
     }
+    if (candidates.empty())
+        for (auto& g : glitches)
+            if (!isActive(g.get())) candidates.push_back(g.get());
     if (candidates.empty()) return;
-    Glitch* g = candidates[GetRandomValue(0, (int)candidates.size() - 1)];
-    g->start(world);
-    active.push_back({ g, kGlitchDuration });
-    world.activeGlitches.push_back(g->name());
-    playSfx(SFX_GLITCH);
-    TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
+    startGlitch(candidates[GetRandomValue(0, (int)candidates.size() - 1)]);
 }
 
 void Game::updateGlitches(float dt)
@@ -138,13 +177,8 @@ void Game::updateGlitches(float dt)
         a.remaining -= dt;
     }
     for (size_t i = 0; i < active.size();) {
-        if (active[i].remaining > 0.f) { ++i; continue; }
-        Glitch* g = active[i].glitch;
-        g->stop(world);
-        TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
-        auto& names = world.activeGlitches;
-        names.erase(std::find(names.begin(), names.end(), g->name()));
-        active.erase(active.begin() + i);
+        if (active[i].remaining > 0.f) ++i;
+        else stopGlitch(i);
     }
 }
 
@@ -196,11 +230,14 @@ void Game::update(float dt)
     case GameState::Playing:
         // Touches de debug moteur (a retirer au gel du code si besoin)
         if (IsKeyPressed(KEY_F1)) triggerRandomGlitch();
+        for (int k = 0; k < 9; ++k)
+            if (IsKeyPressed(KEY_ONE + k)) toggleGlitch(k);   // debug : forcer / couper un bug precis
         if (IsKeyPressed(KEY_F2)) world.gravity = -world.gravity;
         if (IsKeyPressed(KEY_F3)) world.noclip = !world.noclip;
         if (IsKeyPressed(KEY_F4)) world.stability = std::min(1.f, world.stability + 0.2f);
 
         world.timeLeft -= dt;
+        if (bannerTime > 0.f) bannerTime -= dt;
         updateGlitches(dt);
         updatePlayer(world, dt, camYaw, camUp < 0);
         updateCamera(dt);
@@ -239,6 +276,49 @@ void Game::drawScreen(const char* title, const char* subtitle, Color bg)
     DrawText(title, (w - tw) / 2, h / 2 - 80, 64, RAYWHITE);
     int sw = MeasureText(subtitle, 24);
     DrawText(subtitle, (w - sw) / 2, h / 2 + 10, 24, LIGHTGRAY);
+}
+
+void Game::drawGlitchPanel()
+{
+    const int x = GetScreenWidth() - kPanelWidth - 10, y0 = 10;
+    const int rowH = 58;
+    int h = 70 + rowH * (int)glitches.size() + 30;
+    DrawRectangle(x, y0, kPanelWidth, h, { 0, 0, 30, 170 });
+    DrawRectangleLines(x, y0, kPanelWidth, h, { 80, 140, 255, 200 });
+    DrawText("BUGS DU SERVEUR", x + 12, y0 + 10, 20, SKYBLUE);
+    DrawText(TextFormat("Prochain bug dans %2.0f s", std::max(0.f, glitchTimer)), x + 12, y0 + 36, 16, LIGHTGRAY);
+
+    for (size_t i = 0; i < glitches.size(); ++i) {
+        const Glitch* g = glitches[i].get();
+        int y = y0 + 64 + rowH * (int)i;
+        float remaining = 0.f;
+        for (const auto& a : active)
+            if (a.glitch == g) remaining = a.remaining;
+        bool on = remaining > 0.f;
+        Color c = on ? Color{ 255, 90, 70, 255 } : Color{ 150, 150, 170, 255 };
+        if (on) DrawRectangle(x + 4, y - 2, kPanelWidth - 8, rowH - 6, { 120, 20, 20, 120 });
+        DrawText(TextFormat("[%d] %s", (int)i + 1, g->name()), x + 12, y, 18, c);
+        DrawText(g->description(), x + 12, y + 22, 14, on ? RAYWHITE : GRAY);
+        if (on) {
+            float frac = remaining / kGlitchDuration;
+            DrawRectangle(x + 12, y + 41, (int)((kPanelWidth - 24) * frac), 4, c);
+            DrawText(TextFormat("%2.0f s", remaining), x + kPanelWidth - 46, y, 16, c);
+        }
+    }
+    DrawText("1-4 : forcer / couper (debug)", x + 12, y0 + h - 24, 14, DARKGRAY);
+}
+
+void Game::drawBanner()
+{
+    if (bannerTime <= 0.f || !banner) return;
+    // Bandeau a gauche du panneau des bugs pour ne pas le recouvrir
+    int h = GetScreenHeight(), w = GetScreenWidth() - kPanelWidth - 20, y = h / 4;
+    unsigned char alpha = (unsigned char)(255 * std::min(1.f, bannerTime));
+    DrawRectangle(0, y - 10, w, 80, { 0, 0, 120, (unsigned char)(alpha * 0.7f) });
+    const char* title = TextFormat("ERREUR FATALE : %s", banner->name());
+    DrawText(title, (w - MeasureText(title, 30)) / 2, y, 30, { 255, 255, 255, alpha });
+    const char* desc = banner->description();
+    DrawText(desc, (w - MeasureText(desc, 22)) / 2, y + 40, 22, { 255, 220, 120, alpha });
 }
 
 void Game::draw()
@@ -280,6 +360,8 @@ void Game::draw()
         drawCentered(TextFormat("Cadeaux livres : %d / %d", delivered, needed), h - 30, 20, RAYWHITE);
         if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
         if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
+        drawGlitchPanel();
+        drawBanner();
         break;
     }
     case GameState::Boss:
