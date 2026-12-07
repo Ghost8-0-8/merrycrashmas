@@ -282,6 +282,20 @@ void drawVignette(Color edge, int b)
     DrawRectangleGradientH(w - b, 0, b, h, none, edge);
 }
 
+// Icone d'objectif centree sur p : cadeau (boite + ruban) ou cheminee (conduit + fumee)
+void drawObjectiveIcon(Vector2 p, bool gift, Color c)
+{
+    if (gift) {
+        DrawRectangle((int)p.x - 8, (int)p.y - 5, 16, 12, c);
+        DrawRectangle((int)p.x - 1, (int)p.y - 5, 3, 12, RED);
+        DrawRectangle((int)p.x - 9, (int)p.y - 9, 18, 4, c);
+    } else {
+        DrawRectangle((int)p.x - 6, (int)p.y - 4, 12, 12, c);
+        DrawRectangle((int)p.x - 8, (int)p.y - 7, 16, 4, c);
+        DrawCircle((int)p.x + 2, (int)p.y - 12, 3, { 200, 200, 210, 200 });
+    }
+}
+
 // Titre du menu principal : couleurs decalees (rouge / cyan), et de temps en temps
 // le titre se decoupe en bandes qui glissent (pas si les flashs sont coupes)
 void drawGlitchTitle(const char* text, int y, int size)
@@ -1476,16 +1490,7 @@ void Game::drawOffscreenMarkers()
         DrawTriangle(tip, b1, b2, c);
         DrawCircleV(p, r, ColorAlpha(c, 0.9f));
         DrawCircleV(p, r - 4.f, { 20, 20, 40, 230 });
-        // Icone : cadeau (boite + ruban) ou cheminee (conduit + fumee)
-        if (e->kind == Kind::Gift) {
-            DrawRectangle((int)p.x - 8, (int)p.y - 5, 16, 12, c);
-            DrawRectangle((int)p.x - 1, (int)p.y - 5, 3, 12, RED);
-            DrawRectangle((int)p.x - 9, (int)p.y - 9, 18, 4, c);
-        } else {
-            DrawRectangle((int)p.x - 6, (int)p.y - 4, 12, 12, c);
-            DrawRectangle((int)p.x - 8, (int)p.y - 7, 16, 4, c);
-            DrawCircle((int)p.x + 2, (int)p.y - 12, 3, { 200, 200, 210, 200 });
-        }
+        drawObjectiveIcon(p, e->kind == Kind::Gift, c);
         const char* txt = TextFormat("%d m", (int)std::round(dist3(e->pos, world.player.pos)));
         // Distance du cote oppose a la pointe (ne la cache pas)
         int tw = MeasureText(txt, 16);
@@ -1502,14 +1507,18 @@ void Game::drawPlayingHud(bool banner)
         drawOffscreenMarkers();
         drawHeatGauge();
     }
-    int h = GetScreenHeight();
-    const char* goal = world.carryingGift
-        ? "Livre le cadeau dans une cheminee (fleche rouge)"
-        : "Ramasse un cadeau (fleche jaune)";
-    DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
-    drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
-    drawCentered(TextFormat("%s  -  Cheminees : %d / %d  -  Echap : pause", levelLabel(level), chimneysDelivered(world),
-                            chimneyCount(world)), h - 30, 20, RAYWHITE);
+    int h = GetScreenHeight(), w = GetScreenWidth();
+    // Bas d'ecran : degrade (l'ombre du lutin n'est plus coupee net), objectif avec son icone
+    const bool carry = world.carryingGift;
+    const char* goal = carry ? "Livre le cadeau dans une cheminee (fleche rouge)" : "Ramasse un cadeau (fleche jaune)";
+    const Color gc = carry ? Color{ 255, 120, 100, 255 } : kGiftColor;
+    DrawRectangleGradientV(0, h - 90, w, 90, { 0, 0, 0, 0 }, { 0, 0, 0, 170 });
+    int gw = MeasureText(goal, 20), gx = (w - gw - 32) / 2;
+    drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
+    drawShadowed(goal, gx + 32, h - 63, 20, gc);
+    drawCentered(TextFormat("%s  -  Cheminees : %d / %d%s", levelLabel(level), chimneysDelivered(world), chimneyCount(world),
+                            playTime < 20.f ? "  -  Echap : pause" : ""),
+                 h - 30, 16, { 230, 230, 240, 255 });
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
     // Indice apres un long moment sans livraison (masque quand une action E est proposee)
