@@ -319,7 +319,7 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
 }
 
 // ---------------------------------------------------------------------------
-// Scenarios : une solution par niveau du mode histoire
+// Scenarios : une solution par niveau (tutoriel et mode histoire)
 // ---------------------------------------------------------------------------
 std::vector<std::pair<int, Script>> scenarios();
 // Raccourcis qui doivent echouer (le scenario doit planter ou se bloquer avant la fin)
@@ -348,8 +348,8 @@ int main(int argc, char** argv)
         ++ran;
         failed += !run(sc.index, sc.script, verbose, sc.name);
     }
-    // Mode histoire : chaque cheminee a un indice (affiche si le joueur bloque)
-    for (int i = firstStoryLevel(); i < levelCount() && only.empty(); ++i) {
+    // Chaque cheminee a un indice (affiche si le joueur bloque), tutoriel compris
+    for (int i = 0; i < levelCount() && only.empty(); ++i) {
         World w;
         buildLevel(w, i);
         int missing = 0;

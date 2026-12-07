@@ -108,7 +108,7 @@ const Color kDeliveredTint = { 140, 210, 140, 255 };   // cheminee deja livree :
 
 // Cheminee = corps solide invisible (collision) + zone de livraison de meme taille (dessinee).
 // Les modeles de sprite tournent d'une cheminee a l'autre (Entity::model de la zone).
-// hint : indice affiche si le joueur bloque (mode histoire), voir chimneyHint().
+// hint : indice affiche si le joueur bloque (tutoriel et mode histoire), voir chimneyHint().
 void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size, const char* hint = nullptr)
 {
     if (hint) hints.push_back({ pos, hint });
@@ -177,13 +177,15 @@ void level0(World& w)
     shell(E, 10, 7, h);
 
     add(E, Kind::Wall, -3.5f, -0.5f, 0, 1, -4, -2);           // etabli
-    chimney(E, { 8.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });     // au sol
+    chimney(E, { 8.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f },      // au sol
+            "Un cadeau en main, approche-toi de la cheminee et appuie sur E.");
 
     // Escalier de caisses vers un gros bloc
     add(E, Kind::Wall, 0.75f, 2.25f, 0, 1.0f, 3, 5);
     add(E, Kind::Wall, 2.25f, 3.75f, 0, 1.8f, 3, 5);
     add(E, Kind::Wall, 3.75f, 8.75f, 0, 2.6f, 2.75f, 5.25f);
-    chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f });      // sur le bloc
+    chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f },       // sur le bloc
+            "Monte l'escalier de caisses : maintiens Espace pour sauter plus haut.");
 }
 
 // ---------------------------------------------------------------------------
@@ -198,15 +200,18 @@ void level1(World& w)
     ceilingRect(E, h, -12, 12, -8, 8);
     shell(E, 12, 8, h);
 
-    chimney(E, { -2.f, 7.f, -5.f }, { 2.f, 2.f, 2.f });        // C1 : accrochee au plafond
+    chimney(E, { -2.f, 7.f, -5.f }, { 2.f, 2.f, 2.f },         // C1 : accrochee au plafond
+            "Cheminee au plafond : place-toi dessous et appuie sur 1, tu tombes vers le haut.");
 
     // Mur de 5,8 m sans porte : on passe par le plafond (2,2 m de vide au-dessus)
     add(E, Kind::Wall, 3.75f, 4.25f, 0, 5.8f, -8, 8);
-    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });       // C2 : derriere le mur
+    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f },        // C2 : derriere le mur
+            "Mur trop haut : passe par le plafond (1), puis 1 de l'autre cote pour retomber.");
 
     // Pilier de 5 m : marcher au plafond au-dessus, couper la gravite, retomber dessus
     add(E, Kind::Wall, 6.5f, 9.5f, 0, 5.f, -7, -4);
-    chimney(E, { 8.9f, 6.f, -6.4f }, { 1.2f, 2.f, 1.2f });     // C3 : sur le pilier
+    chimney(E, { 8.9f, 6.f, -6.4f }, { 1.2f, 2.f, 1.2f },      // C3 : sur le pilier
+            "Marche au plafond jusqu'au-dessus du pilier, puis 1 pour retomber dessus.");
 }
 
 // ---------------------------------------------------------------------------
@@ -267,17 +272,19 @@ void level3(World& w)
     reindeer(E, -3.f, -3.f, 1, 0);    // aller : escalier vers +x au-dessus du gouffre
     reindeer(E, 5.f, 3.f, -1, 0);     // retour : escalier vers -x
 
-    chimney(E, { 11.f, 1.f, -5.f }, { 1.5f, 2.f, 1.5f });      // C1 : de l'autre cote
+    chimney(E, { 11.f, 1.f, -5.f }, { 1.5f, 2.f, 1.5f },       // C1 : de l'autre cote
+            "3 : le renne se copie en pont au-dessus du vide. Un autre renne, en face, te ramene.");
 
     // C2 : pilier de 5 m -> escalier de rennes (dernier palier a 4,2 m, saut de 0,8 m), ou plafond
     add(E, Kind::Wall, 8.f, 11.f, 0, 5.f, 0.5f, 3.5f);
     reindeer(E, 9.5f, -7.f, 0, 1);
-    chimney(E, { 10.4f, 6.f, 2.9f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 10.4f, 6.f, 2.9f }, { 1.2f, 2.f, 1.2f },
+            "Un escalier de rennes (3) monte presque au sommet du pilier : saute le dernier bout.");
 
     // C3 : reserve fermee -> traverser + noclip
     add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 5.5f, 8.f);
     add(E, Kind::Wall, 10.f, 14.f, 0, h, 5.25f, 5.75f);
-    chimney(E, { 12.f, 1.f, 7.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 12.f, 1.f, 7.f }, { 1.5f, 2.f, 1.5f }, "Reserve fermee : traverse son mur en bois (2).");
 }
 
 // ---------------------------------------------------------------------------
@@ -302,14 +309,16 @@ void level4(World& w)
     // Chemin invisible au plafond jusqu'a une cheminee suspendue au-dessus du vide
     const float ceilPath[][2] = { { -5, -4 }, { -3, -4 }, { -1, -4 }, { 1, -4 }, { 1, -6 } };
     for (auto& t : ceilPath) ceilingRect(E, h, t[0] - 1, t[0] + 1, t[1] - 1, t[1] + 1, false);
-    chimney(E, { 1.f, h - 1.f, -6.6f }, { 1.2f, 2.f, 1.2f });   // C2 : gravite + textures
+    chimney(E, { 1.f, h - 1.f, -6.6f }, { 1.2f, 2.f, 1.2f },    // C2 : gravite + textures
+            "Le plafond a aussi son chemin invisible : 1 pour y monter, 4 pour le voir.");
 
-    chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f });        // C1 : textures
+    chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f },         // C1 : textures
+            "4 : un chemin invisible traverse le gouffre. Suis les dalles en fil de fer.");
 
     // C3 : corniche a 4,2 m -> textures + rennes (escalier vers +z)
     reindeer(E, 11.f, -7.2f, 0, 1);
     add(E, Kind::Wall, 10.f, 14.f, 3.8f, 4.2f, 0.f, 3.f);
-    chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f }, "Corniche : l'escalier de rennes (3) de l'autre rive y monte.");
 }
 
 
@@ -334,11 +343,14 @@ void level5(World& w)
     add(E, Kind::Floor, -1.f, 4.f, -6.f, 0.f, 1.5f, 2.f);
     add(E, Kind::Floor, -1.f, 4.f, -6.f, 0.f, 7.f, 7.5f);
 
-    chimney(E, { -12.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f });    // C1 : rive de depart
-    chimney(E, { 1.5f, 1.2f, -1.5f }, { 1.5f, 2.f, 1.5f });   // C2 : flottante, a portee de saut depuis le bord
+    chimney(E, { -12.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f },     // C1 : rive de depart
+            "Les cadeaux sont dans la cave : saute dedans, prends-en un, puis 5 pour remonter.");
+    chimney(E, { 1.5f, 1.2f, -1.5f }, { 1.5f, 2.f, 1.5f },    // C2 : flottante, a portee de saut depuis le bord
+            "Cours, saute vers la cheminee flottante et appuie sur E en plein vol. 5 pour revenir.");
     // C3 : flottante en hauteur, en sautant du haut de l'escalier de rennes
     reindeer(E, -4.8f, -5.f, 1, 0);
-    chimney(E, { 5.f, 5.5f, -5.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 5.f, 5.5f, -5.f }, { 1.5f, 2.f, 1.5f },
+            "Monte l'escalier de rennes (3), saute vers la cheminee haute et livre en plein vol.");
 }
 
 // ---------------------------------------------------------------------------
@@ -370,18 +382,21 @@ void level6(World& w)
     add(E, Kind::Floor, 8.25f, hx, 0, h, -3.25f, -2.75f);
     add(E, Kind::Floor, 8.25f, hx, 0, h, 2.75f, 3.25f);
     add(E, Kind::Floor, 7.75f, hx, h, h + kThick, -3.25f, 3.25f);
-    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f },
+            "Le compartiment est s'ouvre vers l'exterieur : 6, puis sors par l'ouverture ouest.");
 
     // C2 : pilier de 6 m au bord du gouffre -> tomber, revenir par le haut, se poser dessus
     add(E, Kind::Wall, 4.f, 6.f, 0, 6.f, -2.f, 2.f);
-    chimney(E, { 5.3f, 7.f, 1.2f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 5.3f, 7.f, 1.2f }, { 1.2f, 2.f, 1.2f },
+            "Tombe dans le gouffre avec 6 : tu retombes du ciel, dirige-toi vers le pilier.");
 
     // C3 : compartiment sud ferme par des baies indestructibles et le plafond
     // -> noclip a travers le mur nord, on reapparait au sud
     add(E, Kind::Floor, -8.25f, -7.75f, 0, h, -hz, -5.f);
     add(E, Kind::Floor, -4.25f, -3.75f, 0, h, -hz, -5.f);
     add(E, Kind::Floor, -8.25f, -3.75f, 0, h, -5.25f, -4.75f);
-    chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f },
+            "Compartiment sud : 2 et 6, traverse le mur nord, tu reviens par le sud.");
 }
 
 // ---------------------------------------------------------------------------
@@ -413,7 +428,8 @@ void level7(World& w)
     add(E, Kind::Floor, 1.75f, 2.25f, 0, h, -hz, -1);
     add(E, Kind::Floor, 1.75f, 2.25f, 0, h, 1, hz);
     add(E, Kind::Floor, 1.75f, 2.25f, 0.5f, h, -1, 1);
-    chimney(E, { 8.f, 1.f, 4.f }, { 1.5f, 2.f, 1.5f });              // C1 : derriere la cloison
+    chimney(E, { 8.f, 1.f, 4.f }, { 1.5f, 2.f, 1.5f },               // C1 : derriere la cloison
+            "7 : passe sous la cloison en brique par le conduit au ras du sol.");
 
     // C2 : armoire serveur fermee, conduit a 4,2 m sur sa face sud -> escalier de rennes puis miniature
     add(E, Kind::Floor, -10.25f, -9.75f, 0, 6, 2, 6);
@@ -425,12 +441,14 @@ void level7(World& w)
     add(E, Kind::Floor, -10.f, -6.f, 4.7f, 6, 1.75f, 2.25f);
     add(E, Kind::Floor, -10.25f, -5.75f, 6, 6.4f, 1.75f, 6.25f);    // toit
     reindeer(E, -8.f, -5.45f, 0, 1);
-    chimney(E, { -8.f, 1.f, 4.5f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { -8.f, 1.f, 4.5f }, { 1.2f, 2.f, 1.2f },
+            "Armoire : rennes (3) jusqu'au conduit, 7 pour entrer, 5 pour ressortir.");
 
     // C3 : coin ferme par des baies qui s'arretent a 7,5 m -> miniature et gravite inversee
     add(E, Kind::Floor, 6.f, hx, 0, 7.5f, -3.25f, -2.75f);
     add(E, Kind::Floor, 5.75f, 6.25f, 0, 7.5f, -hz, -3.f);
-    chimney(E, { 10.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 10.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f },
+            "Coin ferme presque jusqu'au plafond : 7 puis 1, passe dans la fente du haut.");
 }
 
 // ---------------------------------------------------------------------------
@@ -452,17 +470,20 @@ void level8(World& w)
     add(E, Kind::Floor, 2.75f, 3.25f, 0, h, -6.75f, -4.25f);
     mover(E, Kind::Hazard, -8.f, -5.5f, 0.f, h, -6.75f, -4.25f, { 0, 1.6f, 0 }, 1.f, 0.f);
     mover(E, Kind::Hazard, -4.f, -1.5f, 0.f, h, -6.75f, -4.25f, { 0, 1.6f, 0 }, 1.f, 0.5f);
-    chimney(E, { 1.f, 1.f, -5.5f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 1.f, 1.f, -5.5f }, { 1.2f, 2.f, 1.2f },
+            "Presses trop rapides : 8 quand une presse est en haut, passe, recommence.");
 
     // C2 : plateforme mobile vers l'ile, balayee par un laser du sol au plafond
     mover(E, Kind::Floor, 4.f, 6.f, -0.5f, 0.f, -1.f, 1.f, { 4.f, 0, 0 }, 4.f);
     mover(E, Kind::Hazard, 10.f, 14.f, 0.f, h, -8.f, -7.7f, { 0, 0, 15.7f }, 3.f);
-    chimney(E, { 12.5f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 12.5f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f },
+            "Prends la plateforme, puis 8 quand le laser est loin de la cheminee.");
 
     // C3 : corniche a 6 m, desservie par un ascenseur rapide
     add(E, Kind::Floor, -14.f, -9.f, 0, 6.f, 6.f, 8.f);
     mover(E, Kind::Floor, -9.f, -7.f, -0.5f, 0.f, 6.f, 8.f, { 0, 6.f, 0 }, 3.f);
-    chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f },
+            "Ascenseur trop rapide : monte dessus et 8 quand il est en haut.");
 }
 
 // ===========================================================================
