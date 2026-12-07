@@ -1705,6 +1705,180 @@ void drawGroundShadows(const World& w, float t)
     rlDrawRenderBatchActive();
     rlEnableDepthMask();
 }
+
+// --- Pieges et plateformes mobiles : acier, rayures jaune / noir ---
+constexpr float kStripeTile = 0.4f;          // m couverts par le motif de rayures
+const Color kStripeYellow = { 240, 190, 30, 255 };
+const Color kSteel = { 90, 95, 108, 255 };
+const Color kSteelFrozen = { 105, 125, 165, 255 };
+const Color kSteelEdge = { 40, 42, 50, 255 };
+const Color kFrozenGlow = { 90, 170, 255, 255 };
+constexpr float kPressBand = 0.4f;           // m de rayures en bas de la presse
+constexpr float kLaserSpacing = 0.4f;        // m entre deux faisceaux
+constexpr float kLaserRail = 0.2f;           // emetteurs en haut et en bas du plan
+const Color kPlatformSteel = { 110, 115, 125, 255 };
+constexpr float kPlatformBorder = 0.12f;
+Texture2D stripes{};
+
+Texture2D makeStripes()
+{
+    Image img = GenImageColor(64, 64, BLACK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if (((x + y) / 16) % 2 == 0) px[y * 64 + x] = kStripeYellow;
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+// Texture blanche de rlgl : boite unie avec l'ombrage par face de drawTexturedBox
+Texture2D whiteTexture()
+{
+    Texture2D t{};
+    t.id = rlGetTextureIdDefault();
+    t.width = t.height = 1;
+    t.mipmaps = 1;
+    t.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+    return t;
+}
+
+// Quad horizontal a la hauteur y, coordonnees de texture en metres monde
+void flatQuad(unsigned int texId, float x0, float x1, float z0, float z1, float y, float tile, Color c)
+{
+    Vector3 q[4] = { { x0, y, z0 }, { x1, y, z0 }, { x1, y, z1 }, { x0, y, z1 } };
+    Vector2 uv[4] = { { x0 / tile, z0 / tile }, { x1 / tile, z0 / tile }, { x1 / tile, z1 / tile }, { x0 / tile, z1 / tile } };
+    texQuad(texId, q, uv, c);
+}
+
+// Presse : corps en acier, bande a rayures en bas, lisere rouge qui pulse ; au sol, l'emprise
+// d'ecrasement apparait quand la presse est en haut (elle va retomber)
+void drawPress(const Entity& e, float t, bool frozen)
+{
+    const float bottom = e.pos.y - e.size.y / 2, top = e.pos.y + e.size.y / 2;
+    const float band = std::fmin(kPressBand, e.size.y * 0.3f);
+    Entity body = e, stripe = e;
+    body.pos.y = (bottom + band + top) / 2;
+    body.size.y = top - bottom - band;
+    stripe.pos.y = bottom + band / 2;
+    stripe.size.y = band;
+    drawTexturedBox(body, whiteTexture(), 1.f, 1.f, frozen ? kSteelFrozen : kSteel);
+    drawTexturedBox(stripe, stripes, kStripeTile);
+    Vector3 c = { e.pos.x, body.pos.y, e.pos.z };
+    DrawCubeWires(c, body.size.x, body.size.y, body.size.z, kSteelEdge);
+    float pulse = frozen ? 0.6f : 0.5f + 0.5f * std::sin(t * 10.f);
+    Color lip = frozen ? kFrozenGlow : Color{ (unsigned char)(140 + 115 * pulse), 30, 24, 255 };
+    DrawCube({ e.pos.x, bottom + band + 0.04f, e.pos.z }, e.size.x + 0.02f, 0.08f, e.size.z + 0.02f, lip);
+
+    // Emprise au sol (position de repos), plus marquee quand la presse est haute
+    float up = e.travel.y != 0.f ? (e.pos.y - e.origin.y) / e.travel.y : 0.f;
+    float a = std::fmin(1.f, std::fmax(0.f, 0.3f + 0.5f * up));
+    float floorY = e.origin.y - e.size.y / 2 + 0.012f;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    flatQuad(stripes.id, e.origin.x - e.size.x / 2, e.origin.x + e.size.x / 2, e.origin.z - e.size.z / 2,
+             e.origin.z + e.size.z / 2, floorY, kStripeTile, { 255, 255, 255, (unsigned char)(255 * a) });
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+}
+
+// Laser : rails emetteurs en haut et en bas, faisceaux horizontaux lumineux, plan qui scintille
+// (bleu et immobile si fige). Additif, sans ecriture de profondeur : ne masque rien.
+void drawLaser(const Entity& e, float t, bool frozen)
+{
+    const bool alongX = e.size.x >= e.size.z;
+    const float bottom = e.pos.y - e.size.y / 2, top = e.pos.y + e.size.y / 2;
+    const float hl = (alongX ? e.size.x : e.size.z) / 2, thin = alongX ? e.size.z : e.size.x;
+    const float rail = std::fmin(kLaserRail, e.size.y * 0.1f);
+    const Color core = frozen ? Color{ 200, 230, 255, 255 } : Color{ 255, 210, 210, 255 };
+    const Color glow = frozen ? kFrozenGlow : Color{ 255, 30, 30, 255 };
+    const float flick = frozen ? 1.f : 0.8f + 0.2f * std::sin(t * 40.f);
+    auto at = [&](float s, float y) {
+        return alongX ? Vector3{ e.pos.x + s, y, e.pos.z } : Vector3{ e.pos.x, y, e.pos.z + s };
+    };
+    const float sx = alongX ? e.size.x : thin, sz = alongX ? thin : e.size.z;
+    for (float y : { bottom + rail / 2, top - rail / 2 }) {
+        DrawCube(at(0.f, y), sx, rail, sz, { 50, 52, 60, 255 });
+        DrawCubeWires(at(0.f, y), sx, rail, sz, glow);
+    }
+    std::vector<float> beams;
+    for (float y = bottom + rail + kLaserSpacing / 2; y < top - rail; y += kLaserSpacing) beams.push_back(y);
+    for (float y : beams) DrawCylinderEx(at(-hl, y), at(hl, y), 0.025f, 0.025f, 6, core);
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    for (float y : beams) DrawCylinderEx(at(-hl, y), at(hl, y), 0.09f, 0.09f, 8, ColorAlpha(glow, 0.35f * flick));
+    DrawCube({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y - 2 * rail, e.size.z, ColorAlpha(glow, 35.f / 255.f * flick));
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+// Triangle visible des deux cotes
+void drawTwoSided(Vector3 a, Vector3 b, Vector3 c, Color col)
+{
+    DrawTriangle3D(a, b, c, col);
+    DrawTriangle3D(a, c, b, col);
+}
+
+// Chevron plat ">" : pointe vers d, demi-largeur selon side, epaisseur w
+void drawChevron(Vector3 c, Vector3 d, Vector3 side, float s, float w, Color col)
+{
+    auto p = [&](float kd, float ks) { return Vector3{ c.x + d.x * kd + side.x * ks, c.y + d.y * kd + side.y * ks, c.z + d.z * kd + side.z * ks }; };
+    Vector3 T = p(s / 2, 0.f), N = p(s / 2 - w, 0.f);
+    Vector3 L = p(-s / 2, s / 2), L2 = p(-s / 2 - w, s / 2), R = p(-s / 2, -s / 2), R2 = p(-s / 2 - w, -s / 2);
+    drawTwoSided(T, L, L2, col); drawTwoSided(T, L2, N, col);
+    drawTwoSided(T, N, R2, col); drawTwoSided(T, R2, R, col);
+}
+
+// Plateforme mobile : acier, bordure a rayures, feux d'angle qui clignotent (bleus si fige),
+// chevrons dans le sens du mouvement du moment
+void drawMovingPlatform(const Entity& e, float t, bool frozen)
+{
+    drawTexturedBox(e, whiteTexture(), 1.f, 1.f, kPlatformSteel);
+    const float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    const float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    const float top = e.pos.y + e.size.y / 2, b = kPlatformBorder;
+    rlDisableBackfaceCulling();
+    flatQuad(stripes.id, x0, x1, z0, z1, top + 0.004f, kStripeTile, WHITE);
+    flatQuad(rlGetTextureIdDefault(), x0 + b, x1 - b, z0 + b, z1 - b, top + 0.008f, 1.f, ColorBrightness(kPlatformSteel, 0.1f));
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    DrawCubeWires({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kSteelEdge);
+
+    bool lit = std::fmod(t * 2.f, 1.f) < 0.5f;
+    Color lamp = frozen ? kFrozenGlow : lit ? Color{ 255, 170, 40, 255 } : Color{ 90, 55, 15, 255 };
+    for (float x : { x0 + 0.08f, x1 - 0.08f })
+        for (float z : { z0 + 0.08f, z1 - 0.08f }) DrawSphereEx({ x, top + 0.05f, z }, 0.06f, 6, 8, lamp);
+
+    if (frozen || e.period <= 0.f) return;
+    float s = std::sin(2.f * PI * (moverTime / e.period + e.phase));
+    float len = std::sqrt(e.travel.x * e.travel.x + e.travel.y * e.travel.y + e.travel.z * e.travel.z);
+    if (std::fabs(s) < 0.1f || len <= 0.f) return;   // aux extremites : presque a l'arret
+    float k = (s > 0 ? 1.f : -1.f) / len;
+    Vector3 d = { e.travel.x * k, e.travel.y * k, e.travel.z * k };
+    Color col = ColorAlpha({ 255, 190, 60, 255 }, 0.45f + 0.25f * std::sin(t * 6.f));
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    if (std::fabs(d.y) < 0.5f) {   // horizontale : deux chevrons sur le dessus
+        Vector3 side = { -d.z, 0.f, d.x };
+        for (float o : { -0.3f, 0.2f })
+            drawChevron({ e.pos.x + d.x * o, top + 0.012f, e.pos.z + d.z * o }, d, side, 0.5f, 0.12f, col);
+    } else {   // ascenseur : un chevron vers le haut ou le bas sur chaque face
+        float hy = std::fmin(0.4f, e.size.y * 0.8f);
+        drawChevron({ x0 - 0.01f, e.pos.y, e.pos.z }, d, { 0.f, 0.f, 1.f }, hy, hy * 0.25f, col);
+        drawChevron({ x1 + 0.01f, e.pos.y, e.pos.z }, d, { 0.f, 0.f, 1.f }, hy, hy * 0.25f, col);
+        drawChevron({ e.pos.x, e.pos.y, z0 - 0.01f }, d, { 1.f, 0.f, 0.f }, hy, hy * 0.25f, col);
+        drawChevron({ e.pos.x, e.pos.y, z1 + 0.01f }, d, { 1.f, 0.f, 0.f }, hy, hy * 0.25f, col);
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+}
 }
 
 void loadLevel()
@@ -1720,6 +1894,7 @@ void loadLevel()
         garlandSheets[i] = loadSpriteAtlas(kGarlandPaths[i], kGarlandRegions[i], kGlowAlphaCut);
     for (int i = 0; i < kCarpets; ++i) carpets[i] = makeCarpet(kCarpetBases[i]);
     missingTex = makeMissingTexture();
+    stripes = makeStripes();
     wood = makeWood();
     brick = makeBrick();
     shingles = makeShingles();
@@ -1737,6 +1912,8 @@ void unloadLevel()
     for (Texture2D& c : carpets) { UnloadTexture(c); c = {}; }
     UnloadTexture(missingTex);
     missingTex = {};
+    UnloadTexture(stripes);
+    stripes = {};
     UnloadTexture(wood);
     UnloadTexture(brick);
     UnloadTexture(shingles);
@@ -1787,16 +1964,14 @@ void drawLevel(const World& w, const Camera3D& camera)
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         if (e.kind == Kind::Hazard) {
             // Piege fige : il tremble, comme s'il forcait pour repartir
+            Entity shown = e;
             if (w.frozen) {
                 float ph = t * 47.f + e.pos.x;
-                p.x += std::sin(ph) * 0.025f;
-                p.z += std::cos(ph * 1.3f) * 0.025f;
+                shown.pos.x += std::sin(ph) * 0.025f;
+                shown.pos.z += std::cos(ph * 1.3f) * 0.025f;
             }
-            // Piege : rouge vif qui pulse (fige = gris bleute)
-            float pulse = w.frozen ? 0.f : 0.5f + 0.5f * std::sin(t * 10.f);
-            Color hc = w.frozen ? Color{ 120, 140, 200, 230 } : ColorAlpha(c, 0.75f + 0.25f * pulse);
-            DrawCube(p, e.size.x, e.size.y, e.size.z, hc);
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, w.frozen ? SKYBLUE : YELLOW);
+            if (e.travel.y != 0.f) drawPress(shown, t, w.frozen);   // presse, broyeur : monte et retombe
+            else drawLaser(shown, t, w.frozen);                     // laser qui balaie
             continue;
         }
         if (e.kind == Kind::Wall) {
@@ -1815,6 +1990,7 @@ void drawLevel(const World& w, const Camera3D& camera)
             }
             continue;
         }
+        if (e.kind == Kind::Floor && e.period > 0.f) { drawMovingPlatform(e, t, w.frozen); continue; }
         if (e.kind == Kind::Floor) {
             // Indestructible : brique (moquette par-dessus les sols, lambris sous le plafond)
             drawTexturedBox(e, brick, kBrickTile);
