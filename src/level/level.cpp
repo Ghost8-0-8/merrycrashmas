@@ -17,7 +17,7 @@
 namespace {
 constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
 // Niveau 0 : meubles qui "toussent" en fil de fer apres la premiere livraison (annonce du crash)
-constexpr int kCoughModel = -2;
+constexpr int kCoughModel = -4;   // distinct du foyer (-1), de l'ecran (-2) et des vitres (-3) de la finale
 constexpr float kCoughPeriod = 4.f, kCoughLength = 0.12f;
 
 // --- Etat du niveau courant ---
