@@ -16,6 +16,9 @@
 
 namespace {
 constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
+// Niveau 0 : meubles qui "toussent" en fil de fer apres la premiere livraison (annonce du crash)
+constexpr int kCoughModel = -2;
+constexpr float kCoughPeriod = 4.f, kCoughLength = 0.12f;
 
 // --- Etat du niveau courant ---
 int current = 0;
@@ -177,11 +180,13 @@ void level0(World& w)
     shell(E, 10, 7, h);
 
     add(E, Kind::Wall, -3.5f, -0.5f, 0, 1, -4, -2);           // etabli
+    E.back().model = kCoughModel;
     chimney(E, { 8.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });     // au sol
 
     // Escalier de caisses vers un gros bloc
     add(E, Kind::Wall, 0.75f, 2.25f, 0, 1.0f, 3, 5);
     add(E, Kind::Wall, 2.25f, 3.75f, 0, 1.8f, 3, 5);
+    E.back().model = kCoughModel;
     add(E, Kind::Wall, 3.75f, 8.75f, 0, 2.6f, 2.75f, 5.25f);
     chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f });      // sur le bloc
 }
@@ -1727,6 +1732,12 @@ const Color kNoclipWood = { 120, 215, 255, 255 };
 const Color kNoclipGlow = { 0, 70, 100, 255 };   // ajoute en additif : le bois vire au cyan
 const Color kNoclipEdge = { 80, 230, 255, 255 };
 
+// Niveau 0, apres la premiere livraison : un bref apercu du glitch textures toutes les 4 s
+bool serverCoughs(const World& w, float t)
+{
+    return current == 0 && std::fmod(t, kCoughPeriod) < kCoughLength && chimneysDelivered(w) >= 1;
+}
+
 // Hauteur de flottement d'un cadeau (chacun a son rythme)
 float giftBob(const Entity& e, float t)
 {
@@ -2134,6 +2145,10 @@ void drawLevel(const World& w, const Camera3D& camera)
             continue;
         }
         if (e.kind == Kind::Wall) {
+            if (e.model == kCoughModel && serverCoughs(w, t)) {   // niveau 0 : le serveur tousse deja
+                DrawCubeWires(p, e.size.x, e.size.y, e.size.z, LIME);
+                continue;
+            }
             if (w.noclip) {
                 // COLLISION_NOT_FOUND : bois fantome cyan, aretes qui pulsent (la brique reste solide)
                 drawTexturedBox(e, wood, kWoodTile, 1.f, kNoclipWood);
