@@ -42,7 +42,14 @@ Règle d'or : chacun ne modifie que ses dossiers.
 
 ## Contrôles
 
-À définir par la Tâche 1 (proposition : flèches ou WASD pour bouger, espace pour sauter, E pour ramasser ou livrer).
+| Action | Touche |
+|---|---|
+| Se déplacer | ZQSD (WASD en QWERTY) ou flèches |
+| Caméra | Souris |
+| Sauter | Espace |
+| Ramasser / livrer un cadeau | E |
+| Commencer / rejouer | Entrée |
+| Quitter | Échap |
 
 ## Lancer le jeu
 

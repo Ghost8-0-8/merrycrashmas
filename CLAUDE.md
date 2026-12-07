@@ -27,7 +27,8 @@ cmake --build build -j
 
 - raylib : Y vers le haut, 1 unité = 1 mètre, main droite.
 - `World::gravity` positif = vers le bas (on fait `vel.y -= gravity * dt`). Gravité inversée = valeur négative.
-- `Glitch::draw()` est appelé **dans** `BeginMode3D/EndMode3D`. Le HUD (`drawHUD`) est dessiné après, en 2D.
+- `Glitch::draw()` est appelé **dans** `BeginMode3D/EndMode3D`. `bossDraw()` puis `drawHUD()` sont dessinés après, en 2D.
+- Durée et fréquence des glitchs : gérées par le moteur (`src/core/game.cpp`), pas par les glitchs.
 - Modèles en `.glb` dans `assets/models/`, légers (moins de 2 Mo chacun, quelques milliers de triangles).
 
 ## Skills du projet
