@@ -1222,8 +1222,9 @@ void main()
 
 Shader worldShader{};
 bool worldShaderOk = false;      // faux : pilote qui refuse le shader, rendu sans eclairage
+bool lightingWanted = true;      // reglage "Eclairage" (setWorldLighting) : faux, rendu sans eclairage
 struct WorldLocs { int camPos, ambient, wrap, lightCount, lightPos, lightCol, fogColor, fog, ground; } locs{};
-bool litFrame = false;   // eclairage actif pour cette image (shader charge, textures visibles)
+bool litFrame = false;   // eclairage actif pour cette image (shader charge, reglage actif, textures visibles)
 bool litOn = false;      // shader du monde en cours
 
 // Geometrie eclairee (on) ou effet dessine tel quel (off). Les sprites (drawQuad) coupent le shader :
@@ -2518,6 +2519,8 @@ void unloadLevel()
     unloadWorldShader();
 }
 
+void setWorldLighting(bool on) { lightingWanted = on; }
+
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 {
     int i = variant % (kGiftCols * kGiftRows);
@@ -2533,7 +2536,7 @@ void drawLevel(const World& w, const Camera3D& camera)
     const int chimneys = chimneyCount(w);
     const bool allDelivered = chimneys > 0 && chimneysDelivered(w) == chimneys;   // finale : phase 2
     // Eclairage par shader : geometrie seulement, jamais en fil de fer (TEXTURE_NOT_FOUND reste tres lisible)
-    litFrame = worldShaderOk && w.texturesVisible;
+    litFrame = worldShaderOk && lightingWanted && w.texturesVisible;
     if (litFrame) updateLights(w, camera, t, allDelivered);
     // Piege fige : il tremble, comme s'il forcait pour repartir
     auto shaken = [&](const Entity& e) {

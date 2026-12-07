@@ -48,6 +48,9 @@ bool touchesHazard(const World& world);
 // Planches de sprites du niveau : a charger apres InitWindow, a liberer avant CloseWindow.
 void loadLevel();
 void unloadLevel();
+// Eclairage du monde (reglage "Eclairage", applique par applySettings ; actif par defaut). Coupe : le monde
+// est dessine sans le shader d'eclairage, comme si le pilote l'avait refuse. Appelable avant loadLevel.
+void setWorldLighting(bool on);
 // Dessine toutes les entites (appele dans BeginMode3D). Cadeaux, cheminees et decor sont des sprites.
 void drawLevel(const World& world, const Camera3D& camera);
 // Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.

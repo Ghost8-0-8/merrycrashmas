@@ -1319,6 +1319,7 @@ void Game::openMenu(GameState s)
         menu.slider("Volume effets", &st.sfxVolume, 0.f, 1.f, 0.05f);
         menu.toggle("Plein ecran (F11)", &st.fullscreen);
         menu.toggle("Afficher les FPS", &st.showFps);
+        menu.toggle("Eclairage", &st.lighting);
         menu.slider("Secousses", &st.shakeIntensity, 0.f, 1.f, 0.1f);
         menu.toggle("Flashs et clignotements", &st.screenFlashes);
         menu.button(ID_BACK, "Retour");
@@ -1725,6 +1726,8 @@ void Game::drawMenuScreen()
     case GameState::Settings:
         drawOverlay({ 10, 20, 40, 200 });
         drawCentered("PARAMETRES", h / 2 - 280, 48, RAYWHITE);
+        // Lignes resserrees si besoin pour tenir en 720 px, aide comprise (refait a chaque image : plein ecran bascule)
+        menu.fit(h / 2 + 145);
         menu.draw(h / 2 - 210);
         break;
     case GameState::Controls:
