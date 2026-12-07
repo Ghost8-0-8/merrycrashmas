@@ -813,6 +813,19 @@ void Game::updatePlaying(float dt)
     particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
     popupTime = std::max(0.f, popupTime - dt);
     toastTime = std::max(0.f, toastTime - dt);
+    // Surchauffe : le lutin fume de plus en plus (le joueur le regarde, pas le panneau)
+    heatSmoke -= dt;
+    if (heat > 0.5f && heatSmoke <= 0.f && !world.frozen) {
+        heatSmoke = 0.12f - 0.08f * heat;
+        const Entity& p = world.player;
+        float up = world.gravity >= 0 ? 1.f : -1.f;
+        Burst smoke;
+        smoke.count = 1 + (int)(3.f * heat);
+        smoke.color = { 110, 110, 120, 170 }; smoke.color2 = { 255, 150, 60, 170 };
+        smoke.dir = { 0.f, up, 0.f }; smoke.spread = 0.35f; smoke.speed = 1.4f; smoke.size = 0.12f * p.size.y / 1.2f;
+        smoke.life = 0.6f; smoke.gravity = -2.f; smoke.drag = 1.5f; smoke.jitter = 0.15f;
+        particles().burst({ p.pos.x, p.pos.y + up * p.size.y / 2, p.pos.z }, smoke);
+    }
     rewindTime = std::max(0.f, rewindTime - dt);
     newBugTime = std::max(0.f, newBugTime - dt);
     for (float& v : panelPulse) v = std::max(0.f, v - dt * 2.5f);
@@ -1322,7 +1335,7 @@ int Game::panelHeight() const
     if (rows < (int)glitches.size()) h += kLockedRow;
     if (rows >= 2) h += kGaugeH;   // avec un seul bug, la jauge ne bouge jamais
     if (playTime < kFooterTime) h += kFooterH;
-    return (int)h + 4;
+    return (int)h + 6;
 }
 
 void Game::drawGlitchPanel()
@@ -1371,7 +1384,7 @@ void Game::drawGlitchPanel()
         int tw = MeasureText(tag, 14);
         DrawText(tag, x + kPanelWidth - 12 - tw, y + 4, 14, tc);
         Color nc = on ? WHITE : Color{ 190, 190, 210, 255 };
-        int nameX = x + 42, nameW = x + kPanelWidth - 12 - tw - 8 - nameX;
+        int nameX = x + 42, nameW = x + kPanelWidth - 12 - tw - 14 - nameX;
         drawFitted(g->name(), nameX, y + 2, 18, nameW, nc);
         // Description : seulement sur une ligne depliee (apparait une fois la ligne assez haute)
         if (open > 0.6f) {
@@ -1475,7 +1488,7 @@ void Game::drawOffscreenMarkers()
         // sur le bord droit, elle descend sous le panneau ; en haut, elle passe a sa gauche
         const float reach = 22.f * 1.12f + 26.f;
         if (ph > 0 && p.y - reach < panelBottom && p.x + reach > panelLeft) {
-            if (p.x >= rightEdge - 1.f) p.y = panelBottom + reach;
+            if (p.x >= rightEdge - 1.f && panelBottom + reach <= bottom) p.y = panelBottom + reach;
             else p.x = panelLeft - reach;
         }
         // Pas sur le lutin (rectangle de 180 x 200 px autour de lui)
@@ -1832,6 +1845,9 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
         if (!c.banner) bannerTime = 0.f;
+        // Menu par-dessus un niveau (pause) : camera placee d'abord, sinon elle n'a jamais ete mise a jour (image noire)
+        if (c.menu)
+            for (int i = 0; i < 120; ++i) updateCamera(1.f / 60.f, world.player.pos);
     }
     if (c.menu) {
         std::string m = c.menu;

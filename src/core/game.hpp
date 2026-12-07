@@ -129,6 +129,7 @@ private:
     std::string toastText;
     Color toastColor = WHITE;
     float toastTime = 0.f;
+    float heatSmoke = 0.f;              // s avant la prochaine bouffee de fumee (surchauffe > 50 %)
 
     Camera3D camera{};
     float camYaw = 0.f;
