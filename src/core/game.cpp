@@ -92,14 +92,18 @@ const char* levelLabel(int index, bool upper = false)
 }
 
 // La camera bute-t-elle en pt ? Pas sur les corps invisibles (cheminees, chemins caches) : la
-// camera ne doit pas les trahir.
+// camera ne doit pas les trahir. Ni sur les murs exterieurs : vue en coupe, elle recule dehors et le
+// mur n'est pas dessine (cutAway, level.cpp). Dehors, elle reste sous le plafond (pas dans le toit).
 bool insideSolid(const World& w, Vector3 pt, float margin = kCamMargin)
 {
+    bool outside = pt.x < w.boundsMin.x || pt.x > w.boundsMax.x || pt.z < w.boundsMin.z || pt.z > w.boundsMax.z;
+    if (outside && pt.y > w.boundsMax.y - margin) return true;
     for (const Entity& e : w.entities) {
         if (!e.solid || !e.visible || e.kind == Kind::Reindeer) continue;
         if (std::fabs(pt.x - e.pos.x) < e.size.x / 2 + margin
             && std::fabs(pt.y - e.pos.y) < e.size.y / 2 + margin
-            && std::fabs(pt.z - e.pos.z) < e.size.z / 2 + margin)
+            && std::fabs(pt.z - e.pos.z) < e.size.z / 2 + margin
+            && !isOuterShell(w, e))
             return true;
     }
     return false;
