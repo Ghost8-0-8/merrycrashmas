@@ -16,6 +16,8 @@ float musicGain[MUSIC_COUNT]{};      // 0 a 1, suit le fondu
 // contre -14 dB) : on les normalise au chargement et on baisse la musique pendant qu'ils jouent.
 constexpr float kSfxPeak = 0.89f;     // pic vise apres normalisation (-1 dB)
 constexpr float kSfxMaxGain = 6.f;    // amplification maximale (+15,5 dB)
+constexpr float kSilence = 0.01f;     // sous ce niveau (-40 dB) au debut / a la fin : silence coupe
+constexpr float kSilenceKeep = 0.01f; // secondes gardees avant l'attaque (ne pas la couper)
 constexpr float kMusicDuck = 0.3f;    // volume de la musique pendant un effet
 // Voix robot : compression douce en plus (tanh), pour monter son volume moyen sans saturer
 // (x3 : -33 dB -> -14 dB de moyenne, le niveau de la musique)
@@ -33,6 +35,29 @@ Sound loadNormalized(const char* path, float& seconds, float drive = 1.f)
     Wave wave = LoadWave(path);
     if (!IsWaveValid(wave)) return Sound{};
     WaveFormat(&wave, wave.sampleRate, 32, wave.channels);   // echantillons float
+
+    // Coupe le silence au debut et a la fin : le son part des que la fonction est appelee
+    {
+        const float* d = (const float*)wave.data;
+        auto loud = [&](unsigned int f) {
+            for (unsigned int c = 0; c < wave.channels; ++c) {
+                float v = d[f * wave.channels + c];
+                if (v > kSilence || v < -kSilence) return true;
+            }
+            return false;
+        };
+        unsigned int first = 0, last = wave.frameCount;
+        while (first < last && !loud(first)) ++first;
+        while (last > first && !loud(last - 1)) --last;
+        unsigned int keep = (unsigned int)(kSilenceKeep * wave.sampleRate);
+        first = first > keep ? first - keep : 0;
+        if (last > first && (first > 0 || last < wave.frameCount)) {
+            TraceLog(LOG_INFO, "SFX: %s : %.2f s de silence coupees au debut, %.2f s a la fin", path,
+                     (float)first / wave.sampleRate, (float)(wave.frameCount - last) / wave.sampleRate);
+            WaveCrop(&wave, first, last);
+        }
+    }
+
     float* data = (float*)wave.data;
     unsigned int n = wave.frameCount * wave.channels;
     float peak = 0.f;
@@ -63,7 +88,7 @@ bool levelUpOk = false;
 
 const char* const kGlitchSfxPaths[GLITCH_SFX_COUNT] = {
     "assets/sfx/glitch1.wav", "assets/sfx/glitch2.wav", "assets/sfx/glitch3.wav",
-    "assets/sfx/glitch4.wav", "assets/sfx/glitch5.wav",
+    "assets/sfx/glitch4.wav", "assets/sfx/glitch5.wav", "assets/sfx/ekkoult.ogg",
 };
 constexpr int kGlitchVoices = 3;     // copies par son : un nouveau son ne coupe pas le precedent
 Sound glitchSfx[GLITCH_SFX_COUNT][kGlitchVoices]{};

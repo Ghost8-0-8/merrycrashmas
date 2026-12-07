@@ -872,22 +872,21 @@ Texture2D makeWood()
 // Boite habillee de bois. Coordonnees de texture en metres monde : les planches restent
 // horizontales et alignees d'un mur a l'autre. Les faces sont un peu assombries selon leur
 // orientation pour garder du relief sans eclairage.
-void drawWoodBox(const Entity& e, float tint = 1.f)
+void drawTexturedBox(const Entity& e, const Texture2D& tex, float t, float tint = 1.f)
 {
     float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     float y0 = e.pos.y - e.size.y / 2, y1 = e.pos.y + e.size.y / 2;
     float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
-    const float t = kWoodTile;
     auto v = [&](float u, float w, float x, float y, float z) { rlTexCoord2f(u / t, w / t); rlVertex3f(x, y, z); };
     auto shade = [&](unsigned char s) { unsigned char k = (unsigned char)(s * tint); rlColor4ub(k, k, k, 255); };
 
     rlDisableBackfaceCulling();
-    rlSetTexture(wood.id);
+    rlSetTexture(tex.id);
     rlBegin(RL_QUADS);
-    shade(235);   // faces x : planches le long de z
+    shade(235);   // faces x : motif le long de z
     v(z0, -y0, x0, y0, z0); v(z1, -y0, x0, y0, z1); v(z1, -y1, x0, y1, z1); v(z0, -y1, x0, y1, z0);
     v(z0, -y0, x1, y0, z0); v(z1, -y0, x1, y0, z1); v(z1, -y1, x1, y1, z1); v(z0, -y1, x1, y1, z0);
-    shade(255);   // faces z : planches le long de x
+    shade(255);   // faces z : motif le long de x
     v(x0, -y0, x0, y0, z0); v(x1, -y0, x1, y0, z0); v(x1, -y1, x1, y1, z0); v(x0, -y1, x0, y1, z0);
     v(x0, -y0, x0, y0, z1); v(x1, -y0, x1, y0, z1); v(x1, -y1, x1, y1, z1); v(x0, -y1, x0, y1, z1);
     shade(210);   // dessus / dessous
@@ -897,6 +896,50 @@ void drawWoodBox(const Entity& e, float tint = 1.f)
     rlSetTexture(0);
     rlDrawRenderBatchActive();   // dessine avant de reactiver le culling
     rlEnableBackfaceCulling();
+}
+
+void drawWoodBox(const Entity& e, float tint = 1.f) { drawTexturedBox(e, wood, kWoodTile, tint); }
+
+// --- Brique : appareil en quinconce, texture generee, sur les blocs indestructibles (Kind::Floor) ---
+constexpr int kBrickSize = 256;            // pixels, un motif complet
+constexpr float kBrickTile = 2.f;          // m couverts par un motif : briques de 50 x 25 cm
+constexpr int kBrickRows = 8, kBrickCols = 4;
+constexpr int kMortar = 3;                 // pixels de joint
+const Color kBrickBase = { 156, 66, 48, 255 };
+const Color kMortarColor = { 150, 140, 128, 255 };
+constexpr float kBrickShade = 26.f;        // variation de teinte d'une brique a l'autre
+const Color kBrickEdge = { 70, 34, 26, 255 };
+Texture2D brick{};
+
+Texture2D makeBrick()
+{
+    const int rowH = kBrickSize / kBrickRows, brickW = kBrickSize / kBrickCols;
+    Image img = GenImageColor(kBrickSize, kBrickSize, kMortarColor);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < kBrickSize; ++y) {
+        int row = y / rowH, by = y % rowH;
+        int offset = (row % 2) * brickW / 2;   // quinconce
+        for (int x = 0; x < kBrickSize; ++x) {
+            int bx = (x + offset) % brickW, col = ((x + offset) / brickW) % kBrickCols;
+            float grain = (carpetNoise(x, y) - 0.5f) * 14.f;
+            if (by < kMortar || bx < kMortar) {   // joint de mortier
+                auto m = [&](unsigned char c) { float v = c + grain * 0.6f; return (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v); };
+                px[y * kBrickSize + x] = { m(kMortarColor.r), m(kMortarColor.g), m(kMortarColor.b), 255 };
+                continue;
+            }
+            float k = (carpetNoise(col * 31 + row * 7, row * 3 + 1) - 0.5f) * 2.f * kBrickShade + grain;
+            if (by == kMortar || bx == kMortar) k += 16.f;                   // arete eclairee
+            else if (by == rowH - 1 || bx == brickW - 1) k -= 22.f;          // arete dans l'ombre
+            auto c = [&](unsigned char b) { float v = b + k; return (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v); };
+            px[y * kBrickSize + x] = { c(kBrickBase.r), c(kBrickBase.g), c(kBrickBase.b), 255 };
+        }
+    }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
 }
 
 // Pseudo-aleatoire stable (0..1) : les particules n'ont pas d'etat, tout depend du temps
@@ -1250,6 +1293,7 @@ void loadLevel()
         garlandSheets[i] = loadSpriteAtlas(kGarlandPaths[i], kGarlandRegions[i], kGlowAlphaCut);
     carpet = makeCarpet();
     wood = makeWood();
+    brick = makeBrick();
     shingles = makeShingles();
 }
 
@@ -1264,9 +1308,11 @@ void unloadLevel()
     for (SpriteSheet& g : garlandSheets) unloadSpriteSheet(g);
     UnloadTexture(carpet);
     UnloadTexture(wood);
+    UnloadTexture(brick);
     UnloadTexture(shingles);
     carpet = {};
     wood = {};
+    brick = {};
     shingles = {};
 }
 
@@ -1319,7 +1365,13 @@ void drawLevel(const World& w, const Camera3D& camera)
             DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
             continue;
         }
-        if (isWalkableFloor(e)) drawCarpet(e);
+        if (e.kind == Kind::Floor) {
+            // Indestructible : brique (moquette par-dessus les sols, lambris sous le plafond)
+            drawTexturedBox(e, brick, kBrickTile);
+            if (isWalkableFloor(e)) drawCarpet(e);
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, kBrickEdge);
+            continue;
+        }
         DrawCube(p, e.size.x, e.size.y, e.size.z, c);
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }

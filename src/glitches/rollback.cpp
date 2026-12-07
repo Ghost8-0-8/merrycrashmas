@@ -10,8 +10,8 @@ namespace {
 constexpr float kRewind = 3.5f;   // secondes de retour en arriere
 
 // --- Son a l'activation ---
-constexpr int kSound = GLITCH_SFX_5;
-constexpr float kPitch = 0.8f;
+constexpr int kSound = GLITCH_SFX_TELEPORT;
+constexpr float kPitch = 1.f;
 
 class Rollback : public Glitch {
 public:
@@ -29,7 +29,7 @@ public:
     void start(World& w) override
     {
         if (history.empty()) return;
-        playGlitchSfx(kSound, kPitch);   // un peu grave : rembobinage
+        playGlitchSfx(kSound, kPitch);   // son de teleportation
         w.player.pos = history.front().pos;   // la position la plus ancienne gardee (~3,5 s)
         w.player.vel = {};
         history.clear();
