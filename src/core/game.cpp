@@ -1245,7 +1245,7 @@ void Game::stepPlaying(float dt)
         crashPhase = true;
         stuckTime = 0.f;
         showBanner("PHASE 2 : FAIS PLANTER LE SERVEUR", "Allume plusieurs bugs a la fois : la surchauffe fait gagner", false);
-        bannerTime = kIntroBannerDuration;
+        bannerTime = bannerDuration = kIntroBannerDuration;   // les deux : sinon le bandeau ne glisse qu'au bout de 3 s
         feedback(0.25f, 0.6f, { 60, 120, 255, 255 }, 0.35f);
         playSfx(SFX_GLITCH);
     }
