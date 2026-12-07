@@ -1032,9 +1032,11 @@ int ghostTests(int& ran)
           TextFormat("%d accepte(s) a tort", accepted));
 
     // 5. ghost<N>.dat va avec le record de settings.cfg (au centieme pres) : sans ce record (settings.cfg
-    // efface ou remplace), fantome perime ignore. Deux emplacements libres (pas de niveau 14 ni 15)
+    // efface ou remplace), fantome perime ignore. Deux derniers emplacements ; un vrai fichier de joueur y
+    // est remis apres le test
     const int kept = Settings::kMaxSavedLevels - 2, stale = Settings::kMaxSavedLevels - 1;
     const std::string keptPath = "ghost" + std::to_string(kept) + ".dat", stalePath = "ghost" + std::to_string(stale) + ".dat";
+    const std::vector<unsigned char> keptOld = readAll(keptPath.c_str()), staleOld = readAll(stalePath.c_str());
     bool written = saveGhostFile(keptPath.c_str(), kept, rec) && saveGhostFile(stalePath.c_str(), stale, rec);
     settings().bestTime[kept] = std::round(rec.time * 100.f) / 100.f;   // relu de settings.cfg (%.2f)
     settings().bestTime[stale] = 0.f;
@@ -1043,6 +1045,8 @@ int ghostTests(int& ran)
     SetTraceLogLevel(LOG_WARNING);
     std::remove(keptPath.c_str());
     std::remove(stalePath.c_str());
+    if (!keptOld.empty()) writeAll(keptPath.c_str(), keptOld);
+    if (!staleOld.empty()) writeAll(stalePath.c_str(), staleOld);
     settings().bestTime[kept] = 0.f;
     check(written && keptOk && staleOk, "fantome du disque lie au record", TextFormat("garde %d, perime ignore %d", keptOk, staleOk));
     return failed;
