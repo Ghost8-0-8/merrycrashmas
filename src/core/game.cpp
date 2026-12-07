@@ -535,6 +535,15 @@ void Game::updateCamera(float dt, Vec3 p)
     camYaw -= md.x * sens * up;
     camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
     camPitch = std::clamp(camPitch, -0.2f, 1.2f);
+    // Molette : zoom. Clic droit (ou molette enfoncee) : la camera passe derriere le lutin
+    if (!captureMode) {
+        camZoom = std::clamp(camZoom - GetMouseWheelMove() * 0.1f, kCamZoomMin, kCamZoomMax);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) recenter = kRecenterTime;
+    }
+    if (recenter > 0.f) {
+        recenter -= dt;
+        camYaw += std::remainder(playerFacing() - camYaw, 2.f * PI) * (1.f - std::exp(-12.f * dt));
+    }
 
     // Camera rapprochee quand le lutin est miniature ; marge aux murs a la meme echelle (conduits de 50 cm)
     float scale = std::clamp(world.player.size.y / 1.2f, 0.3f, 1.f);
@@ -544,7 +553,8 @@ void Game::updateCamera(float dt, Vec3 p)
     float wantZoom = std::clamp((fall - 8.f) / 15.f, 0.f, 1.f) * kFallZoomMax;
     fallZoom += (wantZoom - fallZoom) * (1.f - std::exp(-1.5f * dt));
     if (snap) fallZoom = wantZoom;
-    float dist = kCamDistance * std::max(scale, 0.4f) + fallZoom * scale;
+    float dist = kCamDistance * camZoom * std::max(scale, 0.4f) + fallZoom * scale;
+    if (completeDelay > 0.f) dist *= 0.7f;   // plan de victoire : la camera tourne au plus pres
 
     float wantedY = p.y + camUp * kCamTargetHeight * scale;
     camTargetY += (wantedY - camTargetY) * (1.f - std::exp(-kCamHeightSmoothing * dt));
@@ -751,6 +761,7 @@ void Game::updatePlaying(float dt)
         // Crash anime de fin de niveau : ralenti, puis ecran bleu
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
+        camYaw += 2.4f * dt;   // plan de victoire : la camera tourne autour du lutin (temps reel)
         updateCamera(dt * 0.35f, world.player.pos);
         float crash = 1.f - std::max(0.f, completeDelay) / kCompleteDelay;   // le crash s'aggrave
         fxGlitch = std::max(fxGlitch, 0.3f + 0.7f * crash);
@@ -1129,10 +1140,11 @@ void Game::drawControlsText(int y)
         "Espace : sauter",                "E : ramasser / livrer",
         "1 - 8 : activer / couper un bug","R : recommencer le niveau",
         "Echap / P : pause",              "F11 : plein ecran",
+        "Molette : zoom",                 "Clic droit : camera derriere",
     };
     int x0 = GetScreenWidth() / 2 - 300;
-    for (int i = 0; i < 8; ++i)
-        DrawText(lines[i], x0 + (i % 2) * 330, y + 176 + (i / 2) * 30, 20, SKYBLUE);
+    for (int i = 0; i < (int)(sizeof(lines) / sizeof(lines[0])); ++i)
+        DrawText(lines[i], x0 + (i % 2) * 330, y + 168 + (i / 2) * 30, 20, SKYBLUE);
 }
 
 int Game::creditUnderMouse(int y) const
@@ -1668,6 +1680,8 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
         if (!c.banner) bannerTime = 0.f;
+        if (c.complete)
+            for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
     }
     if (c.menu) {
         std::string m = c.menu;

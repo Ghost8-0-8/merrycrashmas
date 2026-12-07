@@ -49,3 +49,5 @@ void resetPlayerMotion();
 // Pour les invites a l'ecran : une action E est possible maintenant
 bool canPickup(const World& world);
 bool canDeliver(const World& world);
+// Direction du lutin (radians, memes axes que PlayerInput::camYaw) : recentrer la camera derriere lui
+float playerFacing();

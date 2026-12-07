@@ -30,6 +30,7 @@ public:
         float yaw = -1000.f, pitch = -1000.f;   // radians, -1000 = valeur du jeu
         float fwd = 0.f, side = 0.f;            // commande de deplacement constante
         bool banner = true;
+        bool complete = false;       // cheminees livrees (comme F5) : crash anime de fin de niveau
     };
     void captureStart(const CaptureSetup& c);
     void screenshot(const std::string& path) { shotPath = path; }
