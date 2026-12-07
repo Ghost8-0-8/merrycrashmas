@@ -32,15 +32,14 @@ constexpr float kHitStop = 0.07f;             // s de pause a chaque livraison
 constexpr float kCompleteDelay = 1.1f;        // s de crash anime avant l'ecran bleu
 constexpr float kTrailSeconds = 3.6f;
 constexpr float kTensionTime = 10.f;          // s restantes : le chrono s'affole
+constexpr float kNewBugBlink = 6.f;           // s de clignotement du bug tout juste debloque
 constexpr float kFixedStep = 1.f / 120.f;     // pas de physique
 constexpr float kSnapDistance = 1.5f;         // au-dela (teleportation), pas d'interpolation
 
 // --- Camera (suite) ---
 constexpr float kCamPullIn = 25.f;            // un mur passe devant : la camera se rapproche vite
 constexpr float kCamEaseOut = 3.f;            // ... et revient doucement
-constexpr float kLookAhead = 0.3f;            // s d'anticipation dans la direction de course
-constexpr float kLookAheadMax = 1.5f;         // m
-constexpr float kFallZoomMax = 2.5f;          // m de recul en chute rapide
+constexpr float kFallZoomMax = 1.5f;          // m de recul en chute rapide
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
@@ -151,11 +150,12 @@ void Game::startLevel(int index)
     camRoll = 0.f;
     hitStop = completeDelay = playTime = 0.f;
     trail.clear();
+    for (float& v : panelPulse) v = 0.f;
+    newBugTime = levelInfo(index).bugs > 0 ? kNewBugBlink : 0.f;
     accumulator = 0.f;
     renderAlpha = 1.f;
     pendingInput = PlayerInput{};
     camDist = kCamDistance;
-    lookAhead = {};
     fallZoom = 0.f;
     savePrevPositions();
     camera.position = { world.player.pos.x - kCamDistance, world.player.pos.y + 4.f, world.player.pos.z };
@@ -193,6 +193,8 @@ void Game::toggleGlitch(size_t index)
 {
     if ((int)index >= bugsAvailable()) return;   // bug pas encore debloque
     Glitch* g = glitches[index].get();
+    if (index < sizeof(panelPulse) / sizeof(panelPulse[0])) panelPulse[index] = 1.f;
+    if ((int)index == levelInfo(level).bugs - 1) newBugTime = 0.f;   // essaye : plus besoin de clignoter
     if (g->instant()) {
         Vector3 from = toV(world.player.pos);
         g->start(world);
@@ -244,24 +246,13 @@ void Game::updateCamera(float dt, Vec3 p)
     // Recul pendant une grande chute (on voit ou on va tomber)
     float fall = -world.player.vel.y * (world.gravity >= 0 ? 1.f : -1.f);
     float wantZoom = std::clamp((fall - 8.f) / 15.f, 0.f, 1.f) * kFallZoomMax;
-    fallZoom += (wantZoom - fallZoom) * (1.f - std::exp(-3.f * dt));
+    fallZoom += (wantZoom - fallZoom) * (1.f - std::exp(-1.5f * dt));
     float dist = kCamDistance * std::max(scale, 0.4f) + fallZoom * scale;
-
-    // Anticipation : la camera regarde un peu devant le lutin quand il court
-    const Vec3& v = world.player.vel;
-    Vector3 ahead = { v.x * kLookAhead, 0.f, v.z * kLookAhead };
-    float al = std::sqrt(ahead.x * ahead.x + ahead.z * ahead.z);
-    if (al > kLookAheadMax * scale) { ahead.x *= kLookAheadMax * scale / al; ahead.z *= kLookAheadMax * scale / al; }
-    float ka = 1.f - std::exp(-3.f * dt);
-    lookAhead.x += (ahead.x - lookAhead.x) * ka;
-    lookAhead.z += (ahead.z - lookAhead.z) * ka;
 
     float wantedY = p.y + camUp * kCamTargetHeight * scale;
     camTargetY += (wantedY - camTargetY) * (1.f - std::exp(-kCamHeightSmoothing * dt));
     if (std::fabs(wantedY - camTargetY) > 4.f) camTargetY = wantedY;   // teleportation : pas de long travelling
-    Vector3 target = { p.x + lookAhead.x, camTargetY, p.z + lookAhead.z };
-    // La camera ne doit pas voir a travers un mur a cause de l'anticipation : on la garde dans la piece
-    if (insideSolid(world, target)) target = { p.x, camTargetY, p.z };
+    Vector3 target = { p.x, camTargetY, p.z };
 
     // Distance libre derriere le lutin : rapprochement rapide, eloignement doux
     float dirX = -std::sin(camYaw) * std::cos(camPitch), dirY = camUp * std::sin(camPitch),
@@ -458,6 +449,8 @@ void Game::updatePlaying(float dt)
     flash = std::max(0.f, flash - dt * 2.5f);
     glitchTime = std::max(0.f, glitchTime - dt);
     popupTime = std::max(0.f, popupTime - dt);
+    newBugTime = std::max(0.f, newBugTime - dt);
+    for (float& v : panelPulse) v = std::max(0.f, v - dt * 2.5f);
     // Moins de 10 s : l'ecran gresille de plus en plus
     if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
         glitchTime = std::max(glitchTime, 0.08f);
@@ -819,7 +812,22 @@ void Game::drawGlitchPanel()
         }
         bool on = isActive(g);
         Color c = on ? Color{ 255, 90, 70, 255 } : Color{ 190, 190, 210, 255 };
-        if (on) DrawRectangle(x + 4, y - 4, kPanelWidth - 8, rowH - 4, { 120, 20, 20, 140 });
+        Rectangle row = { (float)x + 4, (float)y - 4, (float)kPanelWidth - 8, (float)rowH - 4 };
+        if (on) DrawRectangleRec(row, { 120, 20, 20, 140 });
+        // Eclair quand on vient d'activer / couper ce bug
+        float pulse = i < 16 ? panelPulse[i] : 0.f;
+        if (pulse > 0.f) {
+            Color glow = g->instant() ? GOLD : on ? Color{ 255, 120, 90, 255 } : Color{ 160, 200, 255, 255 };
+            DrawRectangleRec(row, ColorAlpha(glow, 0.45f * pulse));
+            DrawRectangleLinesEx(row, 2, ColorAlpha(glow, pulse));
+        }
+        // Bug tout juste debloque : cadre dore qui clignote et etiquette NOUVEAU
+        if (i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs) {
+            float blink = 0.5f + 0.5f * std::sin((float)GetTime() * 8.f);
+            DrawRectangleLinesEx(row, 2, ColorAlpha(GOLD, 0.4f + 0.6f * blink));
+            DrawText("NOUVEAU", x + kPanelWidth - 12 - MeasureText("NOUVEAU", 14), y + 22, 14,
+                     ColorAlpha(GOLD, 0.5f + 0.5f * blink));
+        }
         DrawText(TextFormat("[%d] %s", i + 1, g->name()), x + 12, y, 18, c);
         DrawText(g->description(), x + 12, y + 22, 14, on ? RAYWHITE : GRAY);
         const char* tag = g->instant() ? "INSTANT" : on ? "ON" : "OFF";

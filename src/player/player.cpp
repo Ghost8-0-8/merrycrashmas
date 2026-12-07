@@ -22,6 +22,10 @@ constexpr float kJumpBuffer = 0.12f;  // s : saut appuye un peu avant d'atterrir
 constexpr float kJumpCut = 0.45f;     // relacher Espace en montant coupe le saut (saut court)
 constexpr float kStepInterval = 0.22f;// s entre deux nuages de poussiere en courant
 constexpr float kTurnSpeed = 20.f;     // rotation du lutin (1/s)
+constexpr float kCorner = 0.22f;       // m : la tete qui accroche un bord de moins que ca glisse a cote
+constexpr float kGiftSpring = 140.f;   // cadeau porte : raideur et amortissement du balancement
+constexpr float kGiftDamping = 9.f;
+constexpr float kGiftLag = 0.035f;     // s de retard du cadeau sur le lutin
 constexpr float kStep = 0.3f;         // petite marche franchie sans sauter (bord d'une plateforme mobile)
 
 // --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
@@ -46,6 +50,7 @@ float coyote = 0.f, jumpBuffer = 0.f, stepTimer = 0.f;
 bool jumpHeld = false;  // Espace encore tenu depuis le saut
 float squash = 0.f, squashVel = 0.f;   // > 0 etire, < 0 ecrase (ressort)
 float shownHeight = 0.f;   // taille affichee : suit la vraie taille en douceur (SCALE_NOT_FOUND)
+Vector3 giftSway{}, giftSwayVel{};   // decalage du cadeau porte (inertie)
 float appear = 1.f;        // 0 -> 1 : le lutin se materialise (debut de niveau, reapparition)
 constexpr float kDirMargin = 0.25f;
 int shownDirIndex = 0;     // planche affichee (voir drawPlayer)
@@ -87,13 +92,41 @@ bool stepUp(World& w)
     return true;
 }
 
+bool free(const World& w)
+{
+    for (const Entity& e : w.entities)
+        if (blocks(w, e) && overlaps(w.player, e)) return false;
+    return true;
+}
+
+// Saut : la tete accroche a peine le bord d'un obstacle -> on glisse a cote au lieu de se cogner
+bool cornerNudge(World& w, const Entity& e)
+{
+    Entity& p = w.player;
+    float limit = kCorner * p.size.y / kBaseHeight;
+    float ox = (p.size.x + e.size.x) / 2 - std::fabs(p.pos.x - e.pos.x);
+    float oz = (p.size.z + e.size.z) / 2 - std::fabs(p.pos.z - e.pos.z);
+    Vec3 start = p.pos;
+    if (ox <= limit && ox <= oz) p.pos.x += (p.pos.x < e.pos.x ? -1.f : 1.f) * (ox + kEps);
+    else if (oz <= limit) p.pos.z += (p.pos.z < e.pos.z ? -1.f : 1.f) * (oz + kEps);
+    else return false;
+    if (free(w)) return true;
+    p.pos = start;
+    return false;
+}
+
 // Deplace sur un axe puis repousse hors des solides. axis : 0 = x, 1 = y, 2 = z
+// canStep : monte sur une marche basse (au sol), ou se hisse sur un rebord rate de peu (en l'air)
 void moveAxis(World& w, int axis, float delta, bool canStep = false)
 {
     Entity& p = w.player;
     float* pp = axis == 0 ? &p.pos.x : axis == 1 ? &p.pos.y : &p.pos.z;
     *pp += delta;
     if (canStep && stepUp(w)) return;
+    if (axis == 1 && delta * (w.gravity >= 0 ? 1.f : -1.f) > 0.f) {
+        for (const Entity& e : w.entities)
+            if (blocks(w, e) && overlaps(p, e) && cornerNudge(w, e)) return;
+    }
     for (const Entity& e : w.entities) {
         if (!blocks(w, e) || !overlaps(p, e)) continue;
         float ep = axis == 0 ? e.pos.x : axis == 1 ? e.pos.y : e.pos.z;
@@ -197,6 +230,7 @@ void resetPlayerMotion()
     jumpHeld = false;
     squash = squashVel = 0.f;
     appear = 0.f;
+    giftSway = giftSwayVel = {};
 }
 
 PlayerInput readPlayerInput(float camYaw, bool mirrored)
@@ -272,8 +306,8 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     bool wasGrounded = grounded;
     float fallSpeed = -p.vel.y * up;
     grounded = false;
-    moveAxis(w, 0, p.vel.x * dt, wasGrounded);
-    moveAxis(w, 2, p.vel.z * dt, wasGrounded);
+    moveAxis(w, 0, p.vel.x * dt, true);
+    moveAxis(w, 2, p.vel.z * dt, true);
     moveAxis(w, 1, p.vel.y * dt);
 
     if (grounded && !wasGrounded && fallSpeed > 2.f) {
@@ -294,6 +328,12 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     squashVel += (-220.f * squash - 16.f * squashVel) * dt;
     squash += squashVel * dt;
     appear = std::fmin(1.f, appear + dt / kAppearTime);
+    // Cadeau porte : ressort qui traine un peu derriere le lutin (balance au depart et a l'arret)
+    Vector3 swayTarget = { -p.vel.x * kGiftLag, 0.f, -p.vel.z * kGiftLag };
+    giftSwayVel.x += (kGiftSpring * (swayTarget.x - giftSway.x) - kGiftDamping * giftSwayVel.x) * dt;
+    giftSwayVel.z += (kGiftSpring * (swayTarget.z - giftSway.z) - kGiftDamping * giftSwayVel.z) * dt;
+    giftSway.x += giftSwayVel.x * dt;
+    giftSway.z += giftSwayVel.z * dt;
     if (shownHeight <= 0.f) shownHeight = p.size.y;
     shownHeight += (p.size.y - shownHeight) * (1.f - std::exp(-kResizeSpeed * dt));
 
@@ -406,7 +446,8 @@ void drawPlayer(const World& w, const Camera3D& cam)
     }
 
     if (w.carryingGift) {
-        Vector3 head = { c.x, c.y + up * (p.size.y / 2 * (1.f + squash) * 2.f - p.size.y / 2 + 0.35f), c.z };
+        Vector3 head = { c.x + giftSway.x, c.y + up * (p.size.y / 2 * (1.f + squash) * 2.f - p.size.y / 2 + 0.35f),
+                         c.z + giftSway.z };
         if (w.texturesVisible) drawGift(cam, carriedGift, head, { 0.f, up, 0.f });
         else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
     }

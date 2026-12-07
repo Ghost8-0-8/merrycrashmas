@@ -78,7 +78,6 @@ private:
     float camTargetY = 0.f;   // hauteur visee, lissee (sauts moins secs)
     float camRoll = 0.f;      // 0 normal, pi retourne : la camera roule pendant le retournement
     float camDist = 0.f;      // distance reelle (rapprochee par les murs, revient en douceur)
-    Vector3 lookAhead{};      // decalage vers ou court le lutin
     float fallZoom = 0.f;     // recul pendant une grande chute
 
     // Physique a pas fixe : meme ressenti quelle que soit la machine
@@ -88,6 +87,8 @@ private:
     Vec3 prevPlayerPos;
     std::vector<Vec3> prevMovers;     // objets mobiles, dans l'ordre des entites (jamais retires)
 
+    float panelPulse[16] = {};    // ligne du panneau qui s'illumine quand on touche au bug
+    float newBugTime = 0.f;       // le bug tout juste debloque clignote au debut du niveau
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
     float playTime = 0.f;
