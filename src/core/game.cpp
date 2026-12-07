@@ -67,6 +67,7 @@ constexpr float kRewindFx = 0.55f;            // s d'effet "cassette rembobinee"
 constexpr float kHitStop = 0.07f;             // s de pause a chaque livraison
 constexpr float kCompleteDelay = 1.1f;        // s de crash anime avant l'ecran bleu
 constexpr float kTrailSeconds = 3.6f;
+constexpr float kHintDelay = 60.f;            // s sans livraison avant l'indice (mode histoire)
 constexpr float kTensionTime = 10.f;          // s restantes : le chrono s'affole
 constexpr float kNewBugBlink = 6.f;           // s de clignotement du bug tout juste debloque
 constexpr float kFixedStep = 1.f / 120.f;     // pas de physique
@@ -306,7 +307,7 @@ void Game::startLevel(int index)
     camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
     camUp = 1.f;
     camRoll = 0.f;
-    hitStop = completeDelay = playTime = 0.f;
+    hitStop = completeDelay = playTime = stuckTime = 0.f;
     trail.clear();
     for (float& v : panelPulse) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
@@ -630,6 +631,7 @@ void Game::playerFx(const PlayerEvents& ev)
         flash = 0.25f;
         flashColor = GOLD;
         hitStop = kHitStop;
+        stuckTime = 0.f;   // l'indice disparait, le compteur repart
         int left = chimneyCount(world) - chimneysDelivered(world);
         popupText = left > 0 ? TextFormat("Livre !  encore %d", left) : "Toutes les cheminees !";
         popupTime = kPopupDuration;
@@ -727,6 +729,7 @@ void Game::stepPlaying(float dt)
 {
     world.timeLeft -= dt;
     playTime += dt;
+    stuckTime += dt;
     Vector3 before = toV(world.player.pos);
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
@@ -806,7 +809,7 @@ void Game::openMenu(GameState s)
     Settings& st = settings();
     switch (s) {
     case GameState::MainMenu: {
-        int cont = std::min(st.maxLevelReached, levelCount() - 1);
+        int cont = std::min(lastUnlocked(), levelCount() - 1);
         menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)), cont > 0);
         menu.button(ID_NEW_GAME, "Nouvelle partie");
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
@@ -819,9 +822,9 @@ void Game::openMenu(GameState s)
         menu.compact();   // tutoriel + mode histoire : la liste doit tenir en 720 px
         for (int i = 0; i < levelCount(); ++i)
             menu.button(ID_LEVEL_0 + i,
-                        i <= st.maxLevelReached ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
-                                                : TextFormat("%s - ???  (verrouille)", levelLabel(i)),
-                        i <= st.maxLevelReached);
+                        i <= lastUnlocked() ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
+                                            : TextFormat("%s - ???  (verrouille)", levelLabel(i)),
+                        i <= lastUnlocked());
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Settings:
@@ -880,7 +883,7 @@ void Game::handleMenu(int id)
     }
     if (id >= ID_LEVEL_0) { play(id - ID_LEVEL_0); return; }
     switch (id) {
-    case ID_CONTINUE: play(std::min(settings().maxLevelReached, levelCount() - 1)); break;
+    case ID_CONTINUE: play(std::min(lastUnlocked(), levelCount() - 1)); break;
     case ID_NEW_GAME: play(0); break;
     case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
     case ID_SETTINGS: openMenu(GameState::Settings); break;
@@ -898,6 +901,11 @@ void Game::handleMenu(int id)
         openMenu(returnState);
         break;
     }
+}
+
+int Game::lastUnlocked() const
+{
+    return juryMode ? levelCount() - 1 : settings().maxLevelReached;
 }
 
 void Game::nextLevel()
@@ -936,6 +944,14 @@ void Game::update(float dt)
         settings().fullscreen = !settings().fullscreen;
         applySettings();
         saveSettings();
+    }
+    // Mode jury (soutenance) : tous les niveaux ouverts pour la session, la sauvegarde n'est pas touchee
+    if (IsKeyPressed(KEY_F9)) {
+        juryMode = !juryMode;
+        TraceLog(LOG_INFO, "GAME mode jury %s", juryMode ? "active" : "coupe");
+        if (state == GameState::MainMenu || state == GameState::LevelSelect) {
+            openMenu(state);   // reconstruit la liste (niveaux deverrouilles)
+        }
     }
 
     // Transition vers le niveau suivant : le niveau change au pic du glitch, menu fige avant
@@ -1235,8 +1251,33 @@ void Game::drawPlayingHud(bool banner)
                             chimneyCount(world)), h - 30, 20, RAYWHITE);
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
+    // Indice apres un long moment sans livraison (masque quand une action E est proposee)
+    const char* hint = state == GameState::Playing ? currentHint() : nullptr;
+    if (hint && !canPickup(world) && !canDeliver(world)) {
+        unsigned char a = (unsigned char)(255 * std::min(1.f, (stuckTime - kHintDelay) / 1.5f));   // fondu
+        int size = MeasureText(hint, 20) < GetScreenWidth() - 40 ? 20 : 16;
+        DrawRectangle(0, h - 128, GetScreenWidth(), 54, { 0, 0, 0, (unsigned char)(a * 0.55f) });
+        drawCentered("INDICE", h - 124, 16, { 255, 200, 0, a });
+        drawCentered(hint, h - 104, size, { 255, 255, 255, a });
+    }
     drawGlitchPanel();
     if (banner) drawBanner();
+}
+
+const char* Game::currentHint() const
+{
+    if (stuckTime < kHintDelay) return nullptr;
+    const char* best = nullptr;
+    float bestD = 1e9f;
+    const Vec3& p = world.player.pos;
+    for (const Entity& e : world.entities) {
+        if (e.kind != Kind::Chimney || e.used) continue;
+        const char* text = chimneyHint(e);
+        float dx = e.pos.x - p.x, dy = e.pos.y - p.y, dz = e.pos.z - p.z;
+        float d = dx * dx + dy * dy + dz * dz;
+        if (text && d < bestD) { bestD = d; best = text; }
+    }
+    return best;
 }
 
 void Game::drawScreenFx()
@@ -1421,6 +1462,10 @@ void Game::draw()
     default: drawMenuScreen(); break;
     }
     if (settings().showFps) DrawFPS(10, GetScreenHeight() - 100);
+    if (juryMode) {
+        const char* t = "MODE JURY   F5 : niveau termine   F9 : couper";
+        DrawText(t, GetScreenWidth() - MeasureText(t, 18) - 12, GetScreenHeight() - 28, 18, { 255, 200, 0, 200 });
+    }
     if (transition) endScreenGlitch();
     EndDrawing();
 }

@@ -345,6 +345,16 @@ int main(int argc, char** argv)
         ++ran;
         failed += !run(sc.index, sc.script, verbose, sc.name);
     }
+    // Mode histoire : chaque cheminee a un indice (affiche si le joueur bloque)
+    for (int i = firstStoryLevel(); i < levelCount() && only.empty(); ++i) {
+        World w;
+        buildLevel(w, i);
+        int missing = 0;
+        for (const Entity& e : w.entities) missing += e.kind == Kind::Chimney && !chimneyHint(e);
+        ++ran;
+        failed += missing > 0;
+        std::printf("  %s niveau %d : %d cheminee(s) sans indice\n", missing ? "ECHEC" : "OK   ", i, missing);
+    }
     std::printf("%d / %d scenarios reussis\n", ran - failed, ran);
     return failed ? 1 : 0;
 }

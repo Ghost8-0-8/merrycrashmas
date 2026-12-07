@@ -21,6 +21,7 @@ constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
 int current = 0;
 Vec3 spawn{};
 std::vector<Vec3> pile;
+std::vector<std::pair<Vec3, const char*>> hints;   // indice par cheminee (position de la cheminee)
 Vec3 roomMin{}, roomMax{};   // interieur de la piece (pose par shell ou setRoom)
 // Taille de la piece, pour placer le foyer et la deco
 float roomHX = 10.f, roomHZ = 7.f, roomH = 6.f;
@@ -107,8 +108,10 @@ const Color kDeliveredTint = { 140, 210, 140, 255 };   // cheminee deja livree :
 
 // Cheminee = corps solide invisible (collision) + zone de livraison de meme taille (dessinee).
 // Les modeles de sprite tournent d'une cheminee a l'autre (Entity::model de la zone).
-void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size)
+// hint : indice affiche si le joueur bloque (mode histoire), voir chimneyHint().
+void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size, const char* hint = nullptr)
 {
+    if (hint) hints.push_back({ pos, hint });
     int n = 0;
     for (const Entity& e : E) n += e.kind == Kind::Chimney;
     Entity body = box(Kind::Wall, pos, size);
@@ -157,6 +160,7 @@ void begin(World& w, Vec3 start, std::vector<Vec3> giftPile)
     w.entities.clear();
     spawn = start;
     pile = std::move(giftPile);
+    hints.clear();
     for (const Vec3& s : pile) w.entities.push_back(gift(s));
 }
 
@@ -489,20 +493,23 @@ void story1(World& w)
     add(E, Kind::Wall, 10.5f, 11.f, 5.f, h, -7.f, -3.f);
     add(E, Kind::Wall, 7.5f, 10.5f, 5.f, h, -7.f, -6.5f);
     add(E, Kind::Wall, 7.5f, 10.5f, 5.f, h, -3.5f, -3.f);
-    chimney(E, { 9.5f, 6.f, -5.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 9.5f, 6.f, -5.f }, { 1.5f, 2.f, 1.5f },
+            "La salle suspendue n'a pas de porte : inverse la gravite, puis traverse son mur.");
 
     // C2 : bloc de 5,4 m sous un trou du plafond -> escalier de rennes, puis une marche invisible
     reindeer(E, 12.f, -1.f, 0, 1);
     add(E, Kind::Floor, 8.6f, 9.6f, 4.5f, 4.8f, 5.f, 6.5f, false);
     add(E, Kind::Floor, 4.f, 6.5f, 0.f, 5.4f, 5.f, hz);
-    chimney(E, { 5.f, 6.4f, 6.8f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 5.f, 6.4f, 6.8f }, { 1.2f, 2.f, 1.2f },
+            "Un escalier de rennes monte vers le bloc, mais il manque une marche... invisible.");
 
     // C3 : reserve fermee sans sol, chemin invisible jusqu'a la cheminee -> clipping et textures
     add(E, Kind::Wall, -hx, -8.f, 0.f, h, 3.f, 3.5f);
     add(E, Kind::Wall, -8.5f, -8.f, 0.f, h, 3.5f, hz);
     floorRect(E, -11.6f, -8.5f, 4.2f, 5.2f, false);
     floorRect(E, -12.6f, -10.6f, 5.2f, 7.6f, false);
-    chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f },
+            "La reserve n'a pas de sol : traverse son mur et marche sur un chemin invisible.");
 }
 
 // ---------------------------------------------------------------------------
@@ -535,7 +542,8 @@ void story2(World& w)
     add(E, Kind::Floor, 2.5f, 5.5f, 0.f, 3.5f, -7.f, -6.5f);
     add(E, Kind::Floor, 2.5f, 5.5f, 0.f, 3.5f, -3.5f, -3.f);
     add(E, Kind::Floor, 2.f, 6.f, 3.f, 3.5f, -7.f, -3.f);
-    chimney(E, { 4.9f, 1.f, -4.1f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 4.9f, 1.f, -4.1f }, { 1.f, 2.f, 1.f },
+            "Chambre forte sous un trou du plafond : tombe vers le haut, le monde boucle et te ramene dedans.");
 
     // C2 : puits de 2,5 m sous une grille percee de 50 cm -> miniature, puis retour en arriere
     // (ou la bonde du fond et le monde qui boucle)
@@ -545,7 +553,8 @@ void story2(World& w)
     add(E, Kind::Floor, -4.f, -2.f, -3.f, 0.f, 2.5f, 3.f);
     add(E, Kind::Floor, -4.f, -2.f, -3.f, 0.f, 5.f, 5.5f);
     slab(E, -3.f, -2.5f, -4.f, -2.f, 3.f, 5.f, { { -4.f, -3.6f, 4.6f, 5.f } });
-    chimney(E, { -2.4f, -1.7f, 3.4f }, { 0.8f, 1.6f, 0.8f });
+    chimney(E, { -2.4f, -1.7f, 3.4f }, { 0.8f, 1.6f, 0.8f },
+            "La grille du puits est trop etroite pour toi... rapetisse. Pour ressortir, rembobine.");
 
     // C3 : compartiment ferme contre le mur sud -> escalier de rennes jusqu'a l'ouverture nord,
     // le monde boucle et on retombe dedans ; on ressort par le retour en arriere ou par la bonde
@@ -554,7 +563,8 @@ void story2(World& w)
     add(E, Kind::Floor, 10.f, 10.5f, 0.f, 7.f, -hz, -5.f);
     add(E, Kind::Floor, 7.5f, 10.5f, 0.f, 7.f, -5.5f, -5.f);
     add(E, Kind::Floor, 7.5f, 10.5f, 6.5f, 7.f, -hz, -5.f);
-    chimney(E, { 8.6f, 1.f, -6.2f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 8.6f, 1.f, -6.2f }, { 1.f, 2.f, 1.f },
+            "Les rennes menent a l'ouverture nord : saute dans le vide, le monde boucle.");
 }
 
 // ---------------------------------------------------------------------------
@@ -581,7 +591,8 @@ void story3(World& w)
     add(E, Kind::Floor, -4.f, -3.5f, 0.f, h, 3.5f, hz);
     add(E, Kind::Floor, 1.5f, 2.f, 0.f, h, 3.5f, hz);
     mover(E, Kind::Hazard, -1.8f, -0.2f, 0.f, 2.5f, 1.f, 3.f, { 0, 2.5f, 0 }, 0.5f);
-    chimney(E, { 0.5f, 1.f, 6.5f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 0.5f, 1.f, 6.5f }, { 1.5f, 2.f, 1.5f },
+            "Le broyeur va trop vite : fige-le quand il est en haut, et rapetisse pour le conduit.");
 
     // C2 : salle suspendue sous le plafond, cheminee au plafond, deux lasers balaient le haut
     // de la halle est -> figer, gravite inversee, clipping
@@ -590,7 +601,8 @@ void story3(World& w)
     add(E, Kind::Wall, 12.f, 12.5f, 5.f, h, -7.5f, -3.5f);
     add(E, Kind::Wall, 9.f, 12.f, 5.f, h, -7.5f, -7.f);
     add(E, Kind::Wall, 9.f, 12.f, 5.f, h, -4.f, -3.5f);
-    chimney(E, { 11.f, 8.f, -5.5f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 11.f, 8.f, -5.5f }, { 1.2f, 2.f, 1.2f },
+            "Fige les lasers, inverse la gravite, puis traverse le mur de la salle suspendue.");
     mover(E, Kind::Hazard, 4.f, hx, 6.f, h, -hz, -7.7f, { 0, 0, 15.7f }, 2.5f, 0.f);
     mover(E, Kind::Hazard, 4.f, hx, 6.f, h, -hz, -7.7f, { 0, 0, 15.7f }, 2.5f, 0.5f);
 
@@ -602,7 +614,8 @@ void story3(World& w)
     add(E, Kind::Floor, -4.f, -3.5f, 0.f, h, -hz, -3.5f);
     add(E, Kind::Floor, 1.5f, 2.f, 0.f, h, -hz, -3.5f);
     floorRect(E, -0.5f, 1.5f, -hz, -5.5f, false);
-    chimney(E, { 0.9f, 1.f, -7.3f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 0.9f, 1.f, -7.3f }, { 1.f, 2.f, 1.f },
+            "Le conduit est en haut du mur : gravite inversee et miniature. Le sol est invisible.");
 }
 
 // ---------------------------------------------------------------------------
@@ -630,7 +643,8 @@ void story4(World& w)
     add(E, Kind::Floor, -hx, -8.5f, 0.f, h, -2.5f, -2.f);
     mover(E, Kind::Hazard, -12.8f, -12.2f, 0.f, h, -2.f, 2.f, { 0, 1.6f, 0 }, 1.f, 0.f);
     mover(E, Kind::Hazard, -11.2f, -10.6f, 0.f, h, -2.f, 2.f, { 0, 1.6f, 0 }, 1.f, 0.5f);
-    chimney(E, { -8.9f, 1.f, 0.f }, { 0.8f, 2.f, 0.8f });
+    chimney(E, { -8.9f, 1.f, 0.f }, { 0.8f, 2.f, 0.8f },
+            "Le pare-feu s'ouvre par derriere : traverse le mur est, le monde boucle. Fige les presses.");
 
     // C2 : grenier ferme, conduit de 50 cm a 4,2 m -> escalier de rennes, miniature,
     // retour en arriere pour ressortir (ou la trappe du fond)
@@ -642,12 +656,14 @@ void story4(World& w)
     add(E, Kind::Floor, 1.5f, 2.f, 0.f, 7.5f, 4.5f, hz);
     add(E, Kind::Floor, -3.f, 2.f, 7.f, 7.5f, 4.f, hz);
     reindeer(E, -0.5f, -3.2f, 0, 1);
-    chimney(E, { -0.5f, 1.f, 6.2f }, { 1.f, 2.f, 1.f });
+    chimney(E, { -0.5f, 1.f, 6.2f }, { 1.f, 2.f, 1.f },
+            "Rennes jusqu'au conduit du grenier, miniature pour entrer, rembobine pour ressortir.");
 
     // C3 : ile invisible au-dessus du gouffre, cheminee accrochee dessous
     // -> gravite inversee, le monde boucle (on remonte par le bas), textures pour trouver l'ile
     add(E, Kind::Floor, 7.5f, 11.5f, 8.f, 9.f, -7.5f, -3.5f, false);
-    chimney(E, { 10.f, 7.f, -6.f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 10.f, 7.f, -6.f }, { 1.f, 2.f, 1.f },
+            "L'ile est invisible, au-dessus du gouffre : gravite inversee, le monde boucle, tu l'atteins par dessous.");
 }
 
 // ---------------------------------------------------------------------------
@@ -933,6 +949,13 @@ void respawnPlayer(World& w)
         w.carryingGift = false;
         spawnGiftAtPile(w);
     }
+}
+
+const char* chimneyHint(const Entity& c)
+{
+    for (const auto& [p, text] : hints)
+        if (std::fabs(p.x - c.pos.x) + std::fabs(p.y - c.pos.y) + std::fabs(p.z - c.pos.z) < 0.01f) return text;
+    return nullptr;
 }
 
 bool isOutOfLevel(const World& w)
