@@ -463,6 +463,7 @@ bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; 
 bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
 float playerFacing() { return facing; }
 void setPlayerFacing(float yaw) { facing = yaw; }
+bool playerGrounded() { return grounded; }
 
 
 PlayerInput readPlayerInput(float camYaw, bool mirrored)
@@ -758,20 +759,41 @@ void drawPlayer(const World& w, const Camera3D& cam)
     }
 }
 
-void drawPlayerGhost(const World& w, Vec3 pos, Color tint)
+void drawPlayerGhost(const World& w, Vec3 pos, Color tint, const GhostPose& pose)
 {
     const Entity& p = w.player;
-    float up = w.gravity >= 0 ? 1.f : -1.f;
+    float up = pose.up != 0.f ? (pose.up > 0.f ? 1.f : -1.f) : (w.gravity >= 0 ? 1.f : -1.f);
+    float size = pose.height > 0.f ? pose.height / p.size.y : 1.f;   // boite a la taille de la silhouette
     if (!haveCam || !w.texturesVisible) {
-        DrawCubeWires({ pos.x, pos.y, pos.z }, p.size.x, p.size.y, p.size.z, tint);
+        DrawCubeWires({ pos.x, pos.y, pos.z }, p.size.x * size, p.size.y * size, p.size.z * size, tint);
         return;
     }
     // Le shader des sprites jette les pixels a moins de 50 % d'opacite : on garde l'opacite pleine et
     // l'alpha demande assombrit la teinte (en melange additif, plus sombre = plus transparent)
     float k = tint.a / 255.f;
     tint = { (unsigned char)(tint.r * k), (unsigned char)(tint.g * k), (unsigned char)(tint.b * k), 255 };
-    Vector3 feet = { pos.x, pos.y - up * p.size.y / 2, pos.z };
-    float height = shownHeight > 0.f ? shownHeight : p.size.y;
-    drawSpriteBillboard(lastCam, sheets[DIR_FACE], spriteAnimFrame(kIdleAnim, animTime), kRowIdle, feet, height,
-                        { 0.f, up, 0.f }, tint);
+    Vector3 feet = { pos.x, pos.y - up * p.size.y * size / 2, pos.z };
+    float height = pose.height > 0.f ? pose.height : shownHeight > 0.f ? shownHeight : p.size.y;
+    Dir dir = DIR_FACE;
+    int row = kRowIdle, col = spriteAnimFrame(kIdleAnim, animTime);
+    if (pose.turned) {
+        // Planche selon la direction de la silhouette vue depuis la camera (comme drawPlayer)
+        const Camera3D& cam = lastCam;
+        Vector3 f = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
+        Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
+        float dx = std::sin(pose.facing), dz = std::cos(pose.facing);
+        float away = dx * f.x + dz * f.z, toRight = dx * r.x + dz * r.z;
+        dir = std::fabs(away) >= std::fabs(toRight) ? (away > 0 ? DIR_BACK : DIR_FACE) : (toRight > 0 ? DIR_RIGHT : DIR_LEFT);
+        col = spriteAnimFrame(kIdleAnim, pose.clock);
+        if (pose.airborne) {
+            // 1 = impulsion ... 5 = chute (vitesse d'un saut complet a taille normale : environ 7,5 m/s)
+            row = kRowJump;
+            float t = std::clamp(0.5f - pose.vy / 15.f, 0.f, 1.f);
+            col = 1 + (int)(t * 4.f + 0.5f);
+        } else if (pose.running) {
+            row = kRowRun;
+            col = spriteAnimFrame(kRunAnim, pose.clock);
+        }
+    }
+    drawSpriteBillboard(lastCam, sheets[dir], col, row, feet, height, { 0.f, up, 0.f }, tint);
 }

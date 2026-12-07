@@ -8,6 +8,8 @@
 //   ./build/level_test 9 10       seulement ces niveaux
 //   ./build/level_test -s42       autre graine (cadeaux places autrement sur la pile)
 #include "core/contract.hpp"
+#include "core/ghost.hpp"
+#include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "level/level.hpp"
 #include "player/player.hpp"
@@ -48,9 +50,18 @@ bool overlaps(const Entity& a, const Entity& b)
         && std::fabs(a.pos.z - b.pos.z) * 2 < a.size.z + b.size.z;
 }
 
+// Fantome du record : trajectoire enregistree pendant un scenario (comme Game::recordGhost), et les
+// positions exactes de chaque pas pour verifier le rejeu
+struct GhostCheck {
+    GhostRecorder rec;
+    std::vector<std::pair<float, GhostFrame>> exact;
+    GhostRun run;
+};
+
 // --- Simulation : reprend Game::stepPlaying et Game::toggleGlitch ---
 struct Sim {
     World w;
+    GhostCheck* ghost = nullptr;
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
     int level = 0;
@@ -118,6 +129,17 @@ struct Sim {
         bool crushed = updateMovers(w, kDt);
         updatePlayer(w, kDt, in);
         in.jumpPressed = in.interact = false;   // un appui = un seul pas
+        if (ghost) {
+            GhostFrame f;
+            f.pos = w.player.pos;
+            f.facing = playerFacing();
+            f.height = w.player.size.y;
+            bool running = w.player.vel.x * w.player.vel.x + w.player.vel.z * w.player.vel.z > 1.f;
+            f.flags = (unsigned char)((w.gravity < 0 ? kGhostInverted : 0) | (playerGrounded() ? 0 : kGhostAirborne)
+                                      | (running ? kGhostRunning : 0));
+            ghost->rec.record(t, f);
+            ghost->exact.push_back({ t, f });
+        }
         int n = (int)active.size();
         if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * (crashPhase ? kCrashPhaseHeat : 1.f) * kDt;
         else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * kDt;
@@ -280,10 +302,11 @@ float feet(const Sim& s)
 Action above(float y) { return until("feet above", [=](const Sim& s) { return feet(s) > y; }); }
 Action below(float y) { return until("feet below", [=](const Sim& s) { return feet(s) < y; }); }
 
-bool run(int index, const Script& script, bool verbose, const char* blocked = nullptr)
+bool run(int index, const Script& script, bool verbose, const char* blocked = nullptr, GhostCheck* ghost = nullptr)
 {
     Sim s;
     s.start(index);
+    s.ghost = ghost;
     if (verbose)
         for (const Entity& e : s.w.entities)
             if (e.model == -1)
@@ -327,6 +350,7 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
         return false;
     }
     bool ok = done == total && (!info.finale || s.serverDown);   // finale : il faut aussi faire planter le serveur
+    if (ghost) ghost->run = ghost->rec.finish(s.t);
     std::printf("  %s niveau %d \"%s\" : %d / %d cheminees%s en %.1f s (chrono %.0f s)\n", ok ? "OK   " : "ECHEC", index, info.name, done,
                 total, info.finale ? (s.serverDown ? " + serveur plante" : ", serveur debout") : "", s.t, info.time);
     return ok;
@@ -339,6 +363,8 @@ std::vector<std::pair<int, Script>> scenarios();
 // Raccourcis qui doivent echouer (le scenario doit planter ou se bloquer avant la fin)
 struct Shortcut { int index; const char* name; Script script; };
 std::vector<Shortcut> shortcuts();
+// Fantome du record : enregistrement sur une vraie partie, rejeu, fichier, fichiers abimes (renvoie les echecs)
+int ghostTests(int& ran);
 }
 
 int main(int argc, char** argv)
@@ -372,6 +398,7 @@ int main(int argc, char** argv)
         failed += missing > 0;
         std::printf("  %s niveau %d : %d cheminee(s) sans indice\n", missing ? "ECHEC" : "OK   ", i, missing);
     }
+    if (only.empty()) failed += ghostTests(ran);
     std::printf("%d / %d scenarios reussis\n", ran - failed, ran);
     return failed ? 1 : 0;
 }
@@ -850,5 +877,184 @@ std::vector<Shortcut> shortcuts()
         all.push_back({ 13, "serveur debout avec un seul bug", b.s });
     }
     return all;
+}
+}
+
+// ---------------------------------------------------------------------------
+// Fantome du record (core/ghost.hpp)
+// ---------------------------------------------------------------------------
+namespace {
+bool report(bool ok, const char* what, const std::string& detail)
+{
+    std::printf("  %s fantome : %s%s%s\n", ok ? "OK   " : "ECHEC", what, detail.empty() ? "" : " : ", detail.c_str());
+    return ok;
+}
+
+float distance(Vec3 a, Vec3 b)
+{
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+bool sameRun(const GhostRun& a, const GhostRun& b)
+{
+    if (a.time != b.time || a.frames.size() != b.frames.size()) return false;
+    for (size_t i = 0; i < a.frames.size(); ++i) {
+        const GhostFrame& f = a.frames[i];
+        const GhostFrame& g = b.frames[i];
+        if (f.pos.x != g.pos.x || f.pos.y != g.pos.y || f.pos.z != g.pos.z || f.facing != g.facing
+            || f.height != g.height || f.flags != g.flags)
+            return false;
+    }
+    return true;
+}
+
+std::vector<unsigned char> readAll(const char* path)
+{
+    std::vector<unsigned char> b;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return b;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) b.push_back((unsigned char)c);
+    std::fclose(f);
+    return b;
+}
+
+void writeAll(const char* path, const std::vector<unsigned char>& b)
+{
+    FILE* f = std::fopen(path, "wb");
+    if (!f) return;
+    if (!b.empty()) std::fwrite(b.data(), 1, b.size(), f);
+    std::fclose(f);
+}
+
+int ghostTests(int& ran)
+{
+    int failed = 0;
+    auto check = [&](bool ok, const char* what, const std::string& detail) {
+        ++ran;
+        failed += !report(ok, what, detail);
+    };
+
+    // 1. Enregistrement pendant la vraie solution du niveau 1 (gravite inversee)
+    GhostCheck g;
+    bool solved = false;
+    for (auto& [index, script] : scenarios())
+        if (index == 1) { solved = run(index, script, false, nullptr, &g); break; }
+    const GhostRun& rec = g.run;
+    bool inverted = false, upright = false, airborne = false, running = false;
+    for (const GhostFrame& f : rec.frames) {
+        ((f.flags & kGhostInverted) ? inverted : upright) = true;
+        airborne = airborne || (f.flags & kGhostAirborne);
+        running = running || (f.flags & kGhostRunning);
+    }
+    size_t want = (size_t)(rec.time * kGhostRate + 1e-3f) + 1;   // un echantillon par 1 / 30 s, instant 0 compris
+    check(solved && !rec.empty() && rec.frames.size() + 1 >= want && rec.frames.size() <= want + 1 && inverted && upright
+              && airborne && running,
+          "enregistrement (niveau 1)",
+          TextFormat("%d echantillons pour %.2f s, a l'envers %d, debout %d, saut %d, course %d", (int)rec.frames.size(), rec.time,
+                     inverted, upright, airborne, running));
+
+    // 2. Rejeu : a chaque pas, la position interpolee colle a la vraie. Ecart max : un atterrissage ou un
+    // plafond heurte entre deux echantillons (angle coupe, au plus quelques cm) ; sens : la gravite qui
+    // s'inverse entre deux echantillons (au plus 2 pas de 1/120 s par bascule)
+    float worst = 0.f, sum = 0.f;
+    int flagMiss = 0, flips = 0;
+    for (size_t i = 0; i < g.exact.size(); ++i) {
+        const auto& [t, real] = g.exact[i];
+        GhostSample s = ghostAt(rec, t);
+        float d = distance(s.frame.pos, real.pos);
+        worst = std::max(worst, d);
+        sum += d;
+        flagMiss += (s.frame.flags & kGhostInverted) != (real.flags & kGhostInverted);
+        flips += i > 0 && (real.flags & kGhostInverted) != (g.exact[i - 1].second.flags & kGhostInverted);
+    }
+    float mean = g.exact.empty() ? 1.f : sum / g.exact.size();
+    GhostSample end = ghostAt(rec, rec.duration() + kGhostFadeOut * 0.5f), gone = ghostAt(rec, rec.duration() + kGhostFadeOut);
+    GhostSample mid = ghostAt(rec, rec.duration() * 0.5f);
+    check(worst < 0.25f && mean < 0.01f && flagMiss <= 2 * flips && mid.fade == 1.f && std::fabs(end.fade - 0.5f) < 0.01f
+              && gone.fade == 0.f,
+          "rejeu au chrono",
+          TextFormat("ecart moyen %.4f m (max %.3f), sens faux sur %d pas pour %d bascules, fondu final %.2f puis %.2f", mean, worst,
+                     flagMiss, flips, end.fade, gone.fade));
+
+    // 3. Teleportation (plantage, monde qui boucle) : saut net, pas de glissade a travers le niveau
+    GhostRun jump;
+    jump.time = 1.f;
+    GhostFrame a, b;
+    a.pos = { 0.f, 1.f, 0.f };
+    b.pos = { 10.f, 1.f, 0.f };
+    jump.frames = { a, a, b, b };
+    float x1 = ghostAt(jump, 1.4f / kGhostRate).frame.pos.x, x2 = ghostAt(jump, 1.6f / kGhostRate).frame.pos.x;
+    float x3 = ghostAt(jump, 0.5f / kGhostRate).frame.pos.x;
+    check(x1 == 0.f && x2 == 10.f && x3 == 0.f, "teleportation sans glissade", TextFormat("x %.2f puis %.2f", x1, x2));
+
+    // 4. Fichier : aller-retour identique ; absent ou abime = pas de fantome (et rien d'ecrase)
+    const char* path = "ghost_test.dat";
+    GhostRun back;
+    bool saved = saveGhostFile(path, 1, rec), loaded = loadGhostFile(path, 1, back);
+    std::vector<unsigned char> good = readAll(path);
+    check(saved && loaded && sameRun(rec, back), "fichier (aller-retour)", TextFormat("%d octets", (int)good.size()));
+
+    int accepted = 0;
+    SetTraceLogLevel(LOG_ERROR);   // les fichiers abimes sont signales par un avertissement chacun : attendu ici
+    auto rejects = [&](const char* why, const std::vector<unsigned char>& bytes, int level) {
+        writeAll(path, bytes);
+        GhostRun out = jump;
+        if (loadGhostFile(path, level, out) || !sameRun(out, jump)) {
+            ++accepted;
+            std::printf("    accepte a tort : %s\n", why);
+        }
+    };
+    if (good.size() > 40) {
+        auto bad = good;
+        bad[0] = 'X';
+        rejects("signature", bad, 1);
+        bad = good;
+        bad[4] = 99;
+        rejects("version", bad, 1);
+        rejects("autre niveau", good, 2);
+        rejects("coupe", std::vector<unsigned char>(good.begin(), good.end() - 1), 1);
+        rejects("en-tete seul", std::vector<unsigned char>(good.begin(), good.begin() + 24), 1);
+        bad = good;
+        bad.push_back(0);
+        rejects("octet en trop", bad, 1);
+        bad = good;
+        for (int i = 0; i < 4; ++i) bad[24 + i] = 0xFF;   // x du premier echantillon : nan
+        rejects("nan", bad, 1);
+        bad = good;
+        for (int i = 0; i < 4; ++i) bad[20 + i] = 0xFF;   // nombre d'echantillons enorme
+        rejects("nombre enorme", bad, 1);
+        rejects("vide", {}, 1);
+        rejects("texte", { 'b', 'e', 's', 't', '1', ' ', '4', '2' }, 1);
+    }
+    std::remove(path);
+    GhostRun out;
+    bool missing = !loadGhostFile(path, 1, out) && out.frames.empty();
+    SetTraceLogLevel(LOG_WARNING);
+    setSettingsReadOnly(true);   // mode capture : aucun fichier fantome ecrit
+    bool readOnly = !saveGhost(1, rec);
+    setSettingsReadOnly(false);
+    check(good.size() > 40 && accepted == 0 && missing && readOnly, "fichiers absents ou abimes ignores",
+          TextFormat("%d accepte(s) a tort", accepted));
+
+    // 5. ghost<N>.dat va avec le record de settings.cfg (au centieme pres) : sans ce record (settings.cfg
+    // efface ou remplace), fantome perime ignore. Deux derniers emplacements ; un vrai fichier de joueur y
+    // est remis apres le test
+    const int kept = Settings::kMaxSavedLevels - 2, stale = Settings::kMaxSavedLevels - 1;
+    const std::string keptPath = "ghost" + std::to_string(kept) + ".dat", stalePath = "ghost" + std::to_string(stale) + ".dat";
+    const std::vector<unsigned char> keptOld = readAll(keptPath.c_str()), staleOld = readAll(stalePath.c_str());
+    bool written = saveGhostFile(keptPath.c_str(), kept, rec) && saveGhostFile(stalePath.c_str(), stale, rec);
+    settings().bestTime[kept] = std::round(rec.time * 100.f) / 100.f;   // relu de settings.cfg (%.2f)
+    settings().bestTime[stale] = 0.f;
+    SetTraceLogLevel(LOG_ERROR);   // le fantome perime est signale par un avertissement : attendu ici
+    bool keptOk = bestGhost(kept) != nullptr, staleOk = bestGhost(stale) == nullptr;
+    SetTraceLogLevel(LOG_WARNING);
+    std::remove(keptPath.c_str());
+    std::remove(stalePath.c_str());
+    if (!keptOld.empty()) writeAll(keptPath.c_str(), keptOld);
+    if (!staleOld.empty()) writeAll(stalePath.c_str(), staleOld);
+    settings().bestTime[kept] = 0.f;
+    check(written && keptOk && staleOk, "fantome du disque lie au record", TextFormat("garde %d, perime ignore %d", keptOk, staleOk));
+    return failed;
 }
 }

@@ -16,6 +16,9 @@ namespace {
 // image PNG par instant t (out_1.png, out_2.png...), puis quitte. Son coupe, sauvegarde intacte,
 // fenetre sans focus (aucune touche ni souris du joueur n'y arrive). delivered=1 : cheminees deja livrees.
 // light=0 : reglage "Eclairage" coupe. from=N : niveau N joue d'abord (lutin retourne), puis passage au niveau demande.
+// ghostout=C:/tmp/g.dat : a la fin, ecrit la trajectoire de la partie (fichier fantome) ; copiee en
+// ghost<N>.dat dans le dossier du jeu, une autre capture du niveau N la rejoue (fantome du record).
+// ghost=0 : reglage "Fantome du record" coupe.
 struct Capture {
     bool on = false;
     Game::CaptureSetup setup;
@@ -24,6 +27,8 @@ struct Capture {
     std::string menu;
     bool flashes = true;   // flashes=0 : reglage "Flashs et clignotements" coupe
     bool lighting = true;  // light=0 : reglage "Eclairage" coupe
+    std::string ghostOut;  // ghostout= : fichier fantome de la partie capturee
+    bool ghost = true;     // ghost=0 : reglage "Fantome du record" coupe
 };
 
 std::vector<float> floats(const std::string& s)
@@ -67,6 +72,8 @@ Capture readCapture()
         else if (k == "delivered") c.setup.delivered = v != "0";
         else if (k == "light") c.lighting = v != "0";
         else if (k == "from") c.setup.from = std::atoi(v.c_str());
+        else if (k == "ghostout") c.ghostOut = v;
+        else if (k == "ghost") c.ghost = v != "0";
     }
     if (c.times.empty()) c.times.push_back(1.f);
     if (c.out.size() > 4 && c.out.substr(c.out.size() - 4) == ".png") c.out.resize(c.out.size() - 4);
@@ -111,6 +118,7 @@ int main()
         settings().masterVolume = 0.f;
         if (!cap.flashes) settings().screenFlashes = false;
         if (!cap.lighting) settings().lighting = false;
+        if (!cap.ghost) settings().showGhost = false;
     }
     applySettings();
     // Sans peripherique audio (ni PulseAudio / PipeWire, ni ALSA), raylib charge les musiques sans tampon
@@ -140,6 +148,7 @@ int main()
                 }
                 game.draw();
             }
+            if (!cap.ghostOut.empty()) game.saveGhostRun(cap.ghostOut);
         }
         while (!cap.on && !WindowShouldClose() && !game.shouldQuit()) {
             game.update(GetFrameTime());
