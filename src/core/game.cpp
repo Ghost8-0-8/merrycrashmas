@@ -2127,7 +2127,7 @@ void Game::drawRunHud()
 
     // R maintenu : barre qui se remplit avant de recommencer
     if (restartHold > 0.f) {
-        const int cx = (GetScreenWidth() - kPanelWidth) / 2, by = GetScreenHeight() / 2 + 40, bw = 320;
+        const int cx = playCenterX(), by = GetScreenHeight() / 2 + 40, bw = 320;   // niveau 0 : pas de panneau
         const char* txt = "Maintiens R : recommencer";
         DrawRectangle(cx - bw / 2 - 14, by - 36, bw + 28, 66, { 0, 0, 0, 170 });
         DrawText(txt, cx - MeasureText(txt, 20) / 2, by - 26, 20, RAYWHITE);
