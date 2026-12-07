@@ -564,7 +564,15 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     if (grounded && !wasGrounded && fallSpeed > 2.f) {
         ev.landed = true;
         ev.impact = fallSpeed;
-        playFootstep(std::fmin(1.f, 0.6f + fallSpeed / 25.f));   // plus fort apres une grosse chute
+        float vol = std::fmin(1.f, 0.6f + fallSpeed / 25.f);    // plus fort apres une grosse chute
+        if (isOnSnow(w)) {
+            playSnowStep(vol);
+            Vec3 feet = { p.pos.x, p.pos.y - p.size.y / 2, p.pos.z };
+            addFootprint(feet, facing, 0);
+            addFootprint(feet, facing, 1);
+        } else {
+            playFootstep(vol);
+        }
         squash = -std::fmin(0.35f, fallSpeed / 45.f);
         squashVel = 0.f;
     }
@@ -579,7 +587,12 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     if (grounded && moving && hspeed > 2.f * std::sqrt(scale)) {
         if (footfall != lastFootfall) {
             ev.footstep = true;
-            playFootstep();
+            if (isOnSnow(w)) {   // crissement + empreinte du pied qui se pose (alternance gauche / droite)
+                playSnowStep();
+                addFootprint({ p.pos.x, p.pos.y - p.size.y / 2, p.pos.z }, facing, footfall & 1);
+            } else {
+                playFootstep();
+            }
         }
     }
     lastFootfall = footfall;

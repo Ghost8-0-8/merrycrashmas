@@ -22,6 +22,13 @@ int firstStoryLevel();
 
 // Construit le niveau et place le lutin au depart.
 void buildLevel(World& world, int index);
+// Orientation de depart de la camera (radians) pour le niveau construit : le niveau 0 commence
+// dehors, face a l'atelier.
+float spawnYaw();
+// Neige du village (niveau 0) : le lutin y est-il pose ? Empreinte de botte a `feet`,
+// orientee selon `facing` (radians, 0 = +z), pied gauche (side = 0) ou droit (1).
+bool isOnSnow(const World& world);
+void addFootprint(Vec3 feet, float facing, int side);
 // Chute dans un trou ou hors du monde : retour au depart, le cadeau porte retourne sur la pile.
 void respawnPlayer(World& world);
 // Vrai si le lutin est sorti du niveau (tombe dans un trou, aspire par un trou du plafond...).

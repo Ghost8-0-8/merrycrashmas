@@ -3,9 +3,11 @@
 #include "raylib.h"
 #include "rlgl.h"
 #include "utils/spritesheet.hpp"
+#include "ui/ui.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <utility>
 
 // Conventions des niveaux :
 // - Kind::Floor = indestructible (sol, plafond, baies serveur) : jamais traversable, meme en noclip.
@@ -197,16 +199,141 @@ void begin(World& w, Vec3 start, std::vector<Vec3> giftPile)
 }
 
 // ---------------------------------------------------------------------------
+// Village de Noel autour de l'atelier (niveau 0) : sol enneige, maisons, lampadaires,
+// sapins, bonshommes de neige. Les maisons sont dessinees avec des formes simples ; si
+// assets/models/town_house_<i>.glb existe, ce modele est dessine a la place (meme emprise).
+// ---------------------------------------------------------------------------
+constexpr float kDoorWidth = 1.3f;          // m, battant de la porte d'entree
+constexpr float kDoorHeight = 2.4f;
+constexpr float kTownDoorX = -2.f;          // porte de l'atelier, mur avant (z = +7)
+float hash01(int i);                        // plus bas
+constexpr float kTownHalf = 30.f;           // le village s'etend sur 60 x 60 m
+constexpr int kSnowGroundModel = -10;       // Entity::model d'un sol enneige (distinct de -1 foyer, -2 ecran, -3 vitre, -4 toux)
+constexpr int kTownHouseVariants = 4;
+constexpr int kTownFlakes = 260;
+
+struct TownHouse { Vector3 pos; Vector3 size; float roofH; Color color; int variant; float yaw; };
+// 0 lampadaire, 1 sapin (sprite), 2 bonhomme de neige, 3 banc, 4 congere, 5 sapin 3D, 6 grand sapin de la place,
+// 7 sucre d'orge 3D, 8 traineau, 9 barriere (size = longueur, le long de x)
+struct TownProp { int kind; Vector3 pos; float size; };
+std::vector<TownHouse> townHouses;
+std::vector<TownProp> townProps;
+bool hasTown = false;
+bool doorIsReal = false;                    // la porte donne vraiment dehors (pas de nuit dessinee derriere)
+// Halos de lumiere et empreintes de pas dans la neige
+Texture2D lampGlowTex{};
+Texture2D footprintTex{};
+struct Footprint { Vector3 pos; float facing; float time; };
+std::vector<Footprint> footprints;
+constexpr size_t kMaxFootprints = 240;
+constexpr float kFootprintLife = 30.f;      // s avant de disparaitre (la neige les recouvre)
+constexpr float kFootprintFade = 8.f;       // s de fondu a la fin
+
+// Maison : corps solide (collision, invisible) + description pour le dessin
+void townHouse(std::vector<Entity>& E, float x, float z, float w, float d, float hgt, Color c, int variant)
+{
+    add(E, Kind::Floor, x - w / 2, x + w / 2, 0, hgt + d * 0.35f, z - d / 2, z + d / 2, false);
+    townHouses.push_back({ { x, 0.f, z }, { w, hgt, d }, d * 0.35f, c, variant, 0.f });
+}
+
+void buildTown(std::vector<Entity>& E)
+{
+    townHouses.clear();
+    townProps.clear();
+    hasTown = true;
+    const float T = kTownHalf;
+    // Sol enneige autour de la maison (sans recouvrir son plancher)
+    auto snowGround = [&](float x0, float x1, float z0, float z1) {
+        add(E, Kind::Floor, x0, x1, -kThick, 0.f, z0, z1);
+        E.back().model = kSnowGroundModel;
+    };
+    snowGround(-T, T, 7, T);            // devant (le mur et le seuil de porte compris)
+    snowGround(-T, -10, -T, 7);         // a gauche
+    snowGround(10, T, -T, 7);           // a droite
+    snowGround(-10, 10, -T, -7);        // derriere
+    // Limites invisibles du village
+    add(E, Kind::Floor, -T - 1, -T, 0, 12, -T, T, false);
+    add(E, Kind::Floor, T, T + 1, 0, 12, -T, T, false);
+    add(E, Kind::Floor, -T, T, 0, 12, -T - 1, -T, false);
+    add(E, Kind::Floor, -T, T, 0, 12, T, T + 1, false);
+
+    // Maisons en arc de cercle face a l'atelier, et quelques-unes sur les cotes
+    const Color red = { 176, 52, 48, 255 }, green = { 54, 120, 78, 255 }, blue = { 70, 104, 160, 255 },
+                cream = { 226, 206, 168, 255 }, pink = { 214, 128, 140, 255 };
+    townHouse(E, -16.f, 22.f, 7.f, 6.f, 4.f, red, 0);
+    townHouse(E, -6.f, 25.f, 6.f, 5.f, 3.6f, cream, 1);
+    townHouse(E, 5.f, 25.f, 7.f, 6.f, 4.4f, green, 2);
+    townHouse(E, 16.f, 21.f, 6.f, 6.f, 3.8f, blue, 3);
+    townHouse(E, -23.f, 8.f, 6.f, 6.f, 3.8f, pink, 1);
+    townHouse(E, 23.f, 7.f, 7.f, 6.f, 4.2f, red, 2);
+    townHouse(E, -22.f, -12.f, 7.f, 6.f, 4.f, green, 3);
+    townHouse(E, 22.f, -14.f, 6.f, 6.f, 3.6f, cream, 0);
+
+    // Lampadaires le long de l'allee qui mene a la porte, sapins et bonshommes de neige
+    for (float z : { 10.5f, 15.5f, 20.5f }) {
+        townProps.push_back({ 0, { kTownDoorX - 2.6f, 0.f, z }, 3.2f });
+        townProps.push_back({ 0, { kTownDoorX + 2.6f, 0.f, z }, 3.2f });
+    }
+    const float trees[][2] = { { -12, 12 }, { 9, 12 }, { -26, 26 }, { 26, 27 }, { 12, 17 }, { -11, 17 },
+                               { -27, -3 }, { 27, -4 }, { -15, -25 }, { 15, -25 }, { 0, -22 } };
+    for (auto& t : trees) townProps.push_back({ 1, { t[0], 0.f, t[1] }, 3.2f + 1.4f * hash01((int)(t[0] * 7 + t[1] * 13)) });
+    townProps.push_back({ 2, { 4.f, 0.f, 11.f }, 1.f });
+    townProps.push_back({ 2, { -9.f, 0.f, 9.5f }, 0.85f });
+    // Bancs enneiges le long de l'allee, congeres un peu partout
+    townProps.push_back({ 3, { kTownDoorX - 4.2f, 0.f, 13.f }, 1.f });
+    townProps.push_back({ 3, { kTownDoorX + 4.2f, 0.f, 18.f }, 1.f });
+    const float mounds[][3] = { { -14, 9, 1.4f }, { 8, 9, 1.1f }, { -20, 17, 1.6f }, { 20, 15, 1.3f }, { -4, 29, 1.8f },
+                                { 12, 28, 1.2f }, { -28, 0, 1.5f }, { 28, 2, 1.4f }, { -6, -26, 1.6f }, { 8, -27, 1.2f } };
+    for (auto& m : mounds) townProps.push_back({ 4, { m[0], 0.f, m[1] }, m[2] });
+
+    // Foret de sapins 3D enneiges le long des limites du village
+    int n = 0;
+    for (float a = -T + 2.f; a <= T - 2.f; a += 3.6f, ++n) {
+        float j = hash01(n * 7 + 300) - 0.5f;
+        float sz = 4.5f + 2.5f * hash01(n * 11 + 301);
+        townProps.push_back({ 5, { a + j, 0.f, T - 1.6f - std::fabs(j) }, sz });
+        townProps.push_back({ 5, { a - j, 0.f, -T + 1.6f + std::fabs(j) }, sz * 0.95f });
+        townProps.push_back({ 5, { -T + 1.6f + std::fabs(j), 0.f, a - j }, sz * 1.05f });
+        townProps.push_back({ 5, { T - 1.6f - std::fabs(j), 0.f, a + j }, sz });
+    }
+    // Grand sapin de la place (collision), traineau garde avec ses cadeaux (collision)
+    townProps.push_back({ 6, { 15.f, 0.f, 11.5f }, 7.f });
+    add(E, Kind::Floor, 13.9f, 16.1f, 0, 7, 10.4f, 12.6f, false);
+    townProps.push_back({ 8, { -7.5f, 0.f, 14.f }, 1.f });
+    add(E, Kind::Floor, -8.9f, -6.1f, 0, 1.4f, 13.4f, 14.6f, false);
+    // Sucres d'orge le long de l'allee
+    for (float z = 9.5f; z <= 23.f; z += 3.f)
+        for (float sx : { -1.f, 1.f }) townProps.push_back({ 7, { kTownDoorX + sx * 1.65f, 0.f, z + 1.5f }, 1.1f });
+    // Barrieres blanches devant les maisons (ouvertes devant la porte)
+    for (const TownHouse& h : townHouses) {
+        float sg = h.pos.z > 0.f ? -1.f : 1.f, fz = h.pos.z + sg * (h.size.z / 2 + 1.6f);
+        float half = h.size.x / 2 + 0.4f, seg = half - 0.9f;
+        townProps.push_back({ 9, { h.pos.x - 0.9f - seg / 2, 0.f, fz }, seg });
+        townProps.push_back({ 9, { h.pos.x + 0.9f + seg / 2, 0.f, fz }, seg });
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Niveau 0 : premier jour (aucun bug). Apprendre a ramasser, sauter, livrer.
 // ---------------------------------------------------------------------------
 void level0(World& w)
 {
     auto& E = w.entities;
     const float h = 6.f;
-    begin(w, { -7.f, 0.6f, 0.f }, { { -7.f, 0, 4.5f }, { -8.f, 0, 5.5f }, { -6.f, 0, 5.5f } });
+    // Le lutin arrive dehors, dans le village, face a la porte de l'atelier
+    begin(w, { kTownDoorX, 0.6f, 15.f }, { { -7.f, 0, 4.5f }, { -8.f, 0, 5.5f }, { -6.f, 0, 5.5f } });
     floorRect(E, -10, 10, -7, 7);
     ceilingRect(E, h, -10, 10, -7, 7);
-    shell(E, 10, 7, h);
+    // Murs, le mur avant perce d'une vraie porte (linteau au-dessus)
+    setRoom(10, 7, h);
+    const float dx0 = kTownDoorX - kDoorWidth / 2, dx1 = kTownDoorX + kDoorWidth / 2;
+    add(E, Kind::Wall, -10 - kThick, -10, 0, h, -7, 7);
+    add(E, Kind::Wall, 10, 10 + kThick, 0, h, -7, 7);
+    add(E, Kind::Wall, -10, 10, 0, h, -7 - kThick, -7);
+    add(E, Kind::Wall, -10 - kThick, dx0, 0, h, 7, 7 + kThick);
+    add(E, Kind::Wall, dx1, 10 + kThick, 0, h, 7, 7 + kThick);
+    add(E, Kind::Wall, dx0, dx1, kDoorHeight, h, 7, 7 + kThick);
+    buildTown(E);
 
     add(E, Kind::Wall, -3.5f, -0.5f, 0, 1, -4, -2);           // etabli
     E.back().model = kCoughModel;
@@ -870,7 +997,7 @@ struct Decor {
     bool twinkle = false;   // luminosite qui pulse (guirlande du sapin)
 };
 std::vector<Decor> decors;
-struct Window { Vector3 feet; Facing facing; };
+struct Window { Vector3 feet; Facing facing; bool lit = false; };   // lit : vue de dehors, interieur eclaire
 std::vector<Window> windows;
 
 Vector3 rightOf(Facing f)
@@ -951,6 +1078,53 @@ bool hearthFits(const World& w, float x, float hx, float hz)
         && onFloor(w, x0, z1) && onFloor(w, x1, z1) && onFloor(w, x, z1);
 }
 
+// --- Porte d'entree decorative (mur avant), habillee avec decoration1.png ---
+// Pas de collision, elle ne s'ouvre pas : c'est un decor. Battant genere (makeDoorTexture).
+constexpr float kDoorFrame = 0.14f;         // m, montants et linteau
+constexpr float kDoorFrameDepth = 0.1f;     // m, saillie du cadre devant le mur
+constexpr float kDoorHalfSpan = 1.25f;      // m, demi-largeur occupee avec les guirlandes
+constexpr float kDoorClearance = 0.8f;      // m devant la porte qui doivent rester libres
+constexpr float kDoorStockingGap = 2.6f;    // m d'ecart avec les chaussettes de la pile
+SpriteSheet doorDecorSheet;                 // decoration1.png : coins, guirlandes verticales, noeud, cloche
+enum DoorSprite { DS_CORNER_L, DS_CORNER_R, DS_VINE_L, DS_VINE_R, DS_SWAG, DS_BOW, DS_BELL };
+const std::vector<Rectangle> kDoorDecorRegions = {   // meme ordre que DoorSprite
+    { 20, 728, 180, 256 },      // coin gauche (noeud, cloche, boules)
+    { 248, 728, 192, 248 },     // coin droit
+    { 516, 732, 108, 252 },     // guirlande verticale (cloche en haut)
+    { 936, 728, 96, 256 },      // guirlande verticale (ruban)
+    { 788, 216, 352, 144 },     // feston (rangee 2)
+    { 1100, 780, 196, 168 },    // grand noeud
+    { 1312, 788, 112, 136 },    // cloche
+};
+Texture2D doorTex{};
+bool hasDoor = false;
+// Ouverture automatique quand le lutin approche (hysteresis : pas de battement a la limite)
+constexpr float kDoorOpenRange = 2.f;       // m : s'ouvre en dessous
+constexpr float kDoorCloseRange = 2.6f;     // m : se ferme au-dela
+constexpr float kDoorMaxAngle = 1.75f;      // rad (100 deg), vers l'interieur de la piece
+constexpr float kDoorSpeed = 2.4f;          // rad/s
+bool doorWantOpen = false;
+float doorAngle = 0.f;
+Vector3 doorBase{};                          // bas-centre du battant, sur la face du mur
+Facing doorFacing = FACE_NEG_Z;
+
+// La porte centree en x tient-elle contre le mur avant (z = +hz) sans rien toucher, sur du sol ?
+bool doorFits(const World& w, float x, float hx, float hz, bool avoid, float avoidX)
+{
+    float x0 = x - kDoorHalfSpan, x1 = x + kDoorHalfSpan;
+    if (x0 < -hx + 0.3f || x1 > hx - 0.3f) return false;
+    if (avoid && std::fabs(x - avoidX) < kDoorStockingGap + kDoorHalfSpan) return false;
+    float z0 = hz - kDoorClearance, z1 = hz;
+    for (const Entity& e : w.entities) {
+        float ex0 = e.pos.x - e.size.x / 2, ex1 = e.pos.x + e.size.x / 2;
+        float ey0 = e.pos.y - e.size.y / 2, ey1 = e.pos.y + e.size.y / 2;
+        float ez0 = e.pos.z - e.size.z / 2, ez1 = e.pos.z + e.size.z / 2;
+        if (ex1 > x0 && ex0 < x1 && ez1 > z0 && ez0 < z1 - 0.01f && ey1 > 0.05f && ey0 < kDoorHeight + 0.6f)
+            return false;
+    }
+    return onFloor(w, x0, z1 - 0.1f) && onFloor(w, x1, z1 - 0.1f) && onFloor(w, x, z0);
+}
+
 // Foyer (solide) et decoration du niveau qui vient d'etre construit
 void addDecor(World& w)
 {
@@ -987,6 +1161,23 @@ void addDecor(World& w)
             decors.push_back({ &decorSheet, D_STOCKING, { px + dx, 1.7f, hz - wall }, 0.6f, FACE_NEG_Z });
     }
 
+    // Porte d'entree sur le mur avant, au plus pres du depart, a l'ecart des chaussettes
+    hasDoor = false;
+    doorWantOpen = false;
+    doorAngle = 0.f;
+    float pileX = 0.f;
+    for (const Vec3& s : pile) pileX += s.x;
+    if (!pile.empty()) pileX /= pile.size();
+    doorIsReal = hasTown;
+    if (hasTown) { doorBase = { kTownDoorX, 0.f, hz - 0.01f }; hasDoor = true; }   // vraie porte du village
+    for (float d = 0.f; d <= 2 * hx && !hasDoor; d += 0.5f)
+        for (float x : { spawn.x + d, spawn.x - d })
+            if (doorFits(w, x, hx, hz, !pile.empty(), pileX)) {
+                doorBase = { x, 0.f, hz - 0.01f };
+                hasDoor = true;
+                break;
+            }
+
     // Deux fenetres sur chaque mur lateral
     for (float z : { -hz / 2, hz / 2 }) {
         windows.push_back({ { -hx + 3 * wall, kWindowBottom, z }, FACE_POS_X });
@@ -1001,6 +1192,35 @@ void addDecor(World& w)
     addGarlands(2 * hx, top, FACE_NEG_Z, { 0.f, 0.f, hz - wall }, k);
     addGarlands(2 * hz, top, FACE_POS_X, { -hx + wall, 0.f, 0.f }, k);
 
+    // Village : l'atelier est aussi decore dehors (fenetres eclairees, guirlandes, entree)
+    if (hasTown) {
+        const float ox = hx + kThick, oz = hz + kThick;   // faces exterieures des murs
+        for (float x : { -7.f, 3.5f, 7.5f }) windows.push_back({ { x, kWindowBottom, oz + 3 * wall }, FACE_POS_Z, true });
+        for (float x : { -5.f, 0.f, 5.f }) windows.push_back({ { x, kWindowBottom, -oz - 3 * wall }, FACE_NEG_Z, true });
+        for (float z : { -hz / 2, hz / 2 }) {
+            windows.push_back({ { -ox - 3 * wall, kWindowBottom, z }, FACE_NEG_X, true });
+            windows.push_back({ { ox + 3 * wall, kWindowBottom, z }, FACE_POS_X, true });
+        }
+        const float etop = h - 0.2f;
+        addGarlands(2 * ox, etop, FACE_POS_Z, { 0.f, 0.f, oz + wall }, k);
+        addGarlands(2 * ox, etop, FACE_NEG_Z, { 0.f, 0.f, -oz - wall }, k);
+        addGarlands(2 * oz, etop, FACE_NEG_X, { -ox - wall, 0.f, 0.f }, k);
+        addGarlands(2 * oz, etop, FACE_POS_X, { ox + wall, 0.f, 0.f }, k);
+        // Entree : guirlandes autour de la porte, feston au-dessus
+        const float dx = kTownDoorX, dz = oz + 0.03f, side = kDoorWidth / 2 + 0.2f;
+        decors.push_back({ &doorDecorSheet, DS_VINE_L, { dx - side, 0.2f, dz }, 1.7f, FACE_POS_Z });
+        decors.push_back({ &doorDecorSheet, DS_VINE_R, { dx + side, 0.2f, dz }, 1.7f, FACE_POS_Z });
+        decors.push_back({ &doorDecorSheet, DS_CORNER_L, { dx - side + 0.25f, kDoorHeight - 0.8f, dz + 0.01f }, 1.f, FACE_POS_Z });
+        decors.push_back({ &doorDecorSheet, DS_CORNER_R, { dx + side - 0.25f, kDoorHeight - 0.8f, dz + 0.01f }, 1.f, FACE_POS_Z });
+        decors.push_back({ &doorDecorSheet, DS_SWAG, { dx, kDoorHeight + 0.05f, dz + 0.02f }, 0.6f, FACE_POS_Z });
+        // Sucres d'orge, cadeaux, petits sapins de part et d'autre de l'entree, grands sapins aux angles
+        decors.push_back({ &decorSheet, D_CANDY, { dx - 1.7f, 0.f, oz + 0.6f }, 1.3f, FACE_CAMERA });
+        decors.push_back({ &decorSheet, D_CANDY, { dx + 1.7f, 0.f, oz + 0.6f }, 1.3f, FACE_CAMERA });
+        decors.push_back({ &decorSheet, D_GIFTS, { dx + 3.3f, 0.f, oz + 0.35f }, 0.9f, FACE_POS_Z });
+        decors.push_back({ &treeSheet, 0, { dx - 3.f, 0.f, oz + 0.9f }, 2.2f, FACE_CAMERA, true });
+        decors.push_back({ &treeSheet, 0, { -ox - 1.2f, 0.f, oz + 1.2f }, 3.6f, FACE_CAMERA, true });
+        decors.push_back({ &treeSheet, 0, { ox + 1.2f, 0.f, oz + 1.2f }, 3.6f, FACE_CAMERA, true });
+    }
     // Reperes des passages secrets : deux sucres d'orge en portique (sans collision)
     if (current == 4)   // debut du chemin invisible, au bord du gouffre
         for (float z : { -1.4f, 1.4f }) decors.push_back({ &decorSheet, D_CANDY, { -6.3f, 0.f, z }, 1.1f, FACE_CAMERA });
@@ -1010,7 +1230,7 @@ void addDecor(World& w)
 
 const LevelInfo kLevels[] = {
     { "Premier jour au service colis",
-      "ZQSD et souris pour bouger, Espace pour sauter, E pour ramasser et livrer.", 60.f, 0, 6.f },
+      "ZQSD et souris pour bouger, Espace pour sauter, E pour ramasser. Entre dans l'atelier et livre les cheminees.", 75.f, 0, 6.f },
     { "Le premier plantage",
       "Touche 1 : la gravite s'inverse, appuie encore pour retomber. Marche au plafond !", 75.f, 1, 8.f },
     { "Fuite de memoire",
@@ -1043,6 +1263,32 @@ void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, le
                                        finale };
 }
 
+float spawnYaw() { return hasTown ? PI : 1.5708f; }   // village : face a l'atelier (-z)
+
+bool isOnSnow(const World& w)
+{
+    if (!hasTown) return false;
+    const Vec3& p = w.player.pos;
+    if (std::fabs(p.y - w.player.size.y / 2) > 0.1f) return false;                                 // pas au sol
+    if (std::fabs(p.x) > kTownHalf || std::fabs(p.z) > kTownHalf) return false;
+    if (std::fabs(p.x) < roomHX + kThick && std::fabs(p.z) < roomHZ + kThick) return false;       // dans l'atelier
+    if (std::fabs(p.x - kTownDoorX) < 1.4f && p.z > roomHZ && p.z < 24.f) return false;           // allee pavee
+    return true;
+}
+
+void addFootprint(Vec3 feet, float facing, int side)
+{
+    float rx = std::cos(facing), rz = -std::sin(facing);   // droite du lutin
+    float fx = std::sin(facing), fz = std::cos(facing);    // avant
+    const float now = (float)GetTime();
+    // Le pied qui se pose, et l'autre pied a mi-foulee derriere (en courant, un appui ~ 1,7 m)
+    for (int k = 0; k < 2; ++k) {
+        float off = ((side + k) & 1) ? 0.12f : -0.12f, back = k * 0.8f;
+        footprints.push_back({ { feet.x + rx * off - fx * back, 0.f, feet.z + rz * off - fz * back }, facing, now });
+    }
+    while (footprints.size() > kMaxFootprints) footprints.erase(footprints.begin());
+}
+
 int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
 int firstStoryLevel() { return 9; }
 const LevelInfo& levelInfo(int index) { return kLevels[index]; }
@@ -1058,6 +1304,10 @@ float levelPar(int index)
 void buildLevel(World& w, int index)
 {
     current = index;
+    hasTown = false;
+    townHouses.clear();
+    townProps.clear();
+    footprints.clear();
     moverTime = 0.f;
     kBuilders[index](w);
     w.boundsMin = roomMin;
@@ -1139,6 +1389,12 @@ constexpr float kCutDecor = 0.3f;   // m : decor plaque a moins de cette distanc
 // dans la piece, le voit tomber au lieu de fixer le mur
 void updateCutAway(Vector3 cam, Vec3 pl)
 {
+    // Village (niveau 0) : les murs de l'atelier sont de vraies facades et le village est hors
+    // de la piece ; pas de vue en coupe (la camera est ramenee devant les murs a l'interieur)
+    if (hasTown) {
+        cutFace[0] = cutFace[1] = cutFace[2] = cutFace[3] = false;
+        return;
+    }
     cutFace[0] = cam.x < roomMin.x || pl.x < roomMin.x - kThick;
     cutFace[1] = cam.x > roomMax.x || pl.x > roomMax.x + kThick;
     cutFace[2] = cam.z < roomMin.z || pl.z < roomMin.z - kThick;
@@ -1526,6 +1782,37 @@ Texture2D makeBrick()
     return tex;
 }
 
+// Battant rouge Noel : quatre panneaux en relief, grain de bois, liseres
+Texture2D makeDoorTexture()
+{
+    constexpr int W = 256, H = 512;
+    const Color base = { 158, 30, 36, 255 };
+    Image img = GenImageColor(W, H, base);
+    Color* px = (Color*)img.data;
+    // Panneaux (en pixels) : deux colonnes, haut court / bas long
+    const int panels[4][4] = { { 36, 40, 112, 200 }, { 144, 40, 220, 200 }, { 36, 240, 112, 470 }, { 144, 240, 220, 470 } };
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            float k = (carpetNoise(x / 3, y) - 0.5f) * 10.f + std::sin(y * 0.09f + carpetNoise(x / 16, 7) * 6.f) * 4.f;
+            for (const auto& r : panels) {
+                if (x < r[0] || x > r[2] || y < r[1] || y > r[3]) continue;
+                int dl = x - r[0], dr = r[2] - x, dt = y - r[1], db = r[3] - y;
+                int edge = std::min(std::min(dl, dr), std::min(dt, db));
+                if (edge < 8) k += (dt == edge || dl == edge) ? 26.f : -30.f;   // biseau : haut/gauche eclaires
+                else k += 8.f;                                                  // panneau un peu plus clair
+                if (edge == 8) k -= 18.f;
+            }
+            if (x < 6 || x > W - 7 || y < 6 || y > H - 7) k -= 35.f;          // bord du battant
+            auto c = [&](unsigned char b) { float v = b + k; return (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v); };
+            px[y * W + x] = { c(base.r), c(base.g), c(base.b), 255 };
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
 // Pseudo-aleatoire stable (0..1) : les particules n'ont pas d'etat, tout depend du temps
 float hash01(int i)
 {
@@ -1879,6 +2166,1002 @@ void drawPanel(Vector3 c, Vector3 r, Vector3 u, Color col)
 }
 
 // Fenetres : ciel de nuit et neige qui tombe derriere les carreaux, puis le cadre
+// Porte : cadre en bois en saillie, battant rouge, poignee doree, guirlandes de decoration1.png
+void drawDoor()
+{
+    const Vector3 r = rightOf(doorFacing), n = normalOf(doorFacing);
+    const Vector3& b = doorBase;
+    auto at = [&](float x, float y, float depth) {
+        return Vector3{ b.x + r.x * x + n.x * depth, b.y + y, b.z + r.z * x + n.z * depth };
+    };
+    const float hw = kDoorWidth / 2, H = kDoorHeight, f = kDoorFrame, fd = kDoorFrameDepth;
+
+    // Encadrement : nuit et sol enneige derriere la porte (visibles quand elle s'ouvre)
+    Vector2 uv0[4] = {};
+    rlDisableBackfaceCulling();
+    if (doorAngle > 0.01f && !doorIsReal) {
+        Vector3 sky[4] = { at(-hw, 0.f, 0.01f), at(hw, 0.f, 0.01f), at(hw, H, 0.01f), at(-hw, H, 0.01f) };
+        texQuad(rlGetTextureIdDefault(), sky, uv0, kNightSky);
+        Vector3 ground[4] = { at(-hw, 0.f, 0.012f), at(hw, 0.f, 0.012f), at(hw, 0.35f, 0.012f), at(-hw, 0.22f, 0.012f) };
+        texQuad(rlGetTextureIdDefault(), ground, uv0, kSnow);
+        for (int i = 0; i < 14; ++i) {
+            float p = std::fmod((float)GetTime() * (0.12f + 0.06f * hash01(i * 3 + 500)) + hash01(i + 500), 1.f);
+            Vector3 q = at(-hw + 2.f * hw * hash01(i * 5 + 501), H - (H - 0.3f) * p, 0.014f);
+            DrawSphereEx(q, 0.018f + 0.012f * hash01(i * 7 + 502), 4, 6, { 235, 240, 255, 230 });
+        }
+    }
+
+    // Battant : pivote autour du gond (cote gauche) vers l'interieur de la piece
+    const float ca = std::cos(doorAngle), sa = std::sin(doorAngle);
+    const Vector3 u = { r.x * ca + n.x * sa, 0.f, r.z * ca + n.z * sa };     // le long du battant
+    const Vector3 ln = { -r.x * sa + n.x * ca, 0.f, -r.z * sa + n.z * ca };  // face avant du battant
+    const Vector3 hinge = at(-hw, 0.f, 0.02f);
+    auto onLeaf = [&](float along, float y, float depth) {
+        return Vector3{ hinge.x + u.x * along + ln.x * depth, y, hinge.z + u.z * along + ln.z * depth };
+    };
+    Vector3 leaf[4] = { onLeaf(0.f, 0.f, 0.f), onLeaf(kDoorWidth, 0.f, 0.f), onLeaf(kDoorWidth, H, 0.f), onLeaf(0.f, H, 0.f) };
+    Vector2 uv[4] = { { 0.f, 1.f }, { 1.f, 1.f }, { 1.f, 0.f }, { 0.f, 0.f } };
+    texQuad(doorTex.id, leaf, uv, WHITE);
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+
+    // Cadre : deux montants et un linteau en bois (boites alignees sur le mur)
+    auto frameBox = [&](float x0, float x1, float y0, float y1) {
+        Vector3 c0 = at(x0, y0, 0.f), c1 = at(x1, y1, fd);
+        Entity e;
+        e.pos = { (c0.x + c1.x) / 2, (c0.y + c1.y) / 2, (c0.z + c1.z) / 2 };
+        e.size = { std::fabs(c1.x - c0.x), std::fabs(c1.y - c0.y), std::fabs(c1.z - c0.z) };
+        drawWoodBox(e, 0.8f);
+    };
+    frameBox(-hw - f, -hw, 0.f, H + f);
+    frameBox(hw, hw + f, 0.f, H + f);
+    frameBox(-hw - f, hw + f, H, H + f);
+
+    // Poignee doree (suit le battant)
+    const float hx = kDoorWidth - 0.16f, hy = H * 0.45f;
+    DrawSphereEx(onLeaf(hx, hy, 0.06f), 0.05f, 8, 8, { 230, 180, 60, 255 });
+    DrawCylinderEx(onLeaf(hx, hy, 0.f), onLeaf(hx, hy, 0.05f), 0.025f, 0.025f, 8, { 200, 150, 50, 255 });
+
+    // Guirlandes : verticales sur les montants, coins en haut, feston au-dessus, noeud et cloche sur le battant
+    const float out = fd + 0.02f;
+    auto quad = [&](int sprite, float x, float y, float height, float depth) {
+        drawSpriteQuad(doorDecorSheet, sprite, 0, at(x, y, depth), height, r);
+    };
+    quad(DS_VINE_L, -hw - f / 2, 0.35f, 1.45f, out);
+    quad(DS_VINE_R, hw + f / 2, 0.35f, 1.45f, out);
+    quad(DS_CORNER_L, -hw + 0.05f, H - 0.75f, 0.95f, out + 0.01f);
+    quad(DS_CORNER_R, hw - 0.05f, H - 0.75f, 0.95f, out + 0.01f);
+    quad(DS_SWAG, 0.f, H + f - 0.08f, 0.5f, out + 0.02f);
+    // Noeud et cloche accroches au battant
+    drawSpriteQuad(doorDecorSheet, DS_BOW, 0, onLeaf(hw, H * 0.62f, 0.03f), 0.42f, u);
+    drawSpriteQuad(doorDecorSheet, DS_BELL, 0, onLeaf(hw, H * 0.62f - 0.26f, 0.04f), 0.26f, u);
+}
+
+// --- Village : sol enneige, maisons, lampadaires, sapins, bonshommes de neige, neige qui tombe ---
+constexpr float kSnowTile = 6.f;            // m couverts par le motif de neige
+Texture2D snowTex{};
+Model townModels[kTownHouseVariants]{};
+bool townModelOk[kTownHouseVariants]{};
+const Color kWindowLit = { 255, 210, 120, 255 };
+const Color kBulbs[] = { { 255, 70, 60, 255 }, { 255, 210, 80, 255 }, { 90, 220, 110, 255 }, { 100, 160, 255, 255 } };
+
+// Bruit de valeur raccordable (grille de periode `period`), interpolation douce
+float tileNoise(float x, float y, int period, int seed)
+{
+    int x0 = (int)std::floor(x), y0 = (int)std::floor(y);
+    float fx = x - x0, fy = y - y0;
+    fx = fx * fx * (3.f - 2.f * fx);
+    fy = fy * fy * (3.f - 2.f * fy);
+    auto v = [&](int i, int j) {
+        i = ((i % period) + period) % period;
+        j = ((j % period) + period) % period;
+        return hash01(i * 7919 + j * 104729 + seed * 1300583);
+    };
+    float a = v(x0, y0) + (v(x0 + 1, y0) - v(x0, y0)) * fx;
+    float b = v(x0, y0 + 1) + (v(x0 + 1, y0 + 1) - v(x0, y0 + 1)) * fx;
+    return a + (b - a) * fy;
+}
+
+// Neige : congeres douces (bruit fractal), creux bleutes, stries de vent, grain, cristaux
+Texture2D makeSnowTexture()
+{
+    constexpr int N = 512;
+    const Color shadow = { 186, 202, 232, 255 }, light = { 252, 253, 255, 255 };
+    Image img = GenImageColor(N, N, light);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            float u = (float)x / N, v = (float)y / N;
+            // Relief : 4 octaves raccordables
+            float h = 0.f, amp = 0.55f;
+            for (int o = 0, per = 4; o < 4; ++o, per *= 2, amp *= 0.5f) h += tileNoise(u * per, v * per, per, 11 + o) * amp;
+            h /= 1.03f;
+            // Eclairage du relief : pente vers la lumiere (lune) -> clair, cote oppose -> ombre bleutee
+            float e = 1.f / N;
+            float hx = 0.f, hy = 0.f, a2 = 0.55f;
+            for (int o = 0, per = 4; o < 2; ++o, per *= 2, a2 *= 0.5f) {
+                hx += (tileNoise((u + e * 6) * per, v * per, per, 11 + o) - tileNoise(u * per, v * per, per, 11 + o)) * a2;
+                hy += (tileNoise(u * per, (v + e * 6) * per, per, 11 + o) - tileNoise(u * per, v * per, per, 11 + o)) * a2;
+            }
+            float lit = 0.62f + 0.4f * h - 9.f * (hx * 0.7f + hy * 0.7f);
+            // Stries de vent en diagonale, modulees par le relief
+            float ripple = std::sin((u + v) * 2.f * PI * 22.f + tileNoise(u * 8, v * 8, 8, 31) * 6.f);
+            lit += 0.035f * ripple * tileNoise(u * 4, v * 4, 4, 37);
+            lit = lit < 0.f ? 0.f : lit > 1.f ? 1.f : lit;
+            float k = std::pow(lit, 0.8f);
+            Color c = { (unsigned char)(shadow.r + (light.r - shadow.r) * k), (unsigned char)(shadow.g + (light.g - shadow.g) * k),
+                        (unsigned char)(shadow.b + (light.b - shadow.b) * k), 255 };
+            // Grain fin
+            float g = (carpetNoise(x, y) - 0.5f) * 7.f;
+            auto ch = [&](unsigned char b) { float w = b + g; return (unsigned char)(w < 0 ? 0 : w > 255 ? 255 : w); };
+            c = { ch(c.r), ch(c.g), ch(c.b), 255 };
+            // Cristaux : rares points tres clairs, parfois irises
+            float cr = carpetNoise(x * 3 + 7, y * 5 + 1);
+            if (cr > 0.9975f) c = cr > 0.9993f ? Color{ 235, 245, 255, 255 } : Color{ 255, 255, 255, 255 };
+            px[y * N + x] = c;
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+// Sol enneige : cotes avec la texture, dessus a pleine luminosite (pas d'ombrage de face)
+void drawSnowGround(const Entity& e)
+{
+    drawTexturedBox(e, snowTex, kSnowTile);
+    const float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    const float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2, y = e.pos.y + e.size.y / 2 + 0.002f;
+    Vector3 q[4] = { { x0, y, z0 }, { x1, y, z0 }, { x1, y, z1 }, { x0, y, z1 } };
+    Vector2 uv[4] = { { x0 / kSnowTile, z0 / kSnowTile }, { x1 / kSnowTile, z0 / kSnowTile },
+                      { x1 / kSnowTile, z1 / kSnowTile }, { x0 / kSnowTile, z1 / kSnowTile } };
+    rlDisableBackfaceCulling();
+    texQuad(snowTex.id, q, uv, WHITE);
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
+// Paillettes : reflets qui scintillent brievement sur la neige autour de la camera
+void drawSnowSparkles(const Camera3D& cam, float t)
+{
+    constexpr float kCell = 0.6f, kRange = 14.f;
+    const int r = (int)(kRange / kCell);
+    const int cx = (int)std::floor(cam.position.x / kCell), cz = (int)std::floor(cam.position.z / kCell);
+    rlDrawRenderBatchActive();
+    BeginBlendMode(BLEND_ADDITIVE);
+    for (int i = -r; i <= r; ++i)
+        for (int j = -r; j <= r; ++j) {
+            int gx = cx + i, gz = cz + j, seed = gx * 92821 + gz * 68917;
+            if (hash01(seed) < 0.8f) continue;
+            float x = (gx + hash01(seed + 1)) * kCell, z = (gz + hash01(seed + 2)) * kCell;
+            if (std::fabs(x) > kTownHalf || std::fabs(z) > kTownHalf) continue;
+            if (std::fabs(x) < roomHX + kThick + 0.2f && std::fabs(z) < roomHZ + kThick + 0.2f) continue;   // pas dans l'atelier
+            if (std::fabs(x - kTownDoorX) < 1.6f && z > roomHZ && z < 24.f) continue;                       // pas sur l'allee
+            float f = std::sin(t * (1.5f + 2.5f * hash01(seed + 3)) + hash01(seed + 4) * 40.f);
+            if (f < 0.9f) continue;
+            unsigned char v = (unsigned char)(255 * (f - 0.9f) / 0.1f);
+            DrawCube({ x, 0.012f, z }, 0.035f, 0.01f, 0.035f, { v, v, v, 255 });
+        }
+    rlDrawRenderBatchActive();
+    EndBlendMode();
+}
+
+// Prisme triangulaire (toit a deux pentes, faitage selon x) : tuiles + neige sur le dessus
+void drawGableRoof(Vector3 c, float w, float d, float rh, Color tint)
+{
+    const float x0 = c.x - w / 2 - 0.3f, x1 = c.x + w / 2 + 0.3f, z0 = c.z - d / 2 - 0.35f, z1 = c.z + d / 2 + 0.35f;
+    const float y0 = c.y - 0.15f, y1 = c.y + rh;
+    const unsigned int white = rlGetTextureIdDefault();
+    rlDisableBackfaceCulling();
+    for (float side : { -1.f, 1.f }) {
+        float ze = side < 0 ? z0 : z1, len = std::sqrt((d / 2) * (d / 2) + rh * rh);
+        Vector3 q[4] = { { x0, y0, ze }, { x1, y0, ze }, { x1, y1, c.z }, { x0, y1, c.z } };
+        Vector2 uv[4] = { { x0 / 2.f, len / 2.f }, { x1 / 2.f, len / 2.f }, { x1 / 2.f, 0.f }, { x0 / 2.f, 0.f } };
+        texQuad(shingles.id, q, uv, tint);
+        // Neige : couche epaisse sur le haut de la pente
+        float f = 0.55f;
+        Vector3 sn[4] = { { x0, y1 + (y0 - y1) * f + 0.04f, c.z + (ze - c.z) * f }, { x1, y1 + (y0 - y1) * f + 0.04f, c.z + (ze - c.z) * f },
+                          { x1, y1 + 0.05f, c.z }, { x0, y1 + 0.05f, c.z } };
+        Vector2 uv0[4] = {};
+        texQuad(white, sn, uv0, kSnow);
+    }
+    // Pignons
+    for (float x : { c.x - w / 2, c.x + w / 2 }) {
+        Vector3 tri[4] = { { x, c.y, c.z - d / 2 }, { x, c.y, c.z + d / 2 }, { x, y1, c.z }, { x, y1, c.z } };
+        Vector2 uv[4] = { { 0.f, 0.f }, { d / kWoodTile, 0.f }, { d / 2 / kWoodTile, -rh / kWoodTile }, { d / 2 / kWoodTile, -rh / kWoodTile } };
+        texQuad(wood.id, tri, uv, gray(0.85f));
+    }
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
+// Boite par ses bornes (raccourci pour les details des maisons)
+Entity boxAt(float x0, float x1, float y0, float y1, float z0, float z1)
+{
+    Entity e;
+    e.pos = { (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2 };
+    e.size = { x1 - x0, y1 - y0, z1 - z0 };
+    return e;
+}
+
+const Color kTrim = { 245, 240, 228, 255 };          // boiseries blanches
+const Color kStone = { 150, 150, 158, 255 };
+const Color kIce = { 210, 235, 255, 230 };
+
+// Couronne de sapin (anneau de petites boules vertes, baies, noeud rouge), face vers dir
+void drawWreath(Vector3 c, float r, float dir)
+{
+    for (int i = 0; i < 14; ++i) {
+        float a = i * 2.f * PI / 14;
+        DrawSphereEx({ c.x + std::cos(a) * r, c.y + std::sin(a) * r, c.z }, r * 0.32f, 5, 6, { 40, 110, 55, 255 });
+        if (i % 3 == 0) DrawSphereEx({ c.x + std::cos(a) * r, c.y + std::sin(a) * r, c.z + dir * r * 0.28f }, r * 0.12f, 4, 5, RED);
+    }
+    DrawSphereEx({ c.x - r * 0.25f, c.y - r * 0.95f, c.z + dir * r * 0.3f }, r * 0.2f, 5, 6, { 200, 30, 40, 255 });
+    DrawSphereEx({ c.x + r * 0.25f, c.y - r * 0.95f, c.z + dir * r * 0.3f }, r * 0.2f, 5, 6, { 200, 30, 40, 255 });
+}
+
+void drawTownHouse(const TownHouse& h, float t)
+{
+    const Vector3& p = h.pos;
+    const float w = h.size.x, d = h.size.z, H = h.size.y;
+    if (townModelOk[h.variant]) {
+        // Modele fourni : mis a l'echelle de l'emprise de la maison, pose au sol
+        const Model& m = townModels[h.variant];
+        BoundingBox bb = GetModelBoundingBox(m);
+        float sx = w / std::fmax(0.01f, bb.max.x - bb.min.x), sz = d / std::fmax(0.01f, bb.max.z - bb.min.z);
+        float k = std::fmin(sx, sz);
+        Vector3 at = { p.x - (bb.min.x + bb.max.x) / 2 * k, -bb.min.y * k, p.z - (bb.min.z + bb.max.z) / 2 * k };
+        DrawModelEx(m, at, { 0.f, 1.f, 0.f }, 0.f, { k, k, k }, WHITE);
+        return;
+    }
+    const float sg = p.z > 0.f ? -1.f : 1.f;           // facade tournee vers l'atelier (z = 0)
+    const float x0 = p.x - w / 2, x1 = p.x + w / 2, z0 = p.z - d / 2, z1 = p.z + d / 2;
+    const float fz = sg < 0 ? z0 : z1;                 // plan de la facade
+    auto out = [&](float k) { return fz + sg * k; };   // devant la facade, a k m
+    const Color shadeCol = ColorBrightness(h.color, -0.35f);
+
+    // Soubassement en pierre, murs en planches teintees, poteaux d'angle blancs
+    drawTexturedBox(boxAt(x0 - 0.05f, x1 + 0.05f, 0.f, 0.55f, z0 - 0.05f, z1 + 0.05f), brick, kBrickTile, 1.f, kStone);
+    drawTexturedBox(boxAt(x0, x1, 0.55f, H, z0, z1), wood, kWoodTile, 1.f, h.color);
+    for (float cx : { x0, x1 })
+        for (float cz : { z0, z1 })
+            drawTexturedBox(boxAt(cx - 0.12f, cx + 0.12f, 0.55f, H, cz - 0.12f, cz + 0.12f), wood, kWoodTile, 1.f, kTrim);
+    drawTexturedBox(boxAt(x0 - 0.06f, x1 + 0.06f, H - 0.18f, H, z0 - 0.06f, z1 + 0.06f), wood, kWoodTile, 1.f, kTrim);   // bandeau
+
+    // Toit, rebord epais et stalactites le long de la facade
+    drawGableRoof({ p.x, H, p.z }, w, d, h.roofH, WHITE);
+    const float eave = H - 0.15f;
+    drawTexturedBox(boxAt(x0 - 0.32f, x1 + 0.32f, eave - 0.16f, eave, sg < 0 ? z0 - 0.42f : z1 + 0.27f, sg < 0 ? z0 - 0.27f : z1 + 0.42f),
+                    wood, kWoodTile, 1.f, kTrim);
+    for (int i = 0; i < (int)(w / 0.35f); ++i) {
+        float x = x0 + 0.1f + i * 0.35f, len = 0.12f + 0.25f * hash01(i * 17 + (int)(p.x * 3));
+        DrawCylinderEx({ x, eave - 0.16f, out(0.35f) }, { x, eave - 0.16f - len, out(0.35f) }, 0.035f, 0.f, 5, kIce);
+    }
+    // Guirlande lumineuse sous le rebord
+    const int bulbs = (int)(w / 0.45f);
+    for (int i = 0; i <= bulbs; ++i) {
+        float s = (float)i / bulbs, x = x0 - 0.25f + (w + 0.5f) * s;
+        float sag = 0.12f * std::sin(s * PI * 4.f) * std::sin(s * PI * 4.f);
+        float tw = 0.55f + 0.45f * std::sin(t * 3.f + i * 1.7f + p.z);
+        Color c = kBulbs[(i + h.variant) % 4];
+        DrawSphereEx({ x, eave - 0.25f - sag, out(0.45f) }, 0.07f, 5, 6,
+                     { (unsigned char)(c.r * tw), (unsigned char)(c.g * tw), (unsigned char)(c.b * tw), 255 });
+    }
+
+    // Perron : marche en pierre, porte encadree, petit auvent enneige, couronne, lanterne
+    drawTexturedBox(boxAt(p.x - 0.9f, p.x + 0.9f, 0.f, 0.18f, sg < 0 ? out(0.7f) : fz, sg < 0 ? fz : out(0.7f)), brick, kBrickTile, 1.f, kStone);
+    DrawCube({ p.x, 0.55f + 1.f, out(0.03f) }, 1.05f, 2.f, 0.06f, { 110, 60, 34, 255 });
+    for (int k = 0; k < 2; ++k)   // panneaux de la porte
+        DrawCube({ p.x, 0.95f + k * 0.85f, out(0.07f) }, 0.75f, 0.65f, 0.03f, { 128, 72, 42, 255 });
+    DrawSphereEx({ p.x + 0.36f, 1.5f, out(0.1f) }, 0.05f, 6, 6, { 230, 180, 60, 255 });
+    for (float sx : { -1.f, 1.f })
+        drawTexturedBox(boxAt(p.x + sx * 0.58f - 0.07f, p.x + sx * 0.58f + 0.07f, 0.55f, 2.7f,
+                              sg < 0 ? out(0.12f) : fz, sg < 0 ? fz : out(0.12f)), wood, kWoodTile, 1.f, kTrim);
+    drawTexturedBox(boxAt(p.x - 0.75f, p.x + 0.75f, 2.65f, 2.8f, sg < 0 ? out(0.14f) : fz, sg < 0 ? fz : out(0.14f)),
+                    wood, kWoodTile, 1.f, kTrim);
+    drawGableRoof({ p.x, 2.85f, out(0.45f) }, 1.4f, 0.9f, 0.45f, WHITE);
+    drawWreath({ p.x, 2.1f, out(0.12f) }, 0.22f, sg);
+    float lf = 0.9f + 0.1f * std::sin(t * 6.f + p.x);
+    DrawCube({ p.x + 0.95f, 2.15f, out(0.12f) }, 0.16f, 0.24f, 0.16f, { 255, (unsigned char)(215 * lf), (unsigned char)(140 * lf), 255 });
+    DrawCube({ p.x + 0.95f, 2.3f, out(0.12f) }, 0.22f, 0.06f, 0.22f, { 40, 40, 48, 255 });
+
+    // Fenetres : vitre chaude, encadrement blanc, croisillons, volets, jardiniere enneigee
+    float flick = 0.9f + 0.1f * std::sin(t * 3.f + p.x);
+    Color lit = { (unsigned char)(kWindowLit.r * flick), (unsigned char)(kWindowLit.g * flick), (unsigned char)(kWindowLit.b * flick), 255 };
+    const float wy = 0.55f + (H - 0.55f) * 0.55f;
+    for (float sx : { -1.f, 1.f }) {
+        float wx = p.x + sx * w * 0.3f;
+        DrawCube({ wx, wy, out(0.02f) }, 0.95f, 0.95f, 0.04f, lit);
+        for (float bx : { -0.5f, 0.5f })
+            DrawCube({ wx + bx, wy, out(0.05f) }, 0.08f, 1.08f, 0.06f, kTrim);
+        for (float by : { -0.5f, 0.5f })
+            DrawCube({ wx, wy + by, out(0.05f) }, 1.08f, 0.08f, 0.06f, kTrim);
+        DrawCube({ wx, wy, out(0.05f) }, 0.05f, 0.95f, 0.04f, kTrim);
+        DrawCube({ wx, wy, out(0.05f) }, 0.95f, 0.05f, 0.04f, kTrim);
+        for (float vx : { -0.78f, 0.78f }) {   // volets a lames
+            DrawCube({ wx + vx, wy, out(0.04f) }, 0.42f, 1.05f, 0.04f, shadeCol);
+            for (int k = -3; k <= 3; ++k) DrawCube({ wx + vx, wy + k * 0.13f, out(0.065f) }, 0.36f, 0.025f, 0.02f, ColorBrightness(shadeCol, -0.25f));
+        }
+        DrawCube({ wx, wy - 0.62f, out(0.14f) }, 1.05f, 0.2f, 0.24f, { 110, 60, 34, 255 });          // jardiniere
+        for (int k = -2; k <= 2; ++k) DrawSphereEx({ wx + k * 0.2f, wy - 0.5f, out(0.14f) }, 0.08f, 4, 5, { 40, 110, 55, 255 });
+        DrawCube({ wx, wy - 0.43f, out(0.14f) }, 1.08f, 0.06f, 0.26f, kSnow);
+    }
+
+    // Cheminee de brique, chapeau enneige, fumee
+    Entity ch = boxAt(p.x + w * 0.25f - 0.3f, p.x + w * 0.25f + 0.3f, H + h.roofH * 0.1f, H + h.roofH * 1.2f,
+                      p.z - sg * d * 0.12f - 0.3f, p.z - sg * d * 0.12f + 0.3f);
+    drawTexturedBox(ch, brick, kBrickTile);
+    float cy = ch.pos.y + ch.size.y / 2;
+    drawTexturedBox(boxAt(ch.pos.x - 0.38f, ch.pos.x + 0.38f, cy, cy + 0.1f, ch.pos.z - 0.38f, ch.pos.z + 0.38f), brick, kBrickTile, 0.7f);
+    DrawCube({ ch.pos.x, cy + 0.14f, ch.pos.z }, 0.78f, 0.08f, 0.78f, kSnow);
+    drawSmoke({ ch.pos.x, cy + 0.2f, ch.pos.z }, t + p.x);
+}
+
+void drawTownProp(const Camera3D& cam, const TownProp& pr, float t)
+{
+    const Vector3& p = pr.pos;
+    if (pr.kind == 0) {   // lampadaire : socle, mat enrubanne, bras a volutes, lanterne vitree avec bougie
+        const Color iron = { 36, 36, 44, 255 }, ironHi = { 62, 62, 74, 255 };
+        const float H = pr.size;
+        // Socle a deux etages, neige dessus
+        DrawCylinderEx(p, { p.x, 0.22f, p.z }, 0.26f, 0.22f, 8, iron);
+        DrawCylinderEx({ p.x, 0.22f, p.z }, { p.x, 0.45f, p.z }, 0.16f, 0.12f, 8, iron);
+        DrawCylinderEx({ p.x, 0.22f, p.z }, { p.x, 0.25f, p.z }, 0.25f, 0.22f, 8, kSnow);
+        // Mat, bagues, ruban rouge en spirale et noeud
+        DrawCylinderEx({ p.x, 0.45f, p.z }, { p.x, H, p.z }, 0.065f, 0.048f, 10, iron);
+        for (float y : { 0.6f, H * 0.55f, H - 0.45f }) DrawCylinderEx({ p.x, y, p.z }, { p.x, y + 0.07f, p.z }, 0.095f, 0.095f, 10, ironHi);
+        for (int i = 0; i < 26; ++i) {
+            float u0 = (float)i / 26, u1 = (float)(i + 1) / 26, y0 = 0.7f + (H * 0.5f - 0.7f) * u0, y1 = 0.7f + (H * 0.5f - 0.7f) * u1;
+            float a0 = u0 * 2.f * PI * 4.f, a1 = u1 * 2.f * PI * 4.f;
+            DrawCylinderEx({ p.x + std::cos(a0) * 0.07f, y0, p.z + std::sin(a0) * 0.07f }, { p.x + std::cos(a1) * 0.07f, y1, p.z + std::sin(a1) * 0.07f },
+                           0.022f, 0.022f, 5, { 196, 28, 38, 255 });
+        }
+        DrawSphereEx({ p.x - 0.11f, H * 0.55f + 0.03f, p.z }, 0.07f, 6, 6, { 196, 28, 38, 255 });
+        DrawSphereEx({ p.x + 0.11f, H * 0.55f + 0.03f, p.z }, 0.07f, 6, 6, { 196, 28, 38, 255 });
+        DrawCylinderEx({ p.x, H * 0.55f, p.z }, { p.x - 0.06f, H * 0.55f - 0.22f, p.z }, 0.025f, 0.015f, 5, { 196, 28, 38, 255 });
+        // Volutes sous la lanterne
+        for (float sx : { -1.f, 1.f }) {
+            DrawCylinderEx({ p.x, H - 0.38f, p.z }, { p.x + sx * 0.28f, H - 0.2f, p.z }, 0.022f, 0.018f, 6, iron);
+            DrawSphereEx({ p.x + sx * 0.3f, H - 0.18f, p.z }, 0.035f, 5, 5, iron);
+        }
+        // Lanterne : plateau, cage evasee a 4 montants, vitres teintees, bougie et flamme qui vacille
+        const float ly = H + 0.04f, t0 = (float)GetTime();
+        const float flick = 0.86f + 0.14f * std::sin(t0 * 13.f + p.z * 5.f) * std::sin(t0 * 7.3f + p.x);
+        DrawCube({ p.x, ly, p.z }, 0.34f, 0.05f, 0.34f, iron);
+        DrawCylinderEx({ p.x, ly + 0.03f, p.z }, { p.x, ly + 0.1f, p.z }, 0.03f, 0.03f, 8, { 245, 240, 228, 255 });           // bougie
+        rlPushMatrix();
+        rlTranslatef(p.x, ly + 0.16f, p.z);
+        rlScalef(1.f, 1.8f * flick, 1.f);
+        DrawSphereEx({ 0.f, 0.f, 0.f }, 0.035f, 6, 6, { 255, 170, 60, 255 });
+        DrawSphereEx({ 0.f, 0.005f, 0.f }, 0.02f, 6, 6, { 255, 245, 200, 255 });
+        rlPopMatrix();
+        for (float sx : { -1.f, 1.f })
+            for (float sz : { -1.f, 1.f })
+                DrawCylinderEx({ p.x + sx * 0.14f, ly, p.z + sz * 0.14f }, { p.x + sx * 0.17f, ly + 0.42f, p.z + sz * 0.17f }, 0.018f, 0.018f, 5, iron);
+        DrawCube({ p.x, ly + 0.44f, p.z }, 0.4f, 0.05f, 0.4f, iron);
+        DrawCylinderEx({ p.x, ly + 0.46f, p.z }, { p.x, ly + 0.68f, p.z }, 0.27f, 0.f, 4, iron);                                  // chapeau
+        DrawCylinderEx({ p.x, ly + 0.5f, p.z }, { p.x, ly + 0.64f, p.z }, 0.22f, 0.f, 4, kSnow);
+        DrawSphereEx({ p.x, ly + 0.72f, p.z }, 0.045f, 6, 6, ironHi);                                                          // fleuron
+        // Vitres teintees (transparentes) et lumiere : halo doux face camera, flaque degradee sur la neige
+        rlDrawRenderBatchActive();
+        rlDisableDepthMask();
+        for (int k = 0; k < 4; ++k) {
+            float a = k * PI / 2, ca = std::cos(a), sa = std::sin(a);
+            Vector3 c = { p.x + ca * 0.155f, ly + 0.22f, p.z + sa * 0.155f };
+            Vector3 q[4] = { { c.x - sa * 0.14f, ly + 0.02f, c.z + ca * 0.14f }, { c.x + sa * 0.14f, ly + 0.02f, c.z - ca * 0.14f },
+                             { c.x + sa * 0.17f, ly + 0.42f, c.z - ca * 0.17f }, { c.x - sa * 0.17f, ly + 0.42f, c.z + ca * 0.17f } };
+            Vector2 uv0[4] = {};
+            rlDisableBackfaceCulling();
+            texQuad(rlGetTextureIdDefault(), q, uv0, { 255, (unsigned char)(200 * flick), 120, 90 });
+        }
+        BeginBlendMode(BLEND_ADDITIVE);
+        Vector3 f = { cam.position.x - p.x, cam.position.y - (ly + 0.2f), cam.position.z - p.z };
+        float fl = std::sqrt(f.x * f.x + f.y * f.y + f.z * f.z);
+        if (fl > 0.01f) {
+            f = { f.x / fl, f.y / fl, f.z / fl };
+            Vector3 rt = { f.z, 0.f, -f.x };
+            float rl = std::sqrt(rt.x * rt.x + rt.z * rt.z);
+            rt = rl > 0.f ? Vector3{ rt.x / rl, 0.f, rt.z / rl } : Vector3{ 1.f, 0.f, 0.f };
+            Vector3 up = { f.y * rt.z - f.z * rt.y, f.z * rt.x - f.x * rt.z, f.x * rt.y - f.y * rt.x };
+            for (float sz : { 1.4f, 0.55f }) {
+                float g = sz * flick;
+                Vector3 c = { p.x, ly + 0.2f, p.z };
+                Vector3 q[4] = { { c.x - rt.x * g - up.x * g, c.y - rt.y * g - up.y * g, c.z - rt.z * g - up.z * g },
+                                 { c.x + rt.x * g - up.x * g, c.y + rt.y * g - up.y * g, c.z + rt.z * g - up.z * g },
+                                 { c.x + rt.x * g + up.x * g, c.y + rt.y * g + up.y * g, c.z + rt.z * g + up.z * g },
+                                 { c.x - rt.x * g + up.x * g, c.y - rt.y * g + up.y * g, c.z - rt.z * g + up.z * g } };
+                Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+                texQuad(lampGlowTex.id, q, uv, sz > 1.f ? Color{ 120, 85, 40, 255 } : Color{ 255, 210, 140, 255 });
+            }
+        }
+        {   // flaque de lumiere au sol
+            const float R = 2.4f * (0.95f + 0.05f * flick);
+            Vector3 q[4] = { { p.x - R, 0.02f, p.z - R }, { p.x + R, 0.02f, p.z - R }, { p.x + R, 0.02f, p.z + R }, { p.x - R, 0.02f, p.z + R } };
+            Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+            texQuad(lampGlowTex.id, q, uv, { 90, 60, 25, 255 });
+        }
+        rlSetTexture(0);
+        rlDrawRenderBatchActive();
+        EndBlendMode();
+        rlEnableDepthMask();
+        rlEnableBackfaceCulling();
+    } else if (pr.kind == 1) {   // sapin (sprite du grand sapin) sur une petite congere
+        DrawSphereEx({ p.x, -0.15f, p.z }, pr.size * 0.22f, 8, 10, kSnow);
+        drawSpriteBillboard(cam, treeSheet, 0, 0, p, pr.size);
+    } else if (pr.kind == 2) {   // bonhomme de neige : boutons, bras en bois, carotte, echarpe, chapeau
+        const float s = pr.size;
+        DrawSphereEx({ p.x, 0.35f * s, p.z }, 0.42f * s, 12, 14, RAYWHITE);
+        DrawSphereEx({ p.x, 0.95f * s, p.z }, 0.3f * s, 12, 14, RAYWHITE);
+        DrawSphereEx({ p.x, 1.4f * s, p.z }, 0.21f * s, 12, 14, RAYWHITE);
+        DrawCylinderEx({ p.x, 1.4f * s, p.z - 0.18f * s }, { p.x, 1.4f * s, p.z - 0.42f * s }, 0.04f * s, 0.f, 6, ORANGE);
+        for (float sx : { -1.f, 1.f }) DrawSphereEx({ p.x + sx * 0.08f * s, 1.48f * s, p.z - 0.18f * s }, 0.025f * s, 4, 6, BLACK);
+        for (int k = 0; k < 5; ++k)   // sourire
+            DrawSphereEx({ p.x + (k - 2) * 0.045f * s, 1.32f * s - std::fabs(k - 2.f) * -0.012f * s, p.z - 0.19f * s }, 0.017f * s, 4, 4, BLACK);
+        for (int k = 0; k < 3; ++k)   // boutons
+            DrawSphereEx({ p.x, (0.82f + k * 0.13f) * s, p.z - 0.29f * s + k * 0.015f * s }, 0.03f * s, 5, 6, BLACK);
+        const Color twig = { 90, 58, 32, 255 };
+        for (float sx : { -1.f, 1.f }) {
+            Vector3 a = { p.x + sx * 0.25f * s, 1.f * s, p.z }, b = { p.x + sx * 0.7f * s, 1.25f * s, p.z };
+            DrawCylinderEx(a, b, 0.025f * s, 0.015f * s, 5, twig);
+            DrawCylinderEx({ (a.x + b.x) / 2 + sx * 0.08f * s, (a.y + b.y) / 2, p.z }, { (a.x + b.x) / 2 + sx * 0.12f * s, (a.y + b.y) / 2 + 0.15f * s, p.z },
+                           0.015f * s, 0.01f * s, 4, twig);
+        }
+        DrawCylinderEx({ p.x, 1.08f * s, p.z }, { p.x, 1.15f * s, p.z }, 0.3f * s, 0.3f * s, 12, { 190, 30, 40, 255 });
+        DrawCylinderEx({ p.x + 0.12f * s, 1.12f * s, p.z - 0.28f * s }, { p.x + 0.16f * s, 0.8f * s, p.z - 0.3f * s }, 0.05f * s, 0.05f * s, 6, { 190, 30, 40, 255 });
+        DrawCylinderEx({ p.x, 1.58f * s, p.z }, { p.x, 1.6f * s, p.z }, 0.26f * s, 0.26f * s, 12, { 30, 30, 36, 255 });
+        DrawCylinderEx({ p.x, 1.6f * s, p.z }, { p.x, 1.9f * s, p.z }, 0.16f * s, 0.16f * s, 12, { 30, 30, 36, 255 });
+        DrawCylinderEx({ p.x, 1.63f * s, p.z }, { p.x, 1.68f * s, p.z }, 0.165f * s, 0.165f * s, 12, { 190, 30, 40, 255 });
+    } else if (pr.kind == 3) {   // banc en bois enneige, pieds en fonte
+        const Color iron = { 38, 38, 46, 255 };
+        for (int k = 0; k < 3; ++k)
+            drawWoodBox(boxAt(p.x - 0.8f, p.x + 0.8f, 0.42f, 0.47f, p.z - 0.25f + k * 0.17f, p.z - 0.12f + k * 0.17f), 0.85f);
+        for (int k = 0; k < 2; ++k)
+            drawWoodBox(boxAt(p.x - 0.8f, p.x + 0.8f, 0.6f + k * 0.17f, 0.72f + k * 0.17f, p.z + 0.2f, p.z + 0.25f), 0.85f);
+        for (float sx : { -0.7f, 0.7f }) {
+            DrawCube({ p.x + sx, 0.21f, p.z - 0.15f }, 0.06f, 0.42f, 0.06f, iron);
+            DrawCube({ p.x + sx, 0.45f, p.z + 0.22f }, 0.06f, 0.9f, 0.06f, iron);
+        }
+        DrawCube({ p.x, 0.5f, p.z - 0.05f }, 1.55f, 0.06f, 0.42f, kSnow);
+    } else if (pr.kind == 5) {   // sapin 3D : tronc, etages coniques, neige sur le haut de chaque etage
+        const float H = pr.size, r = H * 0.33f;
+        DrawCylinderEx(p, { p.x, H * 0.18f, p.z }, H * 0.04f, H * 0.035f, 7, { 92, 60, 36, 255 });
+        const int layers = 4;
+        for (int k = 0; k < layers; ++k) {
+            float y0 = H * (0.12f + 0.2f * k), y1 = y0 + H * (0.42f - 0.04f * k), rk = r * (1.f - 0.2f * k);
+            unsigned char g = (unsigned char)(78 + 12 * k + 18 * hash01((int)(p.x * 7 + p.z * 3) + k));
+            DrawCylinderEx({ p.x, y0, p.z }, { p.x, y1, p.z }, rk, 0.f, 10, { 22, g, 48, 255 });
+            DrawCylinderEx({ p.x, y0 + (y1 - y0) * 0.45f, p.z }, { p.x, y1 + 0.02f, p.z }, rk * 0.57f, 0.f, 10, kSnow);
+            // Paquets de neige poses au bout des branches de l'etage
+            const int clumps = 6 - k;
+            for (int i = 0; i < clumps; ++i) {
+                float a = 2.f * PI * (i + 0.5f * hash01(i + k * 13 + (int)(p.x * 5))) / clumps + k * 0.7f;
+                float rr = rk * (0.78f + 0.12f * hash01(i * 3 + k));
+                rlPushMatrix();
+                rlTranslatef(p.x + std::cos(a) * rr, y0 + (y1 - y0) * 0.12f, p.z + std::sin(a) * rr);
+                rlScalef(1.f, 0.42f, 1.f);
+                DrawSphereEx({ 0.f, 0.f, 0.f }, rk * 0.22f, 4, 6, kSnow);
+                rlPopMatrix();
+            }
+        }
+        DrawCylinderEx({ p.x, H * 0.93f, p.z }, { p.x, H * 1.01f, p.z }, H * 0.035f, 0.f, 8, kSnow);   // calotte
+    } else if (pr.kind == 6) {   // grand sapin de la place : guirlande en spirale, boules, etoile, cadeaux
+        const float H = pr.size, r = H * 0.3f;
+        DrawCylinderEx(p, { p.x, H * 0.12f, p.z }, 0.35f, 0.3f, 10, { 92, 60, 36, 255 });
+        for (int k = 0; k < 5; ++k) {
+            float y0 = H * (0.08f + 0.17f * k), y1 = y0 + H * (0.33f - 0.03f * k), rk = r * (1.f - 0.18f * k);
+            DrawCylinderEx({ p.x, y0, p.z }, { p.x, y1, p.z }, rk, 0.f, 14, { 26, (unsigned char)(96 + 10 * k), 54, 255 });
+            DrawCylinderEx({ p.x, y0 + (y1 - y0) * 0.6f, p.z }, { p.x, y1 + 0.02f, p.z }, rk * 0.4f, 0.f, 14, kSnow);
+        }
+        // Spirale de lumieres
+        for (int i = 0; i < 90; ++i) {
+            float u = i / 90.f, y = H * (0.1f + 0.82f * u), rad = r * (1.f - u) * 0.98f + 0.15f, a = u * 2.f * PI * 5.f;
+            float tw = 0.5f + 0.5f * std::sin(t * 4.f - i * 0.5f);
+            Color c = kBulbs[i % 4];
+            DrawSphereEx({ p.x + std::cos(a) * rad, y, p.z + std::sin(a) * rad }, 0.09f, 5, 6,
+                         { (unsigned char)(c.r * (0.4f + 0.6f * tw)), (unsigned char)(c.g * (0.4f + 0.6f * tw)), (unsigned char)(c.b * (0.4f + 0.6f * tw)), 255 });
+        }
+        // Boules
+        for (int i = 0; i < 26; ++i) {
+            float u = hash01(i * 3 + 400), y = H * (0.12f + 0.7f * u), rad = r * (1.f - u) * 0.85f + 0.1f, a = 2.f * PI * hash01(i * 5 + 401);
+            Color c = i % 3 == 0 ? Color{ 230, 180, 50, 255 } : i % 3 == 1 ? Color{ 200, 30, 40, 255 } : Color{ 200, 210, 230, 255 };
+            DrawSphereEx({ p.x + std::cos(a) * rad, y, p.z + std::sin(a) * rad }, 0.17f, 8, 8, c);
+        }
+        // Etoile au sommet (deux disques croises) et halo
+        float top = H * 0.98f, pulse = 0.85f + 0.15f * std::sin(t * 2.f);
+        for (int i = 0; i < 5; ++i) {
+            float a = PI / 2 + i * 2.f * PI / 5;
+            DrawCylinderEx({ p.x, top, p.z }, { p.x + std::cos(a) * 0.55f, top + std::sin(a) * 0.55f, p.z }, 0.16f, 0.f, 4, { 255, 210, 60, 255 });
+            DrawCylinderEx({ p.x, top, p.z }, { p.x, top + std::sin(a) * 0.55f, p.z + std::cos(a) * 0.55f }, 0.16f, 0.f, 4, { 255, 210, 60, 255 });
+        }
+        rlDrawRenderBatchActive();
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawSphereEx({ p.x, top, p.z }, 1.1f * pulse, 10, 10, { 90, 70, 20, 80 });
+        rlDrawRenderBatchActive();
+        EndBlendMode();
+        // Cadeaux au pied
+        for (int i = 0; i < 9; ++i) {
+            float a = i * 2.f * PI / 9 + 0.3f, rad = r * 1.05f + 0.3f * hash01(i + 410);
+            drawGift(cam, i * 5 + 3, { p.x + std::cos(a) * rad, 0.f, p.z + std::sin(a) * rad });
+        }
+    } else if (pr.kind == 7) {   // sucre d'orge 3D : rayures rouges et blanches, crosse
+        const float H = pr.size, rr = 0.06f;
+        for (int k = 0; k < 8; ++k)
+            DrawCylinderEx({ p.x, H * k / 8, p.z }, { p.x, H * (k + 1) / 8, p.z }, rr, rr, 8, k % 2 ? Color{ 200, 30, 40, 255 } : RAYWHITE);
+        for (int k = 0; k < 8; ++k) {
+            float a0 = PI * k / 8, a1 = PI * (k + 1) / 8, cr = 0.18f;
+            Vector3 q0 = { p.x + cr - std::cos(a0) * cr, H + std::sin(a0) * cr, p.z }, q1 = { p.x + cr - std::cos(a1) * cr, H + std::sin(a1) * cr, p.z };
+            DrawCylinderEx(q0, q1, rr, rr, 8, k % 2 ? RAYWHITE : Color{ 200, 30, 40, 255 });
+        }
+        DrawCylinderEx({ p.x, 0.f, p.z }, { p.x, 0.05f, p.z }, 0.22f, 0.15f, 8, kSnow);
+    } else if (pr.kind == 8) {   // traineau rouge, patins dores, sacs et cadeaux
+        const Color red = { 180, 30, 36, 255 }, gold = { 225, 180, 60, 255 };
+        for (float sz : { -0.5f, 0.5f }) {   // patins
+            DrawCylinderEx({ p.x - 1.3f, 0.06f, p.z + sz }, { p.x + 1.1f, 0.06f, p.z + sz }, 0.05f, 0.05f, 6, gold);
+            DrawCylinderEx({ p.x + 1.1f, 0.06f, p.z + sz }, { p.x + 1.45f, 0.4f, p.z + sz }, 0.05f, 0.05f, 6, gold);
+            for (float x : { -0.9f, 0.6f }) DrawCylinderEx({ p.x + x, 0.06f, p.z + sz }, { p.x + x, 0.35f, p.z + sz }, 0.035f, 0.035f, 6, gold);
+        }
+        DrawCube({ p.x - 0.1f, 0.6f, p.z }, 2.1f, 0.5f, 1.15f, red);                       // caisse
+        DrawCube({ p.x - 1.05f, 1.f, p.z }, 0.25f, 0.85f, 1.15f, red);                     // dossier
+        DrawCube({ p.x + 0.85f, 0.95f, p.z }, 0.15f, 0.4f, 1.15f, red);                    // avant
+        DrawCube({ p.x - 0.1f, 0.87f, p.z }, 2.15f, 0.05f, 1.2f, gold);                    // liseré
+        DrawCube({ p.x - 1.05f, 1.45f, p.z }, 0.3f, 0.06f, 1.2f, gold);
+        DrawSphereEx({ p.x - 0.5f, 1.25f, p.z + 0.1f }, 0.42f, 10, 10, { 150, 110, 70, 255 });   // sac de jouets
+        DrawCylinderEx({ p.x - 0.5f, 1.6f, p.z + 0.1f }, { p.x - 0.5f, 1.72f, p.z + 0.1f }, 0.12f, 0.05f, 8, { 150, 110, 70, 255 });
+        for (int i = 0; i < 4; ++i) drawGift(cam, i * 7 + 2, { p.x + 0.05f + 0.3f * (i % 2), 0.85f + 0.4f * (i / 2), p.z - 0.3f + 0.3f * (i % 3) });
+        DrawCube({ p.x - 0.1f, 0.88f, p.z }, 2.f, 0.06f, 1.f, kSnow);
+    } else if (pr.kind == 9) {   // barriere blanche (piquets pointus, deux lisses), neige sur la lisse
+        const float L = pr.size;
+        int posts = (int)(L / 0.28f);
+        for (int i = 0; i <= posts; ++i) {
+            float x = p.x - L / 2 + L * i / posts;
+            DrawCube({ x, 0.45f, p.z }, 0.09f, 0.9f, 0.04f, kTrim);
+            DrawCylinderEx({ x, 0.9f, p.z }, { x, 1.02f, p.z }, 0.06f, 0.f, 4, kTrim);
+        }
+        for (float y : { 0.3f, 0.7f }) DrawCube({ p.x, y, p.z + 0.04f }, L, 0.08f, 0.04f, kTrim);
+        DrawCube({ p.x, 0.76f, p.z + 0.04f }, L, 0.04f, 0.07f, kSnow);
+    } else {   // congere : demi-spheres aplaties
+        rlPushMatrix();
+        rlTranslatef(p.x, 0.f, p.z);
+        rlScalef(1.f, 0.35f, 0.8f);
+        DrawSphereEx({ 0.f, 0.f, 0.f }, pr.size, 10, 12, kSnow);
+        DrawSphereEx({ pr.size * 0.6f, 0.f, pr.size * 0.3f }, pr.size * 0.6f, 8, 10, kSnow);
+        rlPopMatrix();
+    }
+}
+
+// --- Lumiere douce (halos) et empreintes de pas dans la neige ---
+
+Texture2D makeGlowTexture()
+{
+    constexpr int N = 128;
+    Image img = GenImageColor(N, N, BLACK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            float dx = (x + 0.5f) / N * 2.f - 1.f, dy = (y + 0.5f) / N * 2.f - 1.f, d = std::sqrt(dx * dx + dy * dy);
+            float k = d >= 1.f ? 0.f : std::pow(1.f - d, 2.2f);
+            unsigned char v = (unsigned char)(255 * k);
+            px[y * N + x] = { v, v, v, 255 };   // additif : le noir n'ajoute rien
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
+    return tex;
+}
+
+// Empreinte de botte (vue de dessus, pointe vers le haut de l'image) : creux bleute au bord net
+Texture2D makeFootprintTexture()
+{
+    constexpr int W = 32, H = 64;
+    Image img = GenImageColor(W, H, BLANK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            float u = (x + 0.5f) / W * 2.f - 1.f, v = (y + 0.5f) / H;   // v = 0 : pointe
+            // Semelle (ovale large en haut) + talon (ovale en bas), separes par une cambrure
+            float sole = (u * u) / (0.85f * 0.85f) + ((v - 0.3f) * (v - 0.3f)) / (0.27f * 0.27f);
+            float heel = (u * u) / (0.7f * 0.7f) + ((v - 0.8f) * (v - 0.8f)) / (0.16f * 0.16f);
+            float d = std::fmin(sole, heel);
+            if (d >= 1.f) continue;
+            float edge = d > 0.75f ? (1.f - d) / 0.25f : 1.f;
+            float grain = 0.85f + 0.15f * carpetNoise(x * 5 + 3, y * 7 + 1);
+            // Stries de semelle
+            float tread = (v < 0.55f && std::fmod(v * 22.f, 1.f) < 0.35f) ? 0.85f : 1.f;
+            px[y * W + x] = { 120, 142, 192, (unsigned char)(205 * edge * grain * tread) };
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
+void drawFootprints(float now)
+{
+    if (footprints.empty()) return;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    for (const Footprint& f : footprints) {
+        float age = now - f.time;
+        if (age > kFootprintLife) continue;
+        float a = age > kFootprintLife - kFootprintFade ? (kFootprintLife - age) / kFootprintFade : 1.f;
+        float fx = std::sin(f.facing), fz = std::cos(f.facing);   // avant
+        float rx = fz, rz = -fx;                                   // droite
+        const float hw = 0.11f, hl = 0.2f, y = 0.008f;
+        Vector3 c = f.pos;
+        Vector3 q[4] = { { c.x - rx * hw + fx * hl, y, c.z - rz * hw + fz * hl }, { c.x + rx * hw + fx * hl, y, c.z + rz * hw + fz * hl },
+                         { c.x + rx * hw - fx * hl, y, c.z + rz * hw - fz * hl }, { c.x - rx * hw - fx * hl, y, c.z - rz * hw - fz * hl } };
+        Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+        texQuad(footprintTex.id, q, uv, { 255, 255, 255, (unsigned char)(255 * a) });
+    }
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+}
+
+// Allee pavee de la rue jusqu'a la porte de l'atelier
+void drawTownPath()
+{
+    const float x0 = kTownDoorX - 1.4f, x1 = kTownDoorX + 1.4f, z0 = 7.f + kThick, z1 = 24.f, y = 0.006f;
+    Vector3 q[4] = { { x0, y, z0 }, { x1, y, z0 }, { x1, y, z1 }, { x0, y, z1 } };
+    Vector2 uv[4] = { { x0 / 1.f, z0 / 1.f }, { x1 / 1.f, z0 / 1.f }, { x1 / 1.f, z1 / 1.f }, { x0 / 1.f, z1 / 1.f } };
+    rlDisableBackfaceCulling();
+    texQuad(brick.id, q, uv, { 170, 165, 170, 255 });
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    for (float x : { x0, x1 })   // bordures enneigees
+        DrawCube({ x, 0.06f, (z0 + z1) / 2 }, 0.25f, 0.12f, z1 - z0, kSnow);
+}
+
+// Atelier vu de dehors : couronne au-dessus de la porte, lanternes, guirlande lumineuse et
+// stalactites sous les deux bords du toit
+void drawWorkshopExterior(float t)
+{
+    const float hx = roomHX, oz = roomHZ + kThick;
+    drawWreath({ kTownDoorX, kDoorHeight + 0.75f, oz + 0.08f }, 0.45f, 1.f);
+    for (float sx : { -1.f, 1.f }) {   // lanternes murales
+        float lx = kTownDoorX + sx * (kDoorWidth / 2 + 0.75f), fl = 0.9f + 0.1f * std::sin(t * 6.f + sx);
+        DrawCube({ lx, 2.2f, oz + 0.15f }, 0.22f, 0.32f, 0.22f, { 255, (unsigned char)(215 * fl), (unsigned char)(140 * fl), 255 });
+        DrawCube({ lx, 2.4f, oz + 0.15f }, 0.3f, 0.07f, 0.3f, { 40, 40, 48, 255 });
+        DrawCube({ lx, 2.0f, oz + 0.15f }, 0.26f, 0.05f, 0.26f, { 40, 40, 48, 255 });
+        DrawCube({ lx, 2.2f, oz + 0.03f }, 0.06f, 0.06f, 0.24f, { 40, 40, 48, 255 });
+    }
+    // Bords du toit (debord kRoofOverhang, pente kRoofPitch)
+    const float base = roomH + kThick, ey = base - kRoofOverhang * kRoofPitch + kRoofThickness;
+    const float rx = hx + kRoofOverhang, ez = roomHZ + kRoofOverhang;
+    for (float side : { -1.f, 1.f }) {
+        int n = (int)(2 * rx / 0.45f);
+        for (int i = 0; i <= n; ++i) {
+            float x = -rx + 2 * rx * i / n;
+            float tw = 0.55f + 0.45f * std::sin(t * 3.f + i * 1.3f + side);
+            Color c = kBulbs[i % 4];
+            DrawSphereEx({ x, ey - 0.3f - 0.1f * std::fabs(std::sin(i * 0.8f)), side * (ez - 0.05f) }, 0.08f, 5, 6,
+                         { (unsigned char)(c.r * tw), (unsigned char)(c.g * tw), (unsigned char)(c.b * tw), 255 });
+            if (i % 2 == 0) {
+                float len = 0.15f + 0.35f * hash01(i * 7 + (side > 0 ? 3 : 11));
+                DrawCylinderEx({ x + 0.2f, ey - 0.2f, side * (ez - 0.02f) }, { x + 0.2f, ey - 0.2f - len, side * (ez - 0.02f) }, 0.045f, 0.f, 5, kIce);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ciel de nuit, centre sur la camera (toujours "a l'infini") : degrade, etoiles qui scintillent,
+// voie lactee, aurore boreale, lune et son halo, etoile filante, montagnes et forets a l'horizon.
+// Dessine en premier sans ecrire la profondeur : tout le reste passe devant.
+// ---------------------------------------------------------------------------
+constexpr float kSkyRadius = 400.f;
+constexpr int kStars = 650, kMilkyStars = 900;
+const Color kSkyZenith = { 6, 8, 24, 255 };
+const Color kSkyHorizon = { 38, 40, 84, 255 };
+const Color kSkyGround = { 70, 76, 108, 255 };          // plaine enneigee au loin, dans la penombre
+const Vector3 kMoonDir = { -0.35f, 0.52f, -0.78f };   // haut dans le ciel, derriere l'atelier vu du depart
+constexpr float kShootingPeriod = 9.f;                 // s entre deux etoiles filantes
+
+Vector3 vnorm(Vector3 v)
+{
+    float l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    return l > 0.f ? Vector3{ v.x / l, v.y / l, v.z / l } : Vector3{ 0.f, 1.f, 0.f };
+}
+
+Color lerpColor(Color a, Color b, float k)
+{
+    k = k < 0.f ? 0.f : k > 1.f ? 1.f : k;
+    return { (unsigned char)(a.r + (b.r - a.r) * k), (unsigned char)(a.g + (b.g - a.g) * k),
+             (unsigned char)(a.b + (b.b - a.b) * k), (unsigned char)(a.a + (b.a - a.a) * k) };
+}
+
+// Point du ciel : azimut a, elevation e (radians), autour de c
+Vector3 skyPoint(Vector3 c, float a, float e, float r = kSkyRadius)
+{
+    return { c.x + std::cos(e) * std::cos(a) * r, c.y + std::sin(e) * r, c.z + std::cos(e) * std::sin(a) * r };
+}
+
+// Disque face a la camera (eventail de triangles)
+void skyDisc(Vector3 cam, Vector3 c, float r, Color col, int seg = 32)
+{
+    Vector3 f = vnorm({ c.x - cam.x, c.y - cam.y, c.z - cam.z });
+    Vector3 rt = vnorm({ -f.z, 0.f, f.x });
+    Vector3 up = { rt.y * f.z - rt.z * f.y, rt.z * f.x - rt.x * f.z, rt.x * f.y - rt.y * f.x };
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(col.r, col.g, col.b, col.a);
+    for (int i = 0; i < seg; ++i) {
+        float a0 = 2.f * PI * i / seg, a1 = 2.f * PI * (i + 1) / seg;
+        rlVertex3f(c.x, c.y, c.z);
+        rlVertex3f(c.x + (rt.x * std::cos(a1) + up.x * std::sin(a1)) * r, c.y + (rt.y * std::cos(a1) + up.y * std::sin(a1)) * r,
+                   c.z + (rt.z * std::cos(a1) + up.z * std::sin(a1)) * r);
+        rlVertex3f(c.x + (rt.x * std::cos(a0) + up.x * std::sin(a0)) * r, c.y + (rt.y * std::cos(a0) + up.y * std::sin(a0)) * r,
+                   c.z + (rt.z * std::cos(a0) + up.z * std::sin(a0)) * r);
+    }
+    rlEnd();
+}
+
+void drawSky(const Camera3D& cam, float t)
+{
+    const Vector3 c = cam.position;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlDisableDepthTest();
+    rlDisableBackfaceCulling();
+
+    // Degrade : bandes de latitude, plus claires a l'horizon
+    constexpr int kLon = 32, kLat = 12;
+    rlBegin(RL_TRIANGLES);
+    for (int j = 0; j < kLat; ++j) {
+        // Premiere bande : du bas jusqu'a l'horizon pile (sol), puis le ciel
+        float e0 = j == 0 ? -0.6f : (PI / 2) * (j - 1) / (kLat - 1), e1 = j == 0 ? 0.f : (PI / 2) * j / (kLat - 1);
+        auto skyCol = [](float e) {
+            return e < 0.f ? kSkyGround : lerpColor(kSkyHorizon, kSkyZenith, std::pow(std::sin(e), 0.5f));
+        };
+        Color c0 = skyCol(e0), c1 = skyCol(e1);
+        for (int i = 0; i < kLon; ++i) {
+            float a0 = 2.f * PI * i / kLon, a1 = 2.f * PI * (i + 1) / kLon;
+            Vector3 p00 = skyPoint(c, a0, e0), p10 = skyPoint(c, a1, e0), p01 = skyPoint(c, a0, e1), p11 = skyPoint(c, a1, e1);
+            rlColor4ub(c0.r, c0.g, c0.b, 255); rlVertex3f(p00.x, p00.y, p00.z);
+            rlColor4ub(c1.r, c1.g, c1.b, 255); rlVertex3f(p01.x, p01.y, p01.z);
+            rlColor4ub(c0.r, c0.g, c0.b, 255); rlVertex3f(p10.x, p10.y, p10.z);
+            rlColor4ub(c0.r, c0.g, c0.b, 255); rlVertex3f(p10.x, p10.y, p10.z);
+            rlColor4ub(c1.r, c1.g, c1.b, 255); rlVertex3f(p01.x, p01.y, p01.z);
+            rlColor4ub(c1.r, c1.g, c1.b, 255); rlVertex3f(p11.x, p11.y, p11.z);
+        }
+    }
+    rlEnd();
+
+    BeginBlendMode(BLEND_ADDITIVE);
+    // Voie lactee : poussiere d'etoiles le long d'un grand cercle incline
+    for (int i = 0; i < kMilkyStars; ++i) {
+        float a = 2.f * PI * hash01(i * 3 + 7000), spread = (hash01(i * 5 + 7001) - 0.5f) * 0.35f;
+        float e = 0.55f + 0.5f * std::sin(a + 1.2f) + spread;
+        if (e < 0.05f) continue;
+        Vector3 p = skyPoint(c, a, e);
+        unsigned char k = (unsigned char)(35 + 50 * hash01(i + 7002));
+        DrawCube(p, 0.55f, 0.55f, 0.55f, { k, k, (unsigned char)(k + 20), 255 });
+    }
+    // Etoiles : tailles et couleurs variees, scintillement
+    for (int i = 0; i < kStars; ++i) {
+        float a = 2.f * PI * hash01(i * 7 + 8000), e = std::asin(0.06f + 0.94f * hash01(i * 11 + 8001));
+        Vector3 p = skyPoint(c, a, e);
+        float big = hash01(i * 13 + 8002), tw = 0.6f + 0.4f * std::sin(t * (1.5f + 3.f * hash01(i + 8003)) + i);
+        float sz = big > 0.97f ? 2.2f : big > 0.85f ? 1.4f : 0.8f;
+        float warm = hash01(i * 17 + 8004);
+        Color col = warm > 0.8f ? Color{ 255, 220, 180, 255 } : warm < 0.2f ? Color{ 180, 200, 255, 255 } : Color{ 235, 240, 255, 255 };
+        DrawCube(p, sz, sz, sz, { (unsigned char)(col.r * tw), (unsigned char)(col.g * tw), (unsigned char)(col.b * tw), 255 });
+        if (big > 0.97f) skyDisc(c, p, sz * 3.f, { (unsigned char)(40 * tw), (unsigned char)(45 * tw), (unsigned char)(60 * tw), 255 }, 12);
+    }
+    // Aurore boreale : rubans verts et violets qui ondulent
+    for (int band = 0; band < 2; ++band) {
+        const int n = 48;
+        Color mid = band == 0 ? Color{ 40, 150, 90, 255 } : Color{ 70, 40, 120, 255 };
+        rlBegin(RL_TRIANGLES);
+        for (int i = 0; i < n; ++i) {
+            auto col = [&](int k, int row) {
+                float a = 1.9f + 1.6f * k / n + band * 0.3f;
+                float e = 0.28f + 0.07f * std::sin(a * 3.f + t * 0.4f + band) + row * (0.16f + 0.04f * std::sin(a * 5.f - t * 0.6f));
+                return std::pair<float, float>{ a, e };
+            };
+            for (int row = 0; row < 2; ++row) {
+                auto [a0, e0] = col(i, row);     auto [a1, e1] = col(i + 1, row);
+                auto [a2, e2] = col(i, row + 1); auto [a3, e3] = col(i + 1, row + 1);
+                float fade = std::sin(PI * i / n);
+                Color lo = row == 0 ? Color{ 0, 0, 0, 255 } : mid, hi = row == 0 ? mid : Color{ 0, 0, 0, 255 };
+                lo = lerpColor({ 0, 0, 0, 255 }, lo, fade);
+                hi = lerpColor({ 0, 0, 0, 255 }, hi, fade);
+                Vector3 p0 = skyPoint(c, a0, e0), p1 = skyPoint(c, a1, e1), p2 = skyPoint(c, a2, e2), p3 = skyPoint(c, a3, e3);
+                rlColor4ub(lo.r, lo.g, lo.b, 255); rlVertex3f(p0.x, p0.y, p0.z);
+                rlColor4ub(hi.r, hi.g, hi.b, 255); rlVertex3f(p2.x, p2.y, p2.z);
+                rlColor4ub(lo.r, lo.g, lo.b, 255); rlVertex3f(p1.x, p1.y, p1.z);
+                rlColor4ub(lo.r, lo.g, lo.b, 255); rlVertex3f(p1.x, p1.y, p1.z);
+                rlColor4ub(hi.r, hi.g, hi.b, 255); rlVertex3f(p2.x, p2.y, p2.z);
+                rlColor4ub(hi.r, hi.g, hi.b, 255); rlVertex3f(p3.x, p3.y, p3.z);
+            }
+        }
+        rlEnd();
+    }
+    // Halo de la lune
+    const Vector3 md = vnorm(kMoonDir);
+    const Vector3 moon = { c.x + md.x * kSkyRadius * 0.9f, c.y + md.y * kSkyRadius * 0.9f, c.z + md.z * kSkyRadius * 0.9f };
+    skyDisc(c, moon, 70.f, { 14, 16, 26, 255 });
+    skyDisc(c, moon, 45.f, { 22, 24, 36, 255 });
+    skyDisc(c, moon, 30.f, { 34, 36, 46, 255 });
+    // Nebuleuses tres diffuses (taches colorees)
+    const float neb[][5] = { { 0.8f, 0.9f, 60, 25, 60 }, { 3.6f, 0.75f, 20, 40, 70 }, { 5.2f, 1.1f, 50, 20, 40 } };
+    for (auto& nb : neb)
+        for (int k = 0; k < 4; ++k)
+            skyDisc(c, skyPoint(c, nb[0] + k * 0.06f, nb[1] + k * 0.04f), 40.f - k * 7.f,
+                    { (unsigned char)(nb[2] * 0.35f), (unsigned char)(nb[3] * 0.35f), (unsigned char)(nb[4] * 0.35f), 255 }, 20);
+    // Etoile du berger : tres brillante, rayons en croix qui pulsent
+    {
+        Vector3 bs = skyPoint(c, 2.3f, 0.62f);
+        float pl = 0.8f + 0.2f * std::sin(t * 1.7f);
+        skyDisc(c, bs, 6.f * pl, { 60, 60, 80, 255 }, 16);
+        skyDisc(c, bs, 2.2f, { 255, 255, 240, 255 }, 12);
+        Vector3 f = vnorm({ bs.x - c.x, bs.y - c.y, bs.z - c.z }), rt = vnorm({ -f.z, 0.f, f.x });
+        Vector3 up = { rt.y * f.z - rt.z * f.y, rt.z * f.x - rt.x * f.z, rt.x * f.y - rt.y * f.x };
+        for (int k = 0; k < 2; ++k) {
+            Vector3 d = k == 0 ? rt : up;
+            float L = 22.f * pl;
+            for (float sgn : { -1.f, 1.f }) {
+                Vector3 tip = { bs.x + d.x * L * sgn, bs.y + d.y * L * sgn, bs.z + d.z * L * sgn };
+                Vector3 o = k == 0 ? up : rt;
+                rlBegin(RL_TRIANGLES);
+                rlColor4ub(200, 200, 230, 255); rlVertex3f(bs.x + o.x * 0.9f, bs.y + o.y * 0.9f, bs.z + o.z * 0.9f);
+                rlColor4ub(0, 0, 0, 255);       rlVertex3f(tip.x, tip.y, tip.z);
+                rlColor4ub(200, 200, 230, 255); rlVertex3f(bs.x - o.x * 0.9f, bs.y - o.y * 0.9f, bs.z - o.z * 0.9f);
+                rlEnd();
+            }
+        }
+    }
+    // Etoile filante : une toutes les kShootingPeriod s, trainee qui s'efface
+    {
+        int n = (int)(t / kShootingPeriod);
+        float p = (t - n * kShootingPeriod) / 0.9f;
+        if (p < 1.f) {
+            float a = 2.f * PI * hash01(n * 3 + 9000), e = 0.5f + 0.5f * hash01(n * 5 + 9001);
+            for (int k = 0; k < 14; ++k) {
+                float q = p - k * 0.025f;
+                if (q < 0.f) break;
+                Vector3 h = skyPoint(c, a + q * 0.45f, e - q * 0.25f);
+                unsigned char v = (unsigned char)(255 * (1.f - (float)k / 14) * (1.f - p * 0.6f));
+                DrawCube(h, 1.6f - k * 0.09f, 1.6f - k * 0.09f, 1.6f - k * 0.09f, { v, v, v, 255 });
+            }
+        }
+    }
+    EndBlendMode();
+
+    // Lune : disque clair, mers et crateres plus sombres
+    skyDisc(c, moon, 20.f, { 238, 234, 214, 255 }, 40);
+    const float cr[][3] = { { -6, 5, 5.5f }, { 5, -4, 4.f }, { 7, 6, 2.5f }, { -3, -8, 3.f }, { 1, 1, 2.f }, { -9, -1, 2.2f } };
+    Vector3 f = vnorm({ moon.x - c.x, moon.y - c.y, moon.z - c.z });
+    Vector3 rt = vnorm({ -f.z, 0.f, f.x });
+    Vector3 up = { rt.y * f.z - rt.z * f.y, rt.z * f.x - rt.x * f.z, rt.x * f.y - rt.y * f.x };
+    for (auto& k : cr)
+        skyDisc(c, { moon.x + rt.x * k[0] + up.x * k[1] - f.x * 0.5f, moon.y + rt.y * k[0] + up.y * k[1] - f.y * 0.5f,
+                     moon.z + rt.z * k[0] + up.z * k[1] - f.z * 0.5f }, k[2], { 205, 200, 184, 255 }, 20);
+
+    // Nuages qui derivent lentement, bord eclaire par la lune
+    for (int i = 0; i < 9; ++i) {
+        float a = 2.f * PI * hash01(i * 3 + 9300) + t * 0.004f * (1.f + hash01(i + 9301)), e = 0.22f + 0.35f * hash01(i * 5 + 9302);
+        for (int k = 0; k < 6; ++k) {
+            float da = (k - 2.5f) * 0.045f, de = 0.02f * std::sin(k * 1.7f + i);
+            Vector3 q = skyPoint(c, a + da, e + de, kSkyRadius * 0.95f);
+            float rad = 18.f + 9.f * hash01(i * 13 + k + 9303);
+            skyDisc(c, { q.x, q.y + 2.f, q.z }, rad, { 46, 50, 78, 255 }, 18);   // bord clair (lune)
+            skyDisc(c, q, rad * 0.95f, { 24, 26, 48, 255 }, 18);
+        }
+    }
+    // Traineau du Pere Noel et ses rennes, en silhouette, qui passent devant la lune
+    {
+        constexpr float kSleighPeriod = 24.f, kSleighCross = 7.f;
+        float ph = std::fmod(t, kSleighPeriod);
+        if (ph < kSleighCross) {
+            float u = ph / kSleighCross;
+            float mAz = std::atan2(md.z, md.x), mEl = std::asin(md.y);
+            float az = mAz - 0.5f + u * 1.f, el = mEl - 0.06f + 0.08f * std::sin(u * PI);
+            Vector3 f = vnorm({ md.x, md.y, md.z }), rt = vnorm({ -f.z, 0.f, f.x });
+            Vector3 up = { rt.y * f.z - rt.z * f.y, rt.z * f.x - rt.x * f.z, rt.x * f.y - rt.y * f.x };
+            const Color sil = { 8, 9, 18, 255 };
+            auto piece = [&](float ox, float oy, float w, float h) {   // rectangle de silhouette dans le plan du ciel
+                Vector3 b = skyPoint(c, az, el, kSkyRadius * 0.85f);
+                Vector3 o = { b.x + rt.x * ox + up.x * oy, b.y + rt.y * ox + up.y * oy, b.z + rt.z * ox + up.z * oy };
+                Vector3 q[4] = { { o.x - rt.x * w - up.x * h, o.y - rt.y * w - up.y * h, o.z - rt.z * w - up.z * h },
+                                 { o.x + rt.x * w - up.x * h, o.y + rt.y * w - up.y * h, o.z + rt.z * w - up.z * h },
+                                 { o.x + rt.x * w + up.x * h, o.y + rt.y * w + up.y * h, o.z + rt.z * w + up.z * h },
+                                 { o.x - rt.x * w + up.x * h, o.y - rt.y * w + up.y * h, o.z - rt.z * w + up.z * h } };
+                rlBegin(RL_TRIANGLES);
+                rlColor4ub(sil.r, sil.g, sil.b, 255);
+                rlVertex3f(q[0].x, q[0].y, q[0].z); rlVertex3f(q[2].x, q[2].y, q[2].z); rlVertex3f(q[1].x, q[1].y, q[1].z);
+                rlVertex3f(q[0].x, q[0].y, q[0].z); rlVertex3f(q[3].x, q[3].y, q[3].z); rlVertex3f(q[2].x, q[2].y, q[2].z);
+                rlEnd();
+            };
+            const float dir = -1.f;   // vole vers la droite de l'ecran (le long de rt)
+            piece(0.f, 0.f, 4.f, 1.3f); piece(-3.2f * dir, 1.6f, 0.8f, 1.6f);       // traineau + dossier
+            piece(0.f, -1.6f, 4.6f, 0.25f);                                          // patin
+            piece(0.6f * dir, 2.2f, 1.f, 1.2f);                                      // Pere Noel
+            for (int k = 0; k < 4; ++k) {                                            // rennes en file, qui galopent
+                float x = (7.f + k * 4.2f) * -dir, hop = 0.6f * std::sin(t * 9.f + k);
+                piece(x, 1.f + hop, 1.6f, 0.6f);                                     // corps
+                piece(x + 1.6f * -dir, 2.f + hop, 0.35f, 0.9f);                      // cou + tete
+                piece(x + 1.4f * -dir, 3.1f + hop, 0.6f, 0.15f);                     // bois
+                piece(x - 0.9f, 0.f + hop, 0.15f, 0.8f); piece(x + 0.9f, 0.f + hop, 0.15f, 0.8f);   // pattes
+            }
+            piece(4.f * -dir, 1.2f, 3.f, 0.08f);                                     // harnais
+        }
+    }
+    // Montagnes enneigees au loin, puis forets de sapins plus proches (silhouettes)
+    rlBegin(RL_TRIANGLES);
+    constexpr int kPeaks = 40;
+    for (int i = 0; i < kPeaks; ++i) {
+        float a0 = 2.f * PI * i / kPeaks, a1 = 2.f * PI * (i + 1) / kPeaks, am = (a0 + a1) / 2;
+        float h = 0.05f + 0.09f * hash01(i * 7 + 9100);
+        Vector3 b0 = skyPoint(c, a0 - 0.05f, -0.05f), b1 = skyPoint(c, a1 + 0.05f, -0.05f), top = skyPoint(c, am, h);
+        rlColor4ub(20, 22, 44, 255);
+        rlVertex3f(b0.x, b0.y, b0.z); rlVertex3f(top.x, top.y, top.z); rlVertex3f(b1.x, b1.y, b1.z);
+        // calotte de neige
+        Vector3 s0 = skyPoint(c, am - (a1 - a0) * 0.18f, h * 0.72f), s1 = skyPoint(c, am + (a1 - a0) * 0.18f, h * 0.72f);
+        rlColor4ub(78, 84, 112, 255);
+        rlVertex3f(s0.x, s0.y, s0.z); rlVertex3f(top.x, top.y, top.z); rlVertex3f(s1.x, s1.y, s1.z);
+    }
+    constexpr int kPines = 220;
+    for (int i = 0; i < kPines; ++i) {
+        float a = 2.f * PI * (i + hash01(i + 9200) * 0.6f) / kPines, w = 0.012f + 0.01f * hash01(i * 3 + 9201);
+        float h = 0.025f + 0.03f * hash01(i * 5 + 9202);
+        Vector3 b0 = skyPoint(c, a - w, -0.03f, kSkyRadius * 0.8f), b1 = skyPoint(c, a + w, -0.03f, kSkyRadius * 0.8f);
+        Vector3 top = skyPoint(c, a, h, kSkyRadius * 0.8f);
+        rlColor4ub(9, 14, 24, 255);
+        rlVertex3f(b0.x, b0.y, b0.z); rlVertex3f(top.x, top.y, top.z); rlVertex3f(b1.x, b1.y, b1.z);
+    }
+    rlEnd();
+
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+}
+
+void drawTown(const Camera3D& cam, float t)
+{
+    drawTownPath();
+    for (const TownHouse& h : townHouses) drawTownHouse(h, t);
+    drawFootprints(t);
+    drawSnowSparkles(cam, t);
+    for (const TownProp& pr : townProps) drawTownProp(cam, pr, t);
+    // Guirlandes lumineuses tendues au-dessus de l'allee, d'un lampadaire a l'autre
+    for (const TownProp& a : townProps) {
+        if (a.kind != 0 || a.pos.x > kTownDoorX) continue;
+        Vector3 b = { a.pos.x + 5.2f, 0.f, a.pos.z };
+        const int n = 16;
+        Vector3 prev = { a.pos.x, a.size - 0.1f, a.pos.z };
+        for (int i = 1; i <= n; ++i) {
+            float u = (float)i / n;
+            Vector3 q = { a.pos.x + (b.x - a.pos.x) * u, a.size - 0.1f - 0.7f * 4.f * u * (1.f - u), a.pos.z };
+            DrawLine3D(prev, q, { 30, 50, 30, 255 });
+            prev = q;
+            if (i == n) break;
+            float tw = 0.5f + 0.5f * std::sin(t * 3.5f + i * 0.9f + a.pos.z);
+            Color c = kBulbs[i % 4];
+            DrawSphereEx({ q.x, q.y - 0.08f, q.z }, 0.08f, 5, 6,
+                         { (unsigned char)(c.r * (0.35f + 0.65f * tw)), (unsigned char)(c.g * (0.35f + 0.65f * tw)), (unsigned char)(c.b * (0.35f + 0.65f * tw)), 255 });
+        }
+    }
+    // Neige qui tombe dehors (sans etat : tout depend du temps)
+    const float T = kTownHalf;
+    for (int i = 0; i < kTownFlakes; ++i) {
+        float x = -T + 2 * T * hash01(i * 3 + 900), z = -T + 2 * T * hash01(i * 7 + 901);
+        if (std::fabs(x) < 11.f && z > -8.f && z < 8.f) continue;   // pas dans l'atelier
+        float y = 12.f - std::fmod(t * (0.6f + 0.5f * hash01(i + 902)) + hash01(i * 11 + 903) * 12.f, 12.f);
+        x += std::sin(t * 0.8f + i) * 0.3f;
+        DrawSphereEx({ x, y, z }, 0.03f + 0.03f * hash01(i * 13 + 904), 4, 6, { 240, 245, 255, 220 });
+    }
+}
+
 void drawWindows(float t)
 {
     float width = kWindowHeight * aspect(windowSheet, 0);
@@ -1892,6 +3175,14 @@ void drawWindows(float t)
             return Vector3{ win.feet.x + r.x * x + n.x * depth, win.feet.y + y, win.feet.z + r.z * x + n.z * depth };
         };
         float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        if (win.lit) {
+            // Vue de dehors : lumiere chaude de l'atelier qui vacille
+            float fl = 0.88f + 0.12f * std::sin(t * 2.3f + wi * 1.9f);
+            drawPanel(at(cx, cy, -0.03f), { r.x * (x1 - x0) / 2, 0, r.z * (x1 - x0) / 2 }, { 0, (y1 - y0) / 2, 0 },
+                      { (unsigned char)(255 * fl), (unsigned char)(200 * fl), (unsigned char)(120 * fl), 255 });
+            drawSpriteQuad(windowSheet, 0, 0, win.feet, kWindowHeight, r);
+            continue;
+        }
         drawPanel(at(cx, cy, -0.03f), { r.x * (x1 - x0) / 2, 0, r.z * (x1 - x0) / 2 }, { 0, (y1 - y0) / 2, 0 }, kNightSky);
         for (int i = 0; i < kSnowPerWindow; ++i) {
             int seed = (int)wi * 101 + i;
@@ -2486,6 +3777,19 @@ void loadLevel()
     glowTex = makeGlow();
     wood = makeWood();
     brick = makeBrick();
+    doorTex = makeDoorTexture();
+    snowTex = makeSnowTexture();
+    lampGlowTex = makeGlowTexture();
+    footprintTex = makeFootprintTexture();
+    for (int i = 0; i < kTownHouseVariants; ++i) {
+        const char* path = TextFormat("assets/models/town_house_%d.glb", i);
+        townModelOk[i] = FileExists(path);
+        if (!townModelOk[i]) continue;   // pas de modele : maison dessinee avec des formes simples
+        townModels[i] = LoadModel(path);
+        townModelOk[i] = townModels[i].meshCount > 0;
+        if (townModelOk[i]) TraceLog(LOG_INFO, "TOWN: %s charge", path);
+    }
+    doorDecorSheet = loadSpriteAtlas("assets/decorations/decoration1.png", kDoorDecorRegions, kGlowAlphaCut);
     shingles = makeShingles();
     screenTex = makeScreen();
     loadWorldShader();
@@ -2509,11 +3813,21 @@ void unloadLevel()
     glowTex = {};
     UnloadTexture(wood);
     UnloadTexture(brick);
+    UnloadTexture(doorTex);
+    UnloadTexture(snowTex);
+    UnloadTexture(lampGlowTex);
+    lampGlowTex = {};
+    UnloadTexture(footprintTex);
+    for (int i = 0; i < kTownHouseVariants; ++i)
+        if (townModelOk[i]) { UnloadModel(townModels[i]); townModelOk[i] = false; }
+    unloadSpriteSheet(doorDecorSheet);
     UnloadTexture(shingles);
     UnloadTexture(screenTex);
     screenTex = {};
     wood = {};
     brick = {};
+    doorTex = {};
+    snowTex = {};
     shingles = {};
     unloadWorldShader();
 }
@@ -2526,6 +3840,7 @@ void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 
 void drawLevel(const World& w, const Camera3D& camera)
 {
+    if (w.texturesVisible) drawSky(camera, (float)GetTime());   // glitch textures : fond uni
     std::vector<Vector3> usedChimneys;
     const float t = (float)GetTime();
     updateCutAway(camera.position, w.player.pos);
@@ -2597,6 +3912,10 @@ void drawLevel(const World& w, const Camera3D& camera)
             }
             continue;
         }
+        if (e.kind == Kind::Floor && e.model == kSnowGroundModel) {   // sol enneige du village
+            drawSnowGround(e);
+            continue;
+        }
         if (e.kind == Kind::Floor && e.period > 0.f) { drawMovingPlatform(e, t, w.frozen); continue; }
         if (e.kind == Kind::Floor) {
             // Indestructible : brique (moquette par-dessus les sols, lambris sous le plafond)
@@ -2633,6 +3952,11 @@ void drawLevel(const World& w, const Camera3D& camera)
     drawVoid(w, camera, false);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
+    if (hasDoor) drawDoor();
+    if (hasTown) {
+        drawTown(camera, t);
+        drawWorkshopExterior(t);
+    }
     drawDecor(camera, t);
     drawGlows(w, camera, t);
     // Cheminees livrees : elles fument (chacune decalee dans le temps)
@@ -2669,8 +3993,31 @@ bool standsOn(const World& w, const Entity& e)
 }
 }
 
+namespace {
+// Porte : s'ouvre quand le lutin approche, se referme quand il s'eloigne, avec ses sons
+void updateDoor(const World& w, float dt)
+{
+    if (!hasDoor || w.frozen) return;   // THREAD_DEADLOCK : la porte se fige aussi
+    const Vec3& p = w.player.pos;
+    float dx = p.x - doorBase.x, dz = p.z - doorBase.z;
+    float dist = std::sqrt(dx * dx + dz * dz);
+    bool nearFloor = std::fabs(p.y - w.player.size.y / 2) < 1.5f;   // pas depuis le plafond
+    bool want = doorWantOpen ? (dist < kDoorCloseRange && nearFloor) : (dist < kDoorOpenRange && nearFloor);
+    if (want != doorWantOpen) {
+        doorWantOpen = want;
+        playDoorSfx(want ? DOOR_SFX_OPEN : DOOR_SFX_CLOSE);
+    }
+    float target = doorWantOpen ? kDoorMaxAngle : 0.f;
+    float step = kDoorSpeed * dt;
+    float before = doorAngle;
+    doorAngle = doorAngle < target ? std::fmin(target, doorAngle + step) : std::fmax(target, doorAngle - step);
+    if (before > 0.f && doorAngle <= 0.f) playDoorSfx(DOOR_SFX_SHUT);   // elle claque en se refermant
+}
+}
+
 bool updateMovers(World& w, float dt)
 {
+    updateDoor(w, dt);
     if (w.frozen) return false;   // THREAD_DEADLOCK
     moverTime += dt;
     bool crushed = false;

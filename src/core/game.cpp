@@ -492,7 +492,7 @@ void Game::startLevel(int index)
     bannerTime = bannerDuration = kIntroBannerDuration;
     bannerColor = kIntroBannerColor;
     toastTime = 0.f;
-    camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
+    camYaw = spawnYaw();   // les niveaux se lisent de gauche (depart) a droite ; le 0 face a l'atelier
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = stuckTime = 0.f;

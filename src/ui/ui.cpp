@@ -107,6 +107,114 @@ constexpr float kJumpPitchJitter = 0.06f;
 constexpr float kJumpVolume = 0.7f;        // un peu en retrait : on saute souvent
 bool jumpGenerated = false;
 
+// --- Porte : sons generes ---
+const char* const kDoorPaths[DOOR_SFX_COUNT] = { "assets/sfx/door_open.ogg", "assets/sfx/door_close.ogg", nullptr };
+constexpr float kDoorVolume = 0.8f;
+Sound doorSfx[DOOR_SFX_COUNT]{};
+bool doorOk[DOOR_SFX_COUNT]{};
+bool doorCloseFromFile = false;   // fichier de fermeture fourni : pas de claquement genere en plus
+
+// Remplit une onde mono 44,1 kHz avec f(t), normalisee a kSfxPeak, fondu de sortie
+template <typename F>
+Wave synthWave(float seconds, F f)
+{
+    const int n = (int)(seconds * kJumpRate);
+    float* data = (float*)MemAlloc(n * sizeof(float));
+    float peak = 0.f;
+    for (int i = 0; i < n; ++i) {
+        data[i] = f((float)i / kJumpRate);
+        peak = std::fmax(peak, std::fabs(data[i]));
+    }
+    for (int i = n - n / 10; i < n; ++i) data[i] *= (float)(n - i) / (n / 10);
+    if (peak > 0.f) for (int i = 0; i < n; ++i) data[i] *= kSfxPeak / peak;
+    Wave w{};
+    w.frameCount = (unsigned int)n;
+    w.sampleRate = kJumpRate;
+    w.sampleSize = 32;
+    w.channels = 1;
+    w.data = data;
+    return w;
+}
+
+// Grincement de gond : train d'impulsions dont la cadence ondule (bois qui frotte), filtre
+struct Creak {
+    float phase = 0.f, lp = 0.f, base, depth, rate;
+    Creak(float b, float d, float r) : base(b), depth(d), rate(r) {}
+    float operator()(float t, float len)
+    {
+        float f = base + depth * std::sin(t * rate) + depth * 0.5f * std::sin(t * rate * 2.7f + 1.f);
+        phase += f / kJumpRate;
+        float pulse = std::exp(-(phase - std::floor(phase)) * 9.f);   // petit "tic" par periode
+        lp += (pulse - lp) * 0.35f;
+        float env = std::fmin(1.f, t / 0.04f) * std::fmin(1.f, (len - t) / 0.12f);
+        return (pulse - lp) * env;
+    }
+};
+
+Wave makeDoorOpenWave()
+{
+    Creak creak(55.f, 25.f, 7.f);
+    unsigned int seed = 777u;
+    return synthWave(0.75f, [&](float t) {
+        // Declic de la poignee au debut, puis grincement
+        seed = seed * 1664525u + 1013904223u;
+        float click = t < 0.03f ? (((seed >> 9) & 0xFFFF) / 32768.f - 1.f) * std::exp(-t / 0.006f) : 0.f;
+        float ct = t - 0.05f;
+        return click * 0.8f + (ct > 0.f ? creak(ct, 0.7f) * 0.7f : 0.f);
+    });
+}
+
+Wave makeDoorCloseWave()
+{
+    Creak creak(70.f, 20.f, 9.f);
+    return synthWave(0.45f, [&](float t) { return creak(t, 0.45f) * 0.6f; });
+}
+
+Wave makeDoorShutWave()
+{
+    unsigned int seed = 4242u;
+    float lp = 0.f;
+    return synthWave(0.3f, [&](float t) {
+        // Claquement : coup sourd grave + bruit de bois filtre
+        seed = seed * 1664525u + 1013904223u;
+        float white = ((seed >> 9) & 0xFFFF) / 32768.f - 1.f;
+        lp += (white - lp) * 0.12f;
+        float thump = std::sin(2.f * PI * (95.f - 40.f * t) * t) * std::exp(-t / 0.07f);
+        return thump + lp * 2.5f * std::exp(-t / 0.03f);
+    });
+}
+
+// --- Pas dans la neige : crissement = nuee de petits craquements + souffle feutre ---
+constexpr int kSnowStepVariants = 5;
+constexpr float kSnowStepVolume = 0.9f;
+Sound snowSteps[kSnowStepVariants]{};
+bool snowStepsOk = false;
+int lastSnowStep = -1;
+
+Wave makeSnowStepWave(int variant)
+{
+    unsigned int seed = 9001u + variant * 7919u;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return ((seed >> 9) & 0xFFFF) / 65535.f; };
+    // Instants des craquements, groupes dans le premier dixieme de seconde
+    float clicks[40];
+    for (float& c : clicks) c = 0.01f + 0.13f * rnd() * rnd();
+    float lp = 0.f, lp2 = 0.f;
+    unsigned int nseed = 1234u + variant;
+    return synthWave(0.24f, [&](float t) {
+        nseed = nseed * 1664525u + 1013904223u;
+        float white = ((nseed >> 9) & 0xFFFF) / 32768.f - 1.f;
+        lp += (white - lp) * 0.3f;            // souffle feutre (compression de la neige)
+        lp2 += (white - lp2) * 0.85f;         // grain aigu des craquements
+        float body = lp * std::exp(-t / 0.06f) * std::fmin(1.f, t / 0.008f) * 0.8f;
+        float crack = 0.f;
+        for (float c : clicks) {
+            float d = t - c;
+            if (d >= 0.f && d < 0.006f) crack += std::exp(-d / 0.0015f);
+        }
+        return body + lp2 * crack * 0.35f;
+    });
+}
+
 Wave makeJumpWave()
 {
     const int n = (int)(kJumpLength * kJumpRate);
@@ -281,6 +389,24 @@ bool loadAssets()
         hoverOk = true;
     }
     loadFootsteps(kFootstepPath);
+    for (int i = 0; i < kSnowStepVariants; ++i) {
+        Wave w = makeSnowStepWave(i);
+        snowSteps[i] = LoadSoundFromWave(w);
+        UnloadWave(w);
+    }
+    snowStepsOk = IsSoundValid(snowSteps[0]);
+    for (int i = 0; i < DOOR_SFX_COUNT; ++i) {
+        if (kDoorPaths[i] && FileExists(kDoorPaths[i])) {
+            float sec = 0.f;
+            doorSfx[i] = loadNormalized(kDoorPaths[i], sec);
+            if (i == DOOR_SFX_CLOSE) doorCloseFromFile = true;
+        } else {
+            Wave w = i == DOOR_SFX_OPEN ? makeDoorOpenWave() : i == DOOR_SFX_CLOSE ? makeDoorCloseWave() : makeDoorShutWave();
+            doorSfx[i] = LoadSoundFromWave(w);
+            UnloadWave(w);
+        }
+        doorOk[i] = IsSoundValid(doorSfx[i]);
+    }
     levelUp = loadNormalized(kLevelUpPath, levelUpSeconds, kVoiceDrive);
     levelUpOk = IsSoundValid(levelUp);
     if (!levelUpOk) {
@@ -298,6 +424,12 @@ void unloadAssets()
     }
     if (levelUpOk) UnloadSound(levelUp);
     levelUpOk = false;
+    for (int i = 0; i < DOOR_SFX_COUNT; ++i) {
+        if (doorOk[i]) UnloadSound(doorSfx[i]);
+        doorOk[i] = false;
+    }
+    if (snowStepsOk) for (Sound& s : snowSteps) UnloadSound(s);
+    snowStepsOk = false;
     for (int i = 0; i < stepCount; ++i) UnloadSound(steps[i]);
     stepCount = 0;
     if (hoverOk) UnloadSoundAlias(hoverSound);   // avant le son d'origine
@@ -376,6 +508,27 @@ void playFootstep(float volume)
     SetSoundPitch(steps[i], 1.f + GetRandomValue(-100, 100) / 100.f * kStepPitchJitter);
     SetSoundVolume(steps[i], settings().sfxVolume * kStepVolume * volume);
     PlaySound(steps[i]);
+}
+
+void playDoorSfx(int sound)
+{
+    if (sound < 0 || sound >= DOOR_SFX_COUNT || !doorOk[sound]) return;
+    if (sound == DOOR_SFX_SHUT && doorCloseFromFile) return;   // le fichier de fermeture claque deja
+    SetSoundVolume(doorSfx[sound], settings().sfxVolume * kDoorVolume);
+    SetSoundPitch(doorSfx[sound], 1.f + GetRandomValue(-50, 50) / 1000.f);
+    PlaySound(doorSfx[sound]);
+    TraceLog(LOG_INFO, "SFX: porte %s", sound == DOOR_SFX_OPEN ? "ouverte" : sound == DOOR_SFX_CLOSE ? "se ferme" : "claque");
+}
+
+void playSnowStep(float volume)
+{
+    if (!snowStepsOk) return;
+    int i = GetRandomValue(0, kSnowStepVariants - 1);
+    if (i == lastSnowStep) i = (i + 1) % kSnowStepVariants;
+    lastSnowStep = i;
+    SetSoundPitch(snowSteps[i], 0.9f + GetRandomValue(0, 200) / 1000.f);
+    SetSoundVolume(snowSteps[i], settings().sfxVolume * kSnowStepVolume * volume);
+    PlaySound(snowSteps[i]);
 }
 
 void playMenuHover()
