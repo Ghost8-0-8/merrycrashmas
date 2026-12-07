@@ -255,9 +255,25 @@ void drawCentered(const char* text, int y, int size, Color c)
     DrawText(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
 }
 
+// --- Credits ---
+struct Author { const char* name; const char* url; };
+const Author kAuthors[] = {
+    { "Elisa Huang", "https://github.com/Ghost8-0-8" },
+    { "Ryad Younes", "https://github.com/CrOwOleyy" },
+    { "Adam Benzidane", "https://github.com/quidam213" },
+};
+constexpr int kAuthorCount = sizeof(kAuthors) / sizeof(kAuthors[0]);
+constexpr int kCreditW = 520, kCreditH = 64, kCreditGap = 80;   // cartes des auteurs (px)
+constexpr float kCreditStagger = 0.12f;                          // s entre deux noms qui apparaissent
+
+Rectangle creditRect(int i, int y)
+{
+    return { (GetScreenWidth() - kCreditW) / 2.f, (float)(y + i * kCreditGap), (float)kCreditW, (float)kCreditH };
+}
+
 // Identifiants des boutons de menu
 enum MenuId {
-    ID_CONTINUE, ID_NEW_GAME, ID_LEVEL_SELECT, ID_SETTINGS, ID_CONTROLS, ID_QUIT,
+    ID_CONTINUE, ID_NEW_GAME, ID_LEVEL_SELECT, ID_SETTINGS, ID_CONTROLS, ID_CREDITS, ID_QUIT,
     ID_RESUME, ID_RESTART, ID_MAIN_MENU, ID_NEXT_LEVEL, ID_BACK,
     ID_LEVEL_0 = 100,   // ID_LEVEL_0 + i : niveau i
 };
@@ -799,12 +815,15 @@ void Game::stepPlaying(float dt)
 
 void Game::openMenu(GameState s)
 {
-    if (s == GameState::Settings || s == GameState::Controls || s == GameState::LevelSelect) {
-        bool fromSub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+    if (s == GameState::Settings || s == GameState::Controls || s == GameState::LevelSelect
+        || s == GameState::Credits) {
+        bool fromSub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect
+                    || state == GameState::Credits;
         if (!fromSub) returnState = state;
     }
     state = s;
     EnableCursor();
+    SetMouseCursor(MOUSE_CURSOR_DEFAULT);   // la main des liens des credits
     menu.clear();
     Settings& st = settings();
     switch (s) {
@@ -815,6 +834,7 @@ void Game::openMenu(GameState s)
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
         menu.button(ID_SETTINGS, "Parametres");
         menu.button(ID_CONTROLS, "Comment jouer");
+        menu.button(ID_CREDITS, "Credits");
         menu.button(ID_QUIT, "Quitter");
         break;
     }
@@ -843,6 +863,10 @@ void Game::openMenu(GameState s)
     case GameState::Controls:
         menu.button(ID_BACK, "Retour");
         break;
+    case GameState::Credits:
+        creditsOpenTime = GetTime();
+        menu.button(ID_BACK, "Retour");
+        break;
     case GameState::Paused:
         menu.button(ID_RESUME, "Reprendre");
         menu.button(ID_RESTART, "Recommencer le niveau  (R)");
@@ -861,6 +885,7 @@ void Game::openMenu(GameState s)
         break;
     case GameState::Victory:
         menu.button(ID_MAIN_MENU, "Menu principal");
+        menu.button(ID_CREDITS, "Credits");
         menu.button(ID_QUIT, "Quitter");
         break;
     case GameState::Playing:
@@ -877,7 +902,8 @@ void Game::handleMenu(int id)
         case GameState::Paused: resume(); return;
         case GameState::LevelSelect:
         case GameState::Settings:
-        case GameState::Controls: id = ID_BACK; break;
+        case GameState::Controls:
+        case GameState::Credits: id = ID_BACK; break;
         default: return;
         }
     }
@@ -888,6 +914,7 @@ void Game::handleMenu(int id)
     case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
     case ID_SETTINGS: openMenu(GameState::Settings); break;
     case ID_CONTROLS: openMenu(GameState::Controls); break;
+    case ID_CREDITS: openMenu(GameState::Credits); break;
     case ID_QUIT: quitRequested = true; break;
     case ID_RESUME: resume(); break;
     case ID_RESTART: play(level); break;
@@ -911,7 +938,7 @@ int Game::lastUnlocked() const
 void Game::nextLevel()
 {
     if (nextLevelPending) return;
-    if (!settings().screenFlashes) { goToNextLevel(); return; }   // effets coupes : transition directe
+    if (!settings().screenFlashes) { goToNextLevel(); return; }   // flashs coupes (photosensibilite) : transition directe
     nextLevelPending = true;
     startScreenGlitch(kTransitionDuration);
     playGlitchSfx(GLITCH_SFX_2, 0.7f);   // l'image decroche
@@ -981,13 +1008,24 @@ void Game::update(float dt)
     default: {
         // Tous les menus
         // Camera qui tourne : menu principal et ses sous-menus seulement (returnState peut etre ancien)
-        bool sub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+        bool sub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect
+                || state == GameState::Credits;
         bool background = state == GameState::MainMenu || (sub && returnState == GameState::MainMenu);
         if (state != GameState::Paused && background) orbitCamera(dt);
         if (state != GameState::Paused) particles().update(dt, 1.f, false);   // neige, confettis de fin de niveau
+        if (state == GameState::Credits) {
+            // Un nom cliquable ouvre le GitHub de l'auteur
+            int a = creditUnderMouse(GetScreenHeight() / 2 - 170);
+            SetMouseCursor(a >= 0 ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
+            if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) OpenURL(kAuthors[a].url);
+        }
         int id = menu.update();
+        if (menu.hovered()) playMenuHover();
         if (menu.changed()) applySettings();
-        if (id != Menu::kNone) handleMenu(id);
+        if (id != Menu::kNone) {
+            playMenuClick();   // bouton active (ou retour) ; pas les curseurs, qui sonneraient a chaque cran
+            handleMenu(id);
+        }
         return;
     }
     }
@@ -1014,6 +1052,54 @@ void Game::drawControlsText(int y)
     int x0 = GetScreenWidth() / 2 - 300;
     for (int i = 0; i < 8; ++i)
         DrawText(lines[i], x0 + (i % 2) * 330, y + 176 + (i / 2) * 30, 20, SKYBLUE);
+}
+
+int Game::creditUnderMouse(int y) const
+{
+    Vector2 m = GetMousePosition();
+    for (int i = 0; i < kAuthorCount; ++i)
+        if (CheckCollisionPointRec(m, creditRect(i, y))) return i;
+    return -1;
+}
+
+void Game::drawCredits(int y)
+{
+    const float t = (float)(GetTime() - creditsOpenTime);
+    const int hover = creditUnderMouse(y);
+    const bool flashes = settings().screenFlashes;
+    for (int i = 0; i < kAuthorCount; ++i) {
+        // Apparition en cascade : glisse depuis la gauche en fondu
+        float k = std::clamp((t - i * kCreditStagger) / 0.3f, 0.f, 1.f);
+        float ease = 1.f - (1.f - k) * (1.f - k);
+        Rectangle r = creditRect(i, y);
+        r.x -= (1.f - ease) * 40.f;
+        bool on = i == hover;
+        unsigned char a = (unsigned char)(255 * ease);
+        DrawRectangleRec(r, { 20, 40, 90, (unsigned char)((on ? 200 : 130) * ease) });
+        DrawRectangleLinesEx(r, on ? 2.f : 1.f, on ? Color{ 255, 210, 80, a } : Color{ 80, 140, 255, (unsigned char)(a * 0.8f) });
+        const char* name = kAuthors[i].name;
+        const char* link = kAuthors[i].url + 8;   // sans "https://"
+        int nx = (int)(r.x + (r.width - MeasureText(name, 32)) / 2), ny = (int)r.y + 6;
+        // De temps en temps, un nom "bugge" une fraction de seconde (decalages rouge / cyan)
+        bool glitch = flashes && std::fmod(t + i * 1.7f, 3.1f) < 0.09f;
+        if (glitch) {
+            DrawText(name, nx - 3, ny, 32, { 255, 40, 120, (unsigned char)(a * 0.7f) });
+            DrawText(name, nx + 3, ny, 32, { 40, 255, 255, (unsigned char)(a * 0.7f) });
+        }
+        DrawText(name, nx, ny, 32, { 255, 255, 255, a });
+        int lw = MeasureText(link, 18);
+        int lx = (int)(r.x + (r.width - lw) / 2), ly = (int)r.y + 42;
+        Color lc = on ? Color{ 255, 210, 80, a } : Color{ 120, 190, 255, a };
+        DrawText(link, lx, ly, 18, lc);
+        if (on) DrawRectangle(lx, ly + 19, lw, 1, lc);   // souligne : c'est un lien
+    }
+    int yc = y + kAuthorCount * kCreditGap + 4;
+    float k = std::clamp((t - kAuthorCount * kCreditStagger) / 0.4f, 0.f, 1.f);
+    unsigned char a = (unsigned char)(255 * k);
+    drawCentered("Et Claude (IA d'Anthropic), qui jure que chaque bug est une fonctionnalite.", yc, 20,
+                 { 190, 190, 210, a });
+    drawCentered("Fait avec raylib 5.5 en C++17  -  Game Jam de Noel Epitech 2026", yc + 40, 18, { 130, 130, 150, a });
+    drawCentered("Clique sur un nom pour ouvrir son GitHub", yc + 64, 16, { 130, 130, 150, a });
 }
 
 void Game::drawLevelCompleteText(int y)
@@ -1071,6 +1157,13 @@ void Game::drawMenuScreen()
         drawCentered("COMMENT JOUER", h / 2 - 280, 48, RAYWHITE);
         drawControlsText(h / 2 - 200);
         menu.draw(h / 2 + 130);
+        break;
+    case GameState::Credits:
+        drawOverlay({ 10, 20, 40, 220 });
+        drawCentered("CREDITS", h / 2 - 280, 48, RAYWHITE);
+        drawCentered("Le serveur du Pere Noel a ete casse par :", h / 2 - 215, 22, GOLD);
+        drawCredits(h / 2 - 170);
+        menu.draw(h / 2 + 200);
         break;
     case GameState::Paused:
         drawOverlay({ 0, 0, 0, 160 });

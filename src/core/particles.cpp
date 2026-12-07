@@ -80,7 +80,7 @@ void Particles::draw() const
 {
     for (int i = 0; i < flakeCount; ++i) {
         const Flake& f = flakes[i];
-        DrawCube(f.pos, f.size, f.size, f.size, { 235, 240, 255, 190 });
+        DrawSphereEx(f.pos, f.size / 2, 4, 6, { 235, 240, 255, 190 });   // flocon rond (peu de faces : 400 flocons)
     }
     // Normales d'abord, puis additives (lumineuses) par-dessus
     for (int pass = 0; pass < 2; ++pass) {

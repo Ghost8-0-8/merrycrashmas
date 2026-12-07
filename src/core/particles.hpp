@@ -1,7 +1,7 @@
 #pragma once
 #include "raylib.h"
 
-// Particules 3D sans texture (petits cubes) : poussiere, etincelles, confettis, neige.
+// Particules 3D sans texture : poussiere, etincelles, confettis (petits cubes), neige (petites spheres).
 // Tout est dessine dans BeginMode3D. Les particules suivent la gravite du monde (inversee
 // avec GRAVITY_OVERFLOW) et s'arretent avec le reste quand le monde est fige (THREAD_DEADLOCK).
 

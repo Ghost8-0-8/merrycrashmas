@@ -36,10 +36,13 @@ public:
     // changed() est vrai si un curseur ou une case a change pendant cet appel.
     int update();
     bool changed() const { return valueChanged; }
+    // Vrai si la selection a change pendant cet appel (survol souris ou fleches), pas a l'ouverture
+    bool hovered() const { return selectionChanged; }
     // Dessine le menu centre horizontalement, premier element a la hauteur y.
     void draw(int y);
 
 private:
+    int handleInput();              // entrees clavier / souris, appele par update()
     void adjust(MenuItem& it, int dir);
     void moveSelection(int dir);
 
@@ -48,6 +51,8 @@ private:
     int itemH = kDefaultItemH;
     int selected = 0;
     bool valueChanged = false;
+    bool selectionChanged = false;
+    bool fresh = true;              // premier update apres clear() : pas de son de survol
     bool dragging = false;
     // Animation : fondu a l'ouverture, cadre de selection qui glisse, bouton survole qui grossit
     float openTime = 0.f;

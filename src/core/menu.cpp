@@ -69,6 +69,15 @@ void Menu::adjust(MenuItem& it, int dir)
 
 int Menu::update()
 {
+    int before = selected;
+    int result = handleInput();
+    selectionChanged = !fresh && selected != before && !items.empty();
+    fresh = false;
+    return result;
+}
+
+int Menu::handleInput()
+{
     valueChanged = false;
     if (items.empty()) return kNone;
     if (!items[selected].enabled) moveSelection(1);
