@@ -58,6 +58,10 @@ if(MSVC)
 else()
     target_compile_options(merry_crash_mass PRIVATE -Wall -Wextra)
 endif()
+# Linux : GLFW (raylib) compile avec Wayland ? Sinon DISPLAY (X11) est obligatoire (main.cpp)
+if(GLFW_BUILD_WAYLAND)
+    target_compile_definitions(merry_crash_mass PRIVATE MCM_GLFW_WAYLAND)
+endif()
 
 if(MINGW)
     # Exe autonome : pas de libgcc/libstdc++/winpthread a cote

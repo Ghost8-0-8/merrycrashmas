@@ -83,10 +83,15 @@ int main()
     SetConfigFlags(flags);
 #if defined(__linux__)
     // Sans session graphique (console, SSH), raylib 5.5 continue apres l'echec de GLFW et plante dans
-    // InitWindow : on quitte avant avec un message clair
+    // InitWindow : on quitte avant avec un message clair. Le GLFW de raylib est en X11 seul par defaut
+    // (DISPLAY obligatoire, XWayland sous Wayland) ; WAYLAND_DISPLAY suffit si build -DGLFW_BUILD_WAYLAND=ON
     const char* x11 = std::getenv("DISPLAY");
+    bool display = x11 && *x11;
+#if defined(MCM_GLFW_WAYLAND)
     const char* wayland = std::getenv("WAYLAND_DISPLAY");
-    if ((!x11 || !*x11) && (!wayland || !*wayland)) {
+    display = display || (wayland && *wayland);
+#endif
+    if (!display) {
         TraceLog(LOG_ERROR, "Aucun affichage (DISPLAY vide) : lancer le jeu depuis une session graphique");
         return 1;
     }
