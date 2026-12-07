@@ -12,19 +12,22 @@
 
 namespace {
 // Mode capture (outil de dev) : MCM_CAPTURE="level=9 t=1,3 out=C:/tmp/shot bugs=1,4 pos=x,y,z yaw=1.57
-// pitch=0.4 move=1,0 banner=0 menu=pause jury=1 flashes=0 done=1 intro=1 crashes=N hint=1 delivered=1 light=0 from=N". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
+// pitch=0.4 move=1,0 banner=0 menu=pause jury=1 flashes=0 done=1 intro=1 crashes=N hint=1 delivered=1 light=0 from=N go=next". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
 // image PNG par instant t (out_1.png, out_2.png...), puis quitte. Son coupe, sauvegarde intacte,
 // fenetre sans focus (aucune touche ni souris du joueur n'y arrive). delivered=1 : cheminees deja livrees.
 // light=0 : reglage "Eclairage" coupe. from=N : niveau N joue d'abord (lutin retourne), puis passage au niveau demande.
 // ghostout=C:/tmp/g.dat : a la fin, ecrit la trajectoire de la partie (fichier fantome) ; copiee en
 // ghost<N>.dat dans le dossier du jeu, une autre capture du niveau N la rejoue (fantome du record).
 // ghost=0 : reglage "Fantome du record" coupe.
+// go= : transition lancee a t = 0 comme par le joueur, bouton du menu ouvert (next, replay, restart, main,
+// continue, new, ou numero de niveau de Choisir un niveau) ou hold (R maintenu en jeu).
 struct Capture {
     bool on = false;
     Game::CaptureSetup setup;
     std::vector<float> times;
     std::string out = "capture";
     std::string menu;
+    std::string go;        // transition lancee au debut (CaptureSetup::go)
     bool flashes = true;   // flashes=0 : reglage "Flashs et clignotements" coupe
     bool lighting = true;  // light=0 : reglage "Eclairage" coupe
     std::string ghostOut;  // ghostout= : fichier fantome de la partie capturee
@@ -74,6 +77,7 @@ Capture readCapture()
         else if (k == "from") c.setup.from = std::atoi(v.c_str());
         else if (k == "ghostout") c.ghostOut = v;
         else if (k == "ghost") c.ghost = v != "0";
+        else if (k == "go") c.go = v;
     }
     if (c.times.empty()) c.times.push_back(1.f);
     if (c.out.size() > 4 && c.out.substr(c.out.size() - 4) == ".png") c.out.resize(c.out.size() - 4);
@@ -133,6 +137,7 @@ int main()
         Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
         if (cap.on) {
             if (!cap.menu.empty()) cap.setup.menu = cap.menu.c_str();
+            if (!cap.go.empty()) cap.setup.go = cap.go.c_str();
             game.captureStart(cap.setup);
             const float dt = 1.f / 60.f;
             float t = 0.f;

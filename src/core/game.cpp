@@ -11,11 +11,9 @@
 #include "rlgl.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace {
-// --- Transition vers le niveau suivant (gros glitch plein ecran) ---
-constexpr float kTransitionDuration = 1.5f;   // secondes ; le niveau change au pic, vers 0,5
-
 // --- Interface ---
 constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un niveau
 constexpr float kFallBannerDuration = 2.f;
@@ -533,7 +531,7 @@ void Game::play(int index)
     bool restart = index == level
         && (state == GameState::Playing || state == GameState::Paused || state == GameState::Defeat);
     startLevel(index);
-    if (!restart && !captureMode) introCam = 1.f + kIntroHold / kIntroBlend;
+    if (!restart && (!captureMode || captureIntro)) introCam = 1.f + kIntroHold / kIntroBlend;
     updateCamera(0.f, world.player.pos);   // camera en place des cette image (dessinee avant la prochaine mise a jour)
     resume();
 }
@@ -1007,8 +1005,8 @@ void Game::updateCamera(float dt, Vec3 p)
     // Plan d'ensemble du debut de niveau : toute la piece (cheminees et fleches) vue de dehors, cote
     // depart (vue en coupe), puis glissement vers la camera de suivi. Le jeu tourne normalement.
     if (introCam > 0.f) {
-        // Glitch de transition (Niveau suivant) encore a l'ecran : le plan d'ensemble attend qu'il se dissipe
-        if (introSkip || !screenGlitchActive())
+        // Glitch (ou fondu) de transition encore a l'ecran : le plan d'ensemble attend qu'il se dissipe
+        if (introSkip || (!screenGlitchActive() && !transit.visible()))
             introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
         float s = std::min(introCam, 1.f), b = s * s * (3.f - 2.f * s);
         Vector3 lo = toV(world.boundsMin), hi = toV(world.boundsMax);
@@ -1202,7 +1200,7 @@ void Game::updatePlaying(float dt)
     if (!IsKeyDown(KEY_R)) restartHold = 0.f;
     else if (restartHold >= 0.f) restartHold += dt;
     if (restartHold >= kRestartHold) {
-        play(level);
+        transitionTo(Go::Restart);
         restartHold = -1.f;   // toujours enfonce : pas de second redemarrage avant de relacher
         return;
     }
@@ -1477,23 +1475,20 @@ void Game::handleMenu(int id)
         default: return;
         }
     }
-    if (id >= ID_LEVEL_0) { play(id - ID_LEVEL_0); return; }
+    if (id >= ID_LEVEL_0) { transitionTo(Go::Level, id - ID_LEVEL_0); return; }
     switch (id) {
-    case ID_CONTINUE: play(std::min(lastUnlocked(), levelCount() - 1)); break;
-    case ID_NEW_GAME: play(0); break;
+    case ID_CONTINUE: transitionTo(Go::Level, std::min(lastUnlocked(), levelCount() - 1)); break;
+    case ID_NEW_GAME: transitionTo(Go::Level, 0); break;
     case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
     case ID_SETTINGS: openMenu(GameState::Settings); break;
     case ID_CONTROLS: openMenu(GameState::Controls); break;
     case ID_CREDITS: openMenu(GameState::Credits); break;
     case ID_QUIT: quitRequested = true; break;
     case ID_RESUME: resume(); break;
-    case ID_RESTART: play(level); break;
-    case ID_MAIN_MENU:
-        startLevel(0);
-        openMenu(GameState::MainMenu);
-        break;
+    case ID_RESTART: transitionTo(Go::Restart); break;
+    case ID_MAIN_MENU: transitionTo(Go::MainMenu); break;
     case ID_NEXT_LEVEL: nextLevel(); break;
-    case ID_REPLAY: play(level); break;
+    case ID_REPLAY: transitionTo(Go::Replay); break;
     case ID_EXTEND:   // chrono ecoule : on reprend avec les livraisons deja faites (l'etoile du temps est perdue)
         world.timeLeft = kExtendTime;
         resume();
@@ -1511,13 +1506,50 @@ int Game::lastUnlocked() const
     return juryMode ? levelCount() - 1 : settings().maxLevelReached;
 }
 
-void Game::nextLevel()
+void Game::nextLevel() { transitionTo(Go::NextLevel); }
+
+void Game::transitionTo(Go action, int index)
 {
-    if (nextLevelPending) return;
-    if (!settings().screenFlashes) { goToNextLevel(); return; }   // flashs coupes (photosensibilite) : transition directe
-    nextLevelPending = true;
-    startScreenGlitch(kTransitionDuration);
-    playGlitchSfx(GLITCH_SFX_2, 0.7f);   // l'image decroche
+    if (transit.waiting()) return;   // double clic : seule la premiere action compte
+    int target = action == Go::Level ? index : action == Go::NextLevel ? level + 1 : level;
+    // Carte de titre facon demarrage de serveur : niveau et nom, ou ce qui se charge ; rien pour un recommencement
+    std::string title, sub;
+    Transition::Speed speed = Transition::Speed::Level;
+    if (action == Go::Restart) {
+        speed = Transition::Speed::Restart;
+    } else if (action == Go::MainMenu) {
+        speed = Transition::Speed::Menu;
+        title = "CHARGEMENT";
+        sub = "MENU PRINCIPAL";
+    } else if (target >= levelCount()) {   // apres la finale : boss (Tache 3) puis victoire, le serveur redemarre
+        title = "REDEMARRAGE";
+        sub = "SERVEUR DU PERE NOEL";
+    } else {
+        if (action == Go::Replay) speed = Transition::Speed::Menu;
+        title = TextFormat("%s  %s", action == Go::Replay ? "REDEMARRAGE" : "CHARGEMENT", levelLabel(target, true));
+        sub = TextToUpper(levelInfo(target).name);
+    }
+    if (!transit.start(speed, title, sub)) return;
+    goAction = action;
+    goLevel = target;
+}
+
+void Game::runTransition()
+{
+    switch (goAction) {
+    case Go::Level:
+    case Go::Replay:
+    case Go::Restart:
+        play(goLevel);   // plan d'ensemble sauf pour un recommencement (etat du clic : jeu, pause, defaite)
+        restartHold = -1.f;   // R encore enfonce : pas de second redemarrage avant de le relacher
+        break;
+    case Go::NextLevel: goToNextLevel(); break;
+    case Go::MainMenu:
+        startLevel(0);
+        openMenu(GameState::MainMenu);
+        break;
+    }
+    if (captureMode) EnableCursor();   // capture : la souris n'est jamais capturee (comme captureStart)
 }
 
 void Game::goToNextLevel()
@@ -1557,14 +1589,11 @@ void Game::update(float dt)
         }
     }
 
-    // Transition vers le niveau suivant : le niveau change au pic du glitch, menu fige avant
+    // Transition (niveau suivant, lancement, recommencement, menu principal) : l'action a lieu au pic du
+    // glitch (ou au noir du fondu), tout est fige avant
     updateScreenGlitch(dt);
-    if (nextLevelPending) {
-        if (!screenGlitchPeakReached()) return;
-        nextLevelPending = false;
-        goToNextLevel();
-        playGlitchSfx(GLITCH_SFX_4, 1.3f);   // le nouveau niveau se recompose
-    }
+    if (transit.update(dt)) runTransition();
+    if (transit.waiting()) return;
 
     switch (state) {
     case GameState::Playing:
@@ -1608,6 +1637,8 @@ void Game::update(float dt)
             SetMouseCursor(a >= 0 ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
             if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) openLink(kAuthors[a].url);
         }
+        // Menu qui vient d'apparaitre sous l'effet de transition : pas encore cliquable (double clic)
+        if (transit.visible()) return;
         int id = menu.update();
         if (menu.hovered()) playMenuHover();
         if (menu.changed()) applySettings();
@@ -2493,6 +2524,7 @@ void Game::draw()
         DrawText(t, bx + 6, 10, 16, { 255, 200, 0, 230 });
     }
     if (transition) endScreenGlitch();
+    transit.draw();   // fondu au noir et carte de titre : hors de l'effet, lisibles
     if (!shotPath.empty()) {   // mode capture : l'image qu'on vient de dessiner
         rlDrawRenderBatchActive();   // le HUD 2D est encore dans le lot de dessin
         Image img = LoadImageFromScreen();
@@ -2512,6 +2544,7 @@ void Game::captureStart(const CaptureSetup& c)
     captureFwd = c.fwd;
     captureSide = c.side;
     juryMode = c.jury;
+    captureIntro = c.intro;   // plan d'ensemble (play), aussi a l'arrivee d'une transition (go=)
     if (c.level >= 0 && c.from >= 0) {
         // Niveau precedent : le lutin y court vers la camera, puis on passe au niveau demande (orientation de depart)
         play(std::min(c.from, levelCount() - 1));
@@ -2528,7 +2561,6 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
         camSnap = true;   // position, cap ou tangage imposes : camera reposee net a la prochaine image
-        if (c.intro) introCam = 1.f + kIntroHold / kIntroBlend;
         if (c.complete)
             for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
         crashes = c.crashes;
@@ -2550,4 +2582,19 @@ void Game::captureStart(const CaptureSetup& c)
         openMenu(s);
     }
     EnableCursor();
+    if (c.go) captureTransition(c.go);
+}
+
+void Game::captureTransition(const std::string& go)
+{
+    // Comme le joueur : bouton du menu ouvert (menu=...), ou R maintenu en jeu
+    if (go == "hold") transitionTo(Go::Restart);
+    else if (!go.empty() && go[0] >= '0' && go[0] <= '9') handleMenu(ID_LEVEL_0 + std::min(std::atoi(go.c_str()), levelCount() - 1));
+    else if (go == "next") handleMenu(ID_NEXT_LEVEL);
+    else if (go == "replay") handleMenu(ID_REPLAY);
+    else if (go == "restart") handleMenu(ID_RESTART);
+    else if (go == "main") handleMenu(ID_MAIN_MENU);
+    else if (go == "continue") handleMenu(ID_CONTINUE);
+    else if (go == "new") handleMenu(ID_NEW_GAME);
+    else TraceLog(LOG_WARNING, "CAPTURE go=%s inconnu", go.c_str());
 }
