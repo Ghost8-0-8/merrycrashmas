@@ -52,7 +52,7 @@ CMakeLists.txt
 assets/            modèles .glb, textures, sons, police (Tâche 3)
 src/
   main.cpp         boucle principale (Tâche 1)
-  core/            contract.hpp, game.cpp : états de jeu, progression, caméra, panneau des bugs (Tâche 1)
+  core/            contract.hpp, game.cpp (états, progression, caméra, panneau des bugs), menu.cpp, settings.cpp (Tâche 1)
   player/          lutin, mouvement, collisions (Tâche 1)
   level/           niveau de l'atelier (Tâche 1)
   glitches/        un fichier par glitch, registry (Tâche 2)
@@ -125,6 +125,7 @@ public:
 |---|---|---|
 | Glitchs | `src/glitches/registry.hpp` | `std::vector<std::unique_ptr<Glitch>> makeGlitches();` |
 | UI | `src/ui/ui.hpp` | `bool loadAssets(); void unloadAssets(); void drawHUD(const World&); void playSfx(int id);` |
+| Paramètres | `src/core/settings.hpp` | `Settings& settings();` : `musicVolume` et `sfxVolume` (0 à 1) sont à appliquer par l'UI à ses sons ; le volume général est appliqué par le moteur |
 | Boss | `src/boss/boss.hpp` | `void bossStart(World&); void bossUpdate(World&, float dt); void bossDraw(const World&); bool bossDone();` |
 
 La Tâche 1 appelle tout depuis `main.cpp`. Chaque module livre un stub vide dès la première heure pour que le projet compile en permanence.
@@ -150,14 +151,16 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 
 ## Moteur (Tâche 1)
 
-- **États** (`src/core/game.cpp`) : Titre → Niveau → Niveau terminé (écran bleu qui annonce le bug débloqué) → niveau suivant… → Boss → Victoire. Chrono écoulé : Défaite, Entrée recommence le même niveau.
+- **États** (`src/core/game.cpp`) : Menu principal → Niveau ⇄ Pause → Niveau terminé (écran bleu qui annonce le bug débloqué) → niveau suivant… → Boss → Victoire. Chrono écoulé : Défaite (réessayer ou menu). Sous-menus Paramètres, Comment jouer et Choisir un niveau, accessibles depuis le menu principal ou la pause ; on revient à l'écran d'origine.
+- **Menus** (`src/core/menu.cpp`) : widget générique, boutons, curseurs et cases, au clavier (flèches / ZQSD, Entrée, Échap) et à la souris (survol, clic, glisser un curseur). En jeu la souris est capturée, elle est libérée dans les menus. Échap ne quitte plus le jeu (`SetExitKey(KEY_NULL)`), il ouvre la pause ; tout est figé pendant la pause.
+- **Paramètres** (`src/core/settings.cpp`) : sauvegardés dans `settings.cfg` (une ligne `clé valeur`, ignoré par git) dans le dossier de lancement, à la sortie du menu Paramètres, à chaque niveau atteint et en quittant. Contient aussi `maxLevelReached` (Continuer, niveaux ouverts dans Choisir un niveau).
 - **Niveau** : livrer un cadeau dans chaque cheminée (`Entity::used`, ouverture verte une fois livrée). Un nouveau cadeau réapparaît sur la pile après chaque livraison. `world.stability` = progression sur l'ensemble des niveaux.
 - **Chutes** : sortir du niveau (trou dans le sol, trou dans le plafond en gravité inversée, sortie par les murs extérieurs en noclip) ramène au départ ; le cadeau porté retourne sur la pile. Bandeau « SEGMENTATION FAULT ».
 - **Guidage** : écran titre, bandeau de titre et de consigne au début de chaque niveau, barre d'objectif en bas (objectif, niveau, cheminées), flèches jaunes vers les cadeaux, flèches rouges et colonnes de lumière vers les cheminées à livrer, invite « [E] Ramasser / Livrer ».
 - **Panneau des bugs** (à droite) : bugs débloqués avec leur touche, leur description et leur état ON/OFF ; les autres sont « Verrouillé ».
 - **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond, baies serveur : indestructible, gris violacé) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
 - **Gravité** : le saut (1,4 m) part toujours à l'opposé de la gravité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
-- **Touches de debug** (en partie) : F5 termine le niveau, F6 rend tous les bugs disponibles.
+- **Touches** : R recommence le niveau, F11 bascule le plein écran (fenêtre sans bordure). Debug : F5 termine le niveau, F6 rend tous les bugs disponibles.
 
 ## Niveaux (`src/level/level.cpp`)
 

@@ -1,0 +1,48 @@
+#pragma once
+#include "raylib.h"
+#include <string>
+#include <vector>
+
+// Menu vertical generique, clavier (fleches / ZQSD, Entree, Echap) et souris.
+// Un element est un bouton, un curseur (float) ou une case a cocher (bool).
+struct MenuItem {
+    enum class Type { Button, Slider, Toggle };
+    int id = 0;                 // renvoye par update() quand un bouton est active
+    std::string label;
+    Type type = Type::Button;
+    bool enabled = true;
+    float* value = nullptr;     // Slider
+    float min = 0.f, max = 1.f, step = 0.1f;
+    const char* format = "%.0f %%";   // Slider : affichage de value * scale
+    float scale = 100.f;
+    bool* flag = nullptr;       // Toggle
+};
+
+class Menu {
+public:
+    static constexpr int kBack = -2;   // Echap / Retour arriere
+    static constexpr int kNone = -1;
+
+    void clear() { items.clear(); selected = 0; }
+    void button(int id, const std::string& label, bool enabled = true);
+    void slider(const std::string& label, float* value, float min, float max, float step,
+                const char* format = "%.0f %%", float scale = 100.f);
+    void toggle(const std::string& label, bool* flag);
+
+    // Gere les entrees. Renvoie l'id du bouton active, kBack, ou kNone.
+    // changed() est vrai si un curseur ou une case a change pendant cet appel.
+    int update();
+    bool changed() const { return valueChanged; }
+    // Dessine le menu centre horizontalement, premier element a la hauteur y.
+    void draw(int y);
+
+private:
+    void adjust(MenuItem& it, int dir);
+    void moveSelection(int dir);
+
+    std::vector<MenuItem> items;
+    std::vector<Rectangle> rects;   // zones cliquables (calculees au dernier draw)
+    int selected = 0;
+    bool valueChanged = false;
+    bool dragging = false;
+};
