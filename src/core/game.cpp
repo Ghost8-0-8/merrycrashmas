@@ -18,7 +18,15 @@ constexpr float kTransitionDuration = 1.5f;   // secondes ; le niveau change au 
 // --- Interface ---
 constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un niveau
 constexpr float kFallBannerDuration = 2.f;
+constexpr float kBannerSlide = 0.25f;         // s d'entree du bandeau (glisse depuis la gauche)
+const Color kIntroBannerColor = { 0, 0, 120, 255 };
+const Color kCrashBannerColor = { 150, 10, 10, 255 };
+constexpr float kToastDuration = 1.2f;        // message central "BUG  ON / OFF"
 constexpr int kPanelWidth = 330;              // panneau des bugs, a droite
+// Panneau des bugs : hauteurs en px (une ligne depliee montre la description)
+constexpr int kPanelHeader = 42, kRowShort = 28, kRowLong = 48, kLockedRow = 24, kGaugeH = 36, kFooterH = 24;
+constexpr float kFooterTime = 15.f;           // s d'affichage du rappel des touches au debut d'un niveau
+constexpr float kRowOpenSpeed = 14.f;         // 1/s, une ligne qui se deplie ou se replie
 
 // --- Surchauffe du serveur : un bug seul est gratuit, chaque bug en plus fait chauffer ---
 constexpr float kHeatPerExtraBug = 0.08f;     // par seconde et par bug actif au-dela du premier (2 bugs : 12,5 s)
@@ -248,9 +256,72 @@ void drawGuide(const World& w)
     }
 }
 
+// Texte avec une ombre portee (lisible sur le bois clair et la neige)
+void drawShadowed(const char* text, int x, int y, int size, Color c)
+{
+    int o = size >= 24 ? 2 : 1;
+    DrawText(text, x + o, y + o, size, { 0, 0, 0, (unsigned char)(c.a * 0.6f) });
+    DrawText(text, x, y, size, c);
+}
+
 void drawCentered(const char* text, int y, int size, Color c)
 {
-    DrawText(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
+    drawShadowed(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
+}
+
+// Bords de l'ecran assombris ou teintes (degrade vers le centre sur b px)
+void drawVignette(Color edge, int b)
+{
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    Color none = { edge.r, edge.g, edge.b, 0 };
+    DrawRectangleGradientV(0, 0, w, b, edge, none);
+    DrawRectangleGradientV(0, h - b, w, b, none, edge);
+    DrawRectangleGradientH(0, 0, b, h, edge, none);
+    DrawRectangleGradientH(w - b, 0, b, h, none, edge);
+}
+
+// Icone d'objectif centree sur p : cadeau (boite + ruban) ou cheminee (conduit + fumee)
+void drawObjectiveIcon(Vector2 p, bool gift, Color c)
+{
+    if (gift) {
+        DrawRectangle((int)p.x - 8, (int)p.y - 5, 16, 12, c);
+        DrawRectangle((int)p.x - 1, (int)p.y - 5, 3, 12, RED);
+        DrawRectangle((int)p.x - 9, (int)p.y - 9, 18, 4, c);
+    } else {
+        DrawRectangle((int)p.x - 6, (int)p.y - 4, 12, 12, c);
+        DrawRectangle((int)p.x - 8, (int)p.y - 7, 16, 4, c);
+        DrawCircle((int)p.x + 2, (int)p.y - 12, 3, { 200, 200, 210, 200 });
+    }
+}
+
+// Titre du menu principal : couleurs decalees (rouge / cyan), et de temps en temps
+// le titre se decoupe en bandes qui glissent (pas si les flashs sont coupes)
+void drawGlitchTitle(const char* text, int y, int size)
+{
+    int w = GetScreenWidth(), x = (w - MeasureText(text, size)) / 2;
+    float t = (float)GetTime();
+    DrawText(text, x + 4, y + 5, size, { 0, 0, 0, 120 });
+    DrawText(text, x - 3, y, size, { 255, 40, 120, 150 });
+    DrawText(text, x + 3, y, size, { 40, 255, 255, 150 });
+    if (!settings().screenFlashes || std::fmod(t, 2.7f) > 0.12f) {
+        DrawText(text, x, y, size, RAYWHITE);
+        return;
+    }
+    const int bands = 3, bh = size / bands + 1, seed = (int)(t * 25.f);
+    for (int i = 0; i < bands; ++i) {
+        int dx = (int)((hash01(seed * 7 + i * 13) - 0.5f) * 28.f);
+        BeginScissorMode(0, y + i * bh, w, bh);
+        DrawText(text, x + dx, y, size, RAYWHITE);
+        EndScissorMode();
+    }
+}
+
+// Texte (ombre) qui tient dans maxW px : la taille baisse d'un cran a la fois, 10 px au minimum
+void drawFitted(const char* text, int x, int y, int size, int maxW, Color c)
+{
+    int s = size;
+    while (s > 10 && MeasureText(text, s) > maxW) --s;
+    drawShadowed(text, x, y + (size - s) / 2, s, c);
 }
 
 // --- Credits ---
@@ -317,13 +388,16 @@ void Game::startLevel(int index)
     spawnFx();
     bannerTitle = TextFormat("%s : %s", levelLabel(index, true), levelInfo(index).name);
     bannerText = levelInfo(index).intro;
-    bannerTime = kIntroBannerDuration;
+    bannerTime = bannerDuration = kIntroBannerDuration;
+    bannerColor = kIntroBannerColor;
+    toastTime = 0.f;
     camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = stuckTime = 0.f;
     trail.clear();
     for (float& v : panelPulse) v = 0.f;
+    for (float& v : rowOpen) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
     newBugTime = index > 0 && levelInfo(index).bugs > levelInfo(index - 1).bugs ? kNewBugBlink : 0.f;
     accumulator = 0.f;
@@ -370,7 +444,10 @@ void Game::toggleGlitch(size_t index)
     if (index < sizeof(panelPulse) / sizeof(panelPulse[0])) panelPulse[index] = 1.f;
     if ((int)index == levelInfo(level).bugs - 1) newBugTime = 0.f;   // essaye : plus besoin de clignoter
     // Bug pas encore debloque (un bug deja actif reste coupable, ex. apres avoir quitte le debug F6)
-    if ((int)index >= bugsAvailable() && !isActive(g)) return;
+    if ((int)index >= bugsAvailable() && !isActive(g)) {
+        toast("BUG VERROUILLE : termine des niveaux", { 140, 140, 160, 255 });
+        return;
+    }
     if (g->instant()) {
         Entity saved = world.player;
         Vector3 from = toV(world.player.pos);
@@ -413,6 +490,7 @@ void Game::toggleGlitch(size_t index)
         glitchFx(toV(world.player.pos), { 120, 120, 140, 255 }, { 200, 200, 220, 255 });
         active.erase(it);
         feedback(0.06f, 0.2f, bugColor(index), 0.1f);
+        toast(TextFormat("%s  OFF", g->name()), { 140, 140, 160, 255 });
         auto& names = world.activeGlitches;
         names.erase(std::find(names.begin(), names.end(), g->name()));
         TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
@@ -429,6 +507,7 @@ void Game::toggleGlitch(size_t index)
         active.push_back(g);
         world.activeGlitches.push_back(g->name());
         feedback(0.12f, 0.35f, bugColor(index), 0.25f);
+        toast(TextFormat("%s  ON", g->name()), bugColor(index));
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
     }
@@ -455,9 +534,24 @@ void Game::showBanner(const char* title, const char* text)
 {
     bannerTitle = title;
     bannerText = text;
-    bannerTime = kFallBannerDuration;
+    bannerTime = bannerDuration = kFallBannerDuration;
+    bannerColor = kCrashBannerColor;
     // Ces bandeaux annoncent tous un plantage (chute, piege, bug refuse) : flash rouge et parasites
     feedback(0.25f, 0.6f, kCrashColor, 0.35f);
+}
+
+void Game::toast(const char* text, Color c)
+{
+    toastText = text;
+    toastColor = c;
+    toastTime = kToastDuration;
+    toastLow = bannerTime > 0.f;
+}
+
+int Game::playCenterX() const
+{
+    int w = GetScreenWidth();
+    return panelHeight() > 0 ? (w - kPanelWidth - 10) / 2 : w / 2;
 }
 
 void Game::feedback(float shakeMeters, float glitch, Color color, float flashAlpha)
@@ -686,9 +780,10 @@ void Game::orbitCamera(float dt)
     // Vue d'ensemble du niveau qui tourne lentement, en restant dans la piece
     static float angle = 0.f;
     angle += dt * 0.12f;
+    // Assez bas et vise vers le fond pour montrer le decor (sapin, cheminees, fenetres) plutot que la moquette
     float h = levelInfo(level).height;
-    camera.target = { 0.f, h * 0.2f, 0.f };
-    camera.position = { std::sin(angle) * 7.5f, h * 0.8f, std::cos(angle) * 5.f };
+    camera.target = { 0.f, h * 0.3f, -2.f };
+    camera.position = { std::sin(angle) * 7.5f, h * 0.55f, std::cos(angle) * 5.f };
     camera.up = { 0.f, 1.f, 0.f };
 }
 
@@ -745,9 +840,25 @@ void Game::updatePlaying(float dt)
     updateCamera(dt, interpolated(prevPlayerPos, world.player.pos));
     particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
     popupTime = std::max(0.f, popupTime - dt);
+    toastTime = std::max(0.f, toastTime - dt);
+    // Surchauffe : le lutin fume de plus en plus (le joueur le regarde, pas le panneau)
+    heatSmoke -= dt;
+    if (heat > 0.5f && heatSmoke <= 0.f && !world.frozen) {
+        heatSmoke = 0.12f - 0.08f * heat;
+        const Entity& p = world.player;
+        float up = world.gravity >= 0 ? 1.f : -1.f;
+        Burst smoke;
+        smoke.count = 1 + (int)(3.f * heat);
+        smoke.color = { 110, 110, 120, 170 }; smoke.color2 = { 255, 150, 60, 170 };
+        smoke.dir = { 0.f, up, 0.f }; smoke.spread = 0.35f; smoke.speed = 1.4f; smoke.size = 0.12f * p.size.y / 1.2f;
+        smoke.life = 0.6f; smoke.gravity = -2.f; smoke.drag = 1.5f; smoke.jitter = 0.15f;
+        particles().burst({ p.pos.x, p.pos.y + up * p.size.y / 2, p.pos.z }, smoke);
+    }
     rewindTime = std::max(0.f, rewindTime - dt);
     newBugTime = std::max(0.f, newBugTime - dt);
     for (float& v : panelPulse) v = std::max(0.f, v - dt * 2.5f);
+    for (int i = 0; i < 16; ++i)
+        rowOpen[i] += ((panelRowOpen(i) ? 1.f : 0.f) - rowOpen[i]) * (1.f - std::exp(-kRowOpenSpeed * dt));
     // Moins de 10 s : l'ecran gresille de plus en plus
     if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
         fxGlitch = std::max(fxGlitch, 0.25f);
@@ -857,7 +968,7 @@ void Game::openMenu(GameState s)
     switch (s) {
     case GameState::MainMenu: {
         int cont = std::min(lastUnlocked(), levelCount() - 1);
-        menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)), cont > 0);
+        if (cont > 0) menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)));   // rien a continuer au premier lancement
         menu.button(ID_NEW_GAME, "Nouvelle partie");
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
         menu.button(ID_SETTINGS, "Parametres");
@@ -1163,12 +1274,19 @@ void Game::drawLevelCompleteText(int y)
 void Game::drawMenuScreen()
 {
     int h = GetScreenHeight();
+    // Echap ne fait quelque chose que la ou handleMenu le traite (pause, sous-menus)
+    menu.showBackHint(state == GameState::Paused || state == GameState::LevelSelect || state == GameState::Settings
+                      || state == GameState::Controls || state == GameState::Credits);
     switch (state) {
     case GameState::MainMenu:
         drawOverlay({ 10, 20, 40, 170 });
-        drawCentered("MERRY CRASH MASS", h / 2 - 260, 72, RAYWHITE);
-        drawCentered("Le serveur du Pere Noel plante. Sers-toi de ses bugs.", h / 2 - 170, 22, GOLD);
+        drawGlitchTitle("MERRY CRASH MASS", h / 2 - 268, 80);
+        drawCentered("Le serveur du Pere Noel plante. Sers-toi de ses bugs.", h / 2 - 170, 20, GOLD);
         menu.draw(h / 2 - 110);
+        {
+            const char* jam = "Game Jam Epitech 2026";
+            DrawText(jam, GetScreenWidth() - MeasureText(jam, 20) - 14, h - 32, 20, { 150, 150, 170, 200 });
+        }
         break;
     case GameState::LevelSelect:
         drawOverlay({ 10, 20, 40, 200 });
@@ -1221,83 +1339,148 @@ void Game::drawMenuScreen()
     }
 }
 
+int Game::panelRows() const
+{
+    int rows = bugsAvailable();
+    for (int i = rows; i < (int)glitches.size(); ++i)
+        if (isActive(glitches[i].get())) rows = i + 1;   // encore actif apres le debug F6 : reste coupable
+    return std::min(rows, 16);
+}
+
+bool Game::panelRowOpen(int i) const
+{
+    if (i >= panelRows()) return false;
+    bool isNew = i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs;
+    return isNew || isActive(glitches[i].get());
+}
+
+int Game::panelHeight() const
+{
+    int rows = panelRows();
+    if (rows <= 0) return 0;   // niveau 0 : aucun bug, pas de panneau
+    float h = kPanelHeader;
+    for (int i = 0; i < rows; ++i) h += kRowShort + (kRowLong - kRowShort) * rowOpen[i];
+    if (rows < (int)glitches.size()) h += kLockedRow;
+    if (rows >= 2) h += kGaugeH;   // avec un seul bug, la jauge ne bouge jamais
+    if (playTime < kFooterTime) h += kFooterH;
+    return (int)h + 6;
+}
+
 void Game::drawGlitchPanel()
 {
+    const int ph = panelHeight();
+    if (ph <= 0) return;
     const int x = GetScreenWidth() - kPanelWidth - 10, y0 = 10;
-    const int rowH = 46;
-    const int gaugeH = 34;   // jauge de surchauffe sous la liste
-    int h = 46 + rowH * (int)glitches.size() + gaugeH + 26;
-    DrawRectangle(x, y0, kPanelWidth, h, { 0, 0, 30, 170 });
-    DrawRectangleLines(x, y0, kPanelWidth, h, { 80, 140, 255, 200 });
-    DrawText("BUGS DEBLOQUES", x + 12, y0 + 10, 20, SKYBLUE);
+    DrawRectangle(x, y0, kPanelWidth, ph, { 0, 0, 30, 170 });
+    DrawRectangleLines(x, y0, kPanelWidth, ph, { 80, 140, 255, 200 });
+    drawShadowed("BUGS DEBLOQUES", x + 12, y0 + 11, 20, SKYBLUE);
 
-    int available = bugsAvailable();
-    for (int i = 0; i < (int)glitches.size(); ++i) {
+    const int rows = panelRows();
+    const float t = (float)GetTime();
+    const bool warn = heat >= kHeatWarning;
+    const bool flashes = settings().screenFlashes;   // clignotements coupes : alerte fixe
+    const bool blink = warn && flashes && std::fmod(t, 0.4f) < 0.2f;
+    int y = y0 + kPanelHeader;
+    for (int i = 0; i < rows; ++i) {
         const Glitch* g = glitches[i].get();
-        int y = y0 + 42 + rowH * i;
-        if (i >= available) {
-            DrawText(TextFormat("[%d] ????????", i + 1), x + 12, y, 18, { 70, 70, 90, 255 });
-            DrawText("Verrouille", x + 12, y + 22, 14, { 70, 70, 90, 255 });
-            continue;
-        }
-        bool on = isActive(g);
-        Color c = on ? Color{ 255, 90, 70, 255 } : Color{ 190, 190, 210, 255 };
-        Rectangle row = { (float)x + 4, (float)y - 4, (float)kPanelWidth - 8, (float)rowH - 4 };
-        if (on) DrawRectangleRec(row, { 120, 20, 20, 140 });
+        const float open = rowOpen[i];
+        const int rh = (int)(kRowShort + (kRowLong - kRowShort) * open);
+        const bool on = isActive(g);
+        const Color bc = bugColor(i);
+        Rectangle row = { (float)x + 4, (float)y - 3, (float)kPanelWidth - 8, (float)rh - 2 };
+        if (on) DrawRectangleRec(row, ColorAlpha(bc, 0.3f));
         // Eclair quand on vient d'activer / couper ce bug
-        float pulse = i < 16 ? panelPulse[i] : 0.f;
+        float pulse = panelPulse[i];
         if (pulse > 0.f) {
-            Color glow = g->instant() ? GOLD : on ? Color{ 255, 120, 90, 255 } : Color{ 160, 200, 255, 255 };
+            Color glow = g->instant() ? GOLD : on ? bc : Color{ 160, 200, 255, 255 };
             DrawRectangleRec(row, ColorAlpha(glow, 0.45f * pulse));
             DrawRectangleLinesEx(row, 2, ColorAlpha(glow, pulse));
         }
-        // Bug tout juste debloque : cadre dore qui clignote et etiquette NOUVEAU
-        if (i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs) {
-            float blink = 0.5f + 0.5f * std::sin((float)GetTime() * 8.f);
-            DrawRectangleLinesEx(row, 2, ColorAlpha(GOLD, 0.4f + 0.6f * blink));
-            DrawText("NOUVEAU", x + kPanelWidth - 12 - MeasureText("NOUVEAU", 14), y + 22, 14,
-                     ColorAlpha(GOLD, 0.5f + 0.5f * blink));
+        // Surchauffe imminente : les bugs actifs clignotent en rouge (ceux qu'il faut couper)
+        if (on && (blink || (warn && !flashes))) DrawRectangleLinesEx(row, 2, { 255, 60, 50, 255 });
+        // Bug tout juste debloque : cadre dore qui clignote, NOUVEAU a la place de l'etat
+        const bool isNew = i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs;
+        const float nb = 0.5f + 0.5f * std::sin(t * 8.f);
+        if (isNew) DrawRectangleLinesEx(row, 2, ColorAlpha(GOLD, 0.4f + 0.6f * nb));
+
+        // Touche : carre a la couleur du bug, chiffre en noir
+        DrawRectangle(x + 12, y, 22, 22, on ? bc : ColorBrightness(bc, -0.3f));
+        const char* key = TextFormat("%d", i + 1);
+        DrawText(key, x + 12 + (22 - MeasureText(key, 20)) / 2, y + 1, 20, BLACK);
+
+        const char* tag = isNew ? "NOUVEAU" : g->instant() ? "INSTANT" : on ? "ON" : "OFF";
+        Color tc = isNew ? ColorAlpha(GOLD, 0.5f + 0.5f * nb) : g->instant() ? GOLD : on ? bc : DARKGRAY;
+        int tw = MeasureText(tag, 14);
+        DrawText(tag, x + kPanelWidth - 12 - tw, y + 4, 14, tc);
+        Color nc = on ? WHITE : Color{ 190, 190, 210, 255 };
+        int nameX = x + 42, nameW = x + kPanelWidth - 12 - tw - 14 - nameX;
+        drawFitted(g->name(), nameX, y + 2, 18, nameW, nc);
+        // Description : seulement sur une ligne depliee (apparait une fois la ligne assez haute)
+        if (open > 0.6f) {
+            float a = (open - 0.6f) / 0.4f;
+            drawFitted(g->description(), x + 12, y + 27, 14, kPanelWidth - 24,
+                       ColorAlpha(on ? RAYWHITE : Color{ 170, 170, 190, 255 }, a));
         }
-        DrawText(TextFormat("[%d] %s", i + 1, g->name()), x + 12, y, 18, c);
-        DrawText(g->description(), x + 12, y + 22, 14, on ? RAYWHITE : GRAY);
-        const char* tag = g->instant() ? "INSTANT" : on ? "ON" : "OFF";
-        DrawText(tag, x + kPanelWidth - 12 - MeasureText(tag, 14), y + 2, 14, g->instant() ? GOLD : on ? c : DARKGRAY);
+        y += rh;
+    }
+    if (rows < (int)glitches.size()) {
+        int locked = (int)glitches.size() - rows;
+        DrawText(TextFormat("+%d bug%s verrouille%s", locked, locked > 1 ? "s" : "", locked > 1 ? "s" : ""),
+                 x + 12, y + 3, 16, { 100, 100, 125, 255 });
+        y += kLockedRow;
     }
     // Jauge de surchauffe : verte, orange, puis rouge qui clignote avant la coupure
-    int gy = y0 + 42 + rowH * (int)glitches.size();
-    bool warn = heat >= kHeatWarning;
-    bool blink = warn && std::fmod((float)GetTime(), 0.4f) < 0.2f;
-    Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
-    int n = (int)active.size();
-    DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
-    const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
-    DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
-    DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
-    DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
-    DrawText(available > 0 ? TextFormat("Touches 1-%d : activer / couper", (int)glitches.size()) : "Aucun bug... pour l'instant",
-             x + 12, y0 + h - 22, 14, GRAY);
+    if (rows >= 2) {
+        int gy = y + 4;
+        Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
+        int n = (int)active.size();
+        DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
+        const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
+        DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
+        DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
+        DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
+        y += kGaugeH;
+    }
+    if (playTime < kFooterTime) {
+        const char* keys = rows > 1 ? TextFormat("Touches 1-%d : activer / couper", rows) : "Touche 1 : activer / couper";
+        DrawText(keys, x + 12, y + 4, 14, GRAY);
+    }
 }
 
 void Game::drawBanner()
 {
     if (bannerTime <= 0.f || bannerTitle.empty()) return;
-    // Bandeau a gauche du panneau des bugs pour ne pas le recouvrir
-    int h = GetScreenHeight(), w = GetScreenWidth() - kPanelWidth - 20, y = h / 4;
-    unsigned char alpha = (unsigned char)(255 * std::min(1.f, bannerTime));
-    DrawRectangle(0, y - 10, w, 80, { 0, 0, 120, (unsigned char)(alpha * 0.7f) });
+    // Bandeau a gauche du panneau des bugs pour ne pas le recouvrir (toute la largeur sans panneau)
+    int h = GetScreenHeight(), y = h / 4;
+    int w = panelHeight() > 0 ? GetScreenWidth() - kPanelWidth - 20 : GetScreenWidth();
+    // Entree : glisse depuis la gauche et ralentit en arrivant
+    float in = std::clamp((bannerDuration - bannerTime) / kBannerSlide, 0.f, 1.f);
+    float ease = 1.f - (1.f - in) * (1.f - in) * (1.f - in);
+    int x = (int)(-(1.f - ease) * w);
+    float a = std::min(1.f, bannerTime);
+    DrawRectangle(x, y - 10, w, 80, ColorAlpha(bannerColor, 0.7f * a));
+    DrawRectangle(x, y - 10, w, 2, ColorAlpha(ColorBrightness(bannerColor, 0.5f), a));
+    DrawRectangle(x, y + 68, w, 2, ColorAlpha(ColorBrightness(bannerColor, 0.5f), a));
     const char* title = bannerTitle.c_str();
     const char* text = bannerText.c_str();
-    DrawText(title, (w - MeasureText(title, 28)) / 2, y, 28, { 255, 255, 255, alpha });
-    DrawText(text, (w - MeasureText(text, 20)) / 2, y + 40, 20, { 255, 220, 120, alpha });
+    int ts = MeasureText(text, 20) > w - 20 ? 16 : 20;
+    drawShadowed(title, x + (w - MeasureText(title, 30)) / 2, y - 1, 30, ColorAlpha(WHITE, a));
+    drawShadowed(text, x + (w - MeasureText(text, ts)) / 2, y + 40 + (20 - ts) / 2, ts, ColorAlpha({ 255, 220, 120, 255 }, a));
 }
 
 void Game::drawOffscreenMarkers()
 {
     int w = GetScreenWidth(), h = GetScreenHeight();
-    const float margin = 56.f, panelBottom = 10.f + 46.f * (glitches.size() + 1) + 40.f;
+    const int ph = panelHeight();
+    const float margin = 56.f, panelBottom = 10.f + ph, panelLeft = w - kPanelWidth - 10.f;
     Vector2 center = { w * 0.5f, h * 0.5f };
     Vector3 fwd = { camera.target.x - camera.position.x, camera.target.y - camera.position.y,
                     camera.target.z - camera.position.z };
+    // Droite de l'ecran dans le monde (marche aussi camera retournee)
+    const Vector3 up = camera.up;
+    const Vector3 right = { fwd.y * up.z - fwd.z * up.y, fwd.z * up.x - fwd.x * up.z, fwd.x * up.y - fwd.y * up.x };
+    // Le lutin a l'ecran : une pastille ne se pose jamais sur lui
+    const Vector2 elf = GetWorldToScreen(toV(world.player.pos), camera);
     std::vector<const Entity*> targets;
     if (world.carryingGift) targets = objectives(world);              // toutes les cheminees restantes
     else if (const Entity* g = nearestObjective(world)) targets.push_back(g);   // le cadeau le plus proche
@@ -1313,23 +1496,33 @@ void Game::drawOffscreenMarkers()
         bool onScreen = !behind && s.x > margin && s.x < w - margin && s.y > margin && s.y < h - 110.f;
         if (onScreen) continue;   // visible : la fleche 3D suffit
         Vector2 v = { s.x - center.x, s.y - center.y };
-        if (behind) v = { -v.x, -v.y };
+        // Derriere la camera : sur le bord gauche ou droit, du cote ou il faut tourner (pas en bas, sur le lutin)
+        if (behind) v = { rel.x * right.x + rel.y * right.y + rel.z * right.z >= 0.f ? 1.f : -1.f, 0.15f };
         if (v.x == 0.f && v.y == 0.f) v = { 0.f, 1.f };
         // Ramene sur le bord de l'ecran (en evitant le panneau des bugs et la barre du bas)
-        float right = w - margin, top = margin, bottom = h - 120.f, left = margin;
+        float rightEdge = w - margin, top = margin, bottom = h - 120.f, left = margin;
         float k = 1e9f;
-        if (v.x > 0) k = std::min(k, (right - center.x) / v.x);
+        if (v.x > 0) k = std::min(k, (rightEdge - center.x) / v.x);
         if (v.x < 0) k = std::min(k, (left - center.x) / v.x);
         if (v.y > 0) k = std::min(k, (bottom - center.y) / v.y);
         if (v.y < 0) k = std::min(k, (top - center.y) / v.y);
         Vector2 p = { center.x + v.x * k, center.y + v.y * k };
-        if (p.y < panelBottom && p.x > w - kPanelWidth - 70) p.x = w - kPanelWidth - 70.f;
 
         float len = std::sqrt(v.x * v.x + v.y * v.y);
         Vector2 d = { v.x / len, v.y / len }, n = { -d.y, d.x };
         Color c = e->kind == Kind::Gift ? kGiftColor : kChimneyColor;
         float pulse = e == nearest ? 1.f + 0.12f * std::sin(t * 6.f) : 0.85f;
         float r = 22.f * pulse;
+        // Pastille (pointe et distance comprises, ~r + 26 px) hors du panneau des bugs :
+        // sur le bord droit, elle descend sous le panneau ; en haut, elle passe a sa gauche
+        const float reach = 22.f * 1.12f + 26.f;
+        if (ph > 0 && p.y - reach < panelBottom && p.x + reach > panelLeft) {
+            if (p.x >= rightEdge - 1.f && panelBottom + reach <= bottom) p.y = panelBottom + reach;
+            else p.x = panelLeft - reach;
+        }
+        // Pas sur le lutin (rectangle de 180 x 200 px autour de lui)
+        if (std::fabs(p.x - elf.x) < 90.f + reach && std::fabs(p.y - elf.y) < 100.f + reach)
+            p.x = elf.x + (p.x < elf.x ? -1.f : 1.f) * (90.f + reach);
         // Pastille + pointe vers la cible
         Vector2 tip = { p.x + d.x * (r + 20.f), p.y + d.y * (r + 20.f) };
         Vector2 b1 = { p.x + d.x * (r - 4.f) + n.x * 15.f, p.y + d.y * (r - 4.f) + n.y * 15.f };
@@ -1339,16 +1532,7 @@ void Game::drawOffscreenMarkers()
         DrawTriangle(tip, b1, b2, c);
         DrawCircleV(p, r, ColorAlpha(c, 0.9f));
         DrawCircleV(p, r - 4.f, { 20, 20, 40, 230 });
-        // Icone : cadeau (boite + ruban) ou cheminee (conduit + fumee)
-        if (e->kind == Kind::Gift) {
-            DrawRectangle((int)p.x - 8, (int)p.y - 5, 16, 12, c);
-            DrawRectangle((int)p.x - 1, (int)p.y - 5, 3, 12, RED);
-            DrawRectangle((int)p.x - 9, (int)p.y - 9, 18, 4, c);
-        } else {
-            DrawRectangle((int)p.x - 6, (int)p.y - 4, 12, 12, c);
-            DrawRectangle((int)p.x - 8, (int)p.y - 7, 16, 4, c);
-            DrawCircle((int)p.x + 2, (int)p.y - 12, 3, { 200, 200, 210, 200 });
-        }
+        drawObjectiveIcon(p, e->kind == Kind::Gift, c);
         const char* txt = TextFormat("%d m", (int)std::round(dist3(e->pos, world.player.pos)));
         // Distance du cote oppose a la pointe (ne la cache pas)
         int tw = MeasureText(txt, 16);
@@ -1361,15 +1545,22 @@ void Game::drawOffscreenMarkers()
 void Game::drawPlayingHud(bool banner)
 {
     drawHUD(world);
-    if (state == GameState::Playing) drawOffscreenMarkers();
-    int h = GetScreenHeight();
-    const char* goal = world.carryingGift
-        ? "Livre le cadeau dans une cheminee (fleche rouge)"
-        : "Ramasse un cadeau (fleche jaune)";
-    DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
-    drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
-    drawCentered(TextFormat("%s  -  Cheminees : %d / %d  -  Echap : pause", levelLabel(level), chimneysDelivered(world),
-                            chimneyCount(world)), h - 30, 20, RAYWHITE);
+    if (state == GameState::Playing) {
+        drawOffscreenMarkers();
+        drawHeatGauge();
+    }
+    int h = GetScreenHeight(), w = GetScreenWidth();
+    // Bas d'ecran : degrade (l'ombre du lutin n'est plus coupee net), objectif avec son icone
+    const bool carry = world.carryingGift;
+    const char* goal = carry ? "Livre le cadeau dans une cheminee (fleche rouge)" : "Ramasse un cadeau (fleche jaune)";
+    const Color gc = carry ? Color{ 255, 120, 100, 255 } : kGiftColor;
+    DrawRectangleGradientV(0, h - 90, w, 90, { 0, 0, 0, 0 }, { 0, 0, 0, 170 });
+    int gw = MeasureText(goal, 20), gx = (w - gw - 32) / 2;
+    drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
+    drawShadowed(goal, gx + 32, h - 63, 20, gc);
+    drawCentered(TextFormat("%s  -  Cheminees : %d / %d%s", levelLabel(level), chimneysDelivered(world), chimneyCount(world),
+                            playTime < 20.f ? "  -  Echap : pause" : ""),
+                 h - 30, 16, { 230, 230, 240, 255 });
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
     // Indice apres un long moment sans livraison (masque quand une action E est proposee)
@@ -1383,6 +1574,52 @@ void Game::drawPlayingHud(bool banner)
     }
     drawGlitchPanel();
     if (banner) drawBanner();
+}
+
+void Game::drawHeatGauge()
+{
+    if (heat <= 0.01f || completeDelay > 0.f) return;
+    // Au-dessus de la tete (dans le sens de la gravite : la camera retournee la garde en haut de l'ecran)
+    const Entity& p = world.player;
+    Vec3 pos = interpolated(prevPlayerPos, p.pos);
+    float up = world.gravity >= 0 ? 1.f : -1.f;
+    Vector2 s = GetWorldToScreen({ pos.x, pos.y + up * (p.size.y / 2 + 0.1f), pos.z }, camera);
+    s.x = std::clamp(s.x, 90.f, GetScreenWidth() - 90.f);
+    s.y = std::clamp(s.y, 60.f, GetScreenHeight() - 150.f);
+
+    const int n = (int)active.size();
+    const bool heating = n >= 2, warn = heat >= kHeatWarning;
+    const float t = (float)GetTime();
+    const bool flashes = settings().screenFlashes;   // clignotements coupes : barre et texte rouges fixes
+    const bool blink = warn && flashes && std::fmod(t, 0.4f) < 0.2f;
+    Color gc = !heating ? Color{ 90, 170, 255, 255 }   // un bug ou moins : la charge redescend
+             : heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
+    const int bw = 120, bh = 10;
+    int bx = (int)s.x - bw / 2, by = (int)s.y - bh / 2;
+    DrawRectangle(bx - 2, by - 2, bw + 4, bh + 4, { 20, 20, 30, 200 });
+    DrawRectangle(bx, by, (int)(bw * heat), bh, gc);
+    if (blink) DrawRectangleLinesEx({ (float)bx - 3, (float)by - 3, (float)bw + 6, (float)bh + 6 }, 2, WHITE);
+
+    const char* label;
+    int size = 16;
+    Color lc = gc;
+    float shakeX = 0.f;
+    if (heating) {
+        float secs = (1.f - heat) / ((n - 1) * kHeatPerExtraBug);   // avant la coupure, a ce rythme
+        if (warn) {
+            label = TextFormat("COUPE UN BUG !  %.1f s", secs);
+            size = 20;
+            lc = blink ? WHITE : Color{ 255, 70, 60, 255 };
+            if (flashes) shakeX = std::sin(t * 60.f) * 2.f;
+        } else {
+            label = TextFormat("SURCHAUFFE DANS %.1f s", secs);
+        }
+    } else {
+        label = "refroidit";
+        size = 14;
+        lc = { 150, 200, 255, 220 };
+    }
+    drawShadowed(label, (int)(s.x - MeasureText(label, size) / 2.f + shakeX), by - size - 6, size, lc);
 }
 
 const char* Game::currentHint() const
@@ -1408,12 +1645,13 @@ void Game::drawScreenFx()
     // THREAD_DEADLOCK : image teintee de bleu, bords assombris
     if (world.frozen && playing) {
         DrawRectangle(0, 0, w, h, { 60, 110, 200, 40 });
-        Color edge = { 10, 20, 60, 170 }, none = { 10, 20, 60, 0 };
-        int b = h / 5;
-        DrawRectangleGradientV(0, 0, w, b, edge, none);
-        DrawRectangleGradientV(0, h - b, w, b, none, edge);
-        DrawRectangleGradientH(0, 0, b, h, edge, none);
-        DrawRectangleGradientH(w - b, 0, b, h, none, edge);
+        drawVignette({ 10, 20, 60, 170 }, h / 5);
+    }
+    // Surchauffe : les bords rougissent a partir de 50 %, et battent une fois dans le rouge
+    float hot = playing && completeDelay <= 0.f ? std::clamp((heat - 0.5f) / 0.5f, 0.f, 1.f) : 0.f;
+    if (hot > 0.f) {
+        float beat = heat >= kHeatWarning && settings().screenFlashes ? 0.8f + 0.2f * std::sin((float)GetTime() * 9.f) : 1.f;
+        drawVignette({ 200, 20, 20, (unsigned char)(150.f * hot * beat) }, h / 4);
     }
     float crash = playing && completeDelay > 0.f ? 1.f - completeDelay / kCompleteDelay : 0.f;   // 0 -> 1
     bool flashes = settings().screenFlashes;   // desactivables (photosensibilite)
@@ -1423,10 +1661,11 @@ void Game::drawScreenFx()
     // Chrono sous tension
     if (playing && completeDelay <= 0.f && world.timeLeft < kTensionTime) {
         float t = (float)GetTime();
-        float beat = std::fmod(world.timeLeft, 1.f);   // 1 -> 0 a chaque seconde
+        // Meme arrondi que le chrono du HUD (%.0f) : les deux nombres a l'ecran restent egaux
+        float beat = std::fmod(world.timeLeft + 0.5f, 1.f);   // 1 -> 0 entre deux changements du nombre
         int size = (int)(64 + 30 * beat * beat);
-        const char* txt = TextFormat("%d", (int)std::ceil(world.timeLeft));
-        int x = (w - kPanelWidth - MeasureText(txt, size)) / 2 + (int)(std::sin(t * 50.f) * 2.f);
+        const char* txt = TextFormat("%.0f", world.timeLeft);
+        int x = playCenterX() - MeasureText(txt, size) / 2 + (int)(std::sin(t * 50.f) * 2.f);
         DrawText(txt, x + 4, 24 + 4, size, { 0, 0, 0, 140 });
         DrawText(txt, x, 24, size, { 255, (unsigned char)(60 + 120 * (1.f - beat)), 50, 255 });
     }
@@ -1447,7 +1686,7 @@ void Game::drawScreenFx()
         if (std::fmod(t, 0.2f) < 0.14f || !flashes) {
             unsigned char a = (unsigned char)(255 * std::min(1.f, k * 2.f));
             int sz = 44, y = (int)(h * 0.16f);
-            int x = (w - kPanelWidth - (64 + MeasureText("REWIND", sz))) / 2;   // centre de la zone de jeu
+            int x = playCenterX() - (64 + MeasureText("REWIND", sz)) / 2;   // centre de la zone de jeu
             // Deux triangles "<<" puis le texte
             for (int q = 0; q < 2; ++q) {
                 float ox = (float)(x + q * 26);
@@ -1465,9 +1704,29 @@ void Game::drawScreenFx()
         int y = (int)(h * 0.36f - 60 * t);
         const char* txt = popupText.c_str();
         unsigned char a = (unsigned char)(255 * std::min(1.f, popupTime * 2.f));
-        int x = (w - kPanelWidth - MeasureText(txt, size)) / 2;
+        int x = playCenterX() - MeasureText(txt, size) / 2;
         DrawText(txt, x + 3, y + 3, size, { 0, 0, 0, (unsigned char)(a / 2) });
         DrawText(txt, x, y, size, { 255, 220, 90, a });
+    }
+    // Bug active / coupe : message central dans un cadre a sa couleur (grossit puis s'efface).
+    // Pas pendant le crash de fin de niveau : toastTime y est fige et les bugs sont deja coupes
+    if (toastTime > 0.f && playing && completeDelay <= 0.f) {
+        float age = kToastDuration - toastTime;
+        float scale = age < 0.1f ? 1.3f - 3.f * age : 1.f;
+        float a = std::min(1.f, toastTime / 0.3f);
+        int size = (int)(30.f * scale);
+        const char* txt = toastText.c_str();
+        int tw = MeasureText(txt, size);
+        float bw = tw + 40.f, bh = size + 18.f;
+        int cx = playCenterX();
+        // Sous le bandeau s'il est affiche (ou l'etait a l'apparition du message : pas de saut quand il
+        // s'efface) ; REWIND (h * 0.16) et "Livre !" (h * 0.36) restent libres
+        float cy = toastLow || bannerTime > 0.f ? h / 4.f + 100.f : h * 0.26f;
+        Rectangle r = { cx - bw / 2.f, cy - bh / 2.f, bw, bh };
+        DrawRectangleRounded(r, 0.35f, 8, { 0, 0, 0, (unsigned char)(150 * a) });
+        DrawRectangleRounded(r, 0.35f, 8, ColorAlpha(toastColor, 0.35f * a));
+        DrawRectangleRoundedLinesEx(r, 0.35f, 8, 2.f, ColorAlpha(toastColor, a));
+        drawShadowed(txt, cx - tw / 2, (int)(cy - size / 2.f), size, ColorAlpha(WHITE, a));
     }
 }
 
@@ -1584,8 +1843,12 @@ void Game::draw()
     }
     if (settings().showFps) DrawFPS(10, GetScreenHeight() - 100);
     if (juryMode) {
-        const char* t = "MODE JURY   F5 : niveau termine   F9 : couper";
-        DrawText(t, GetScreenWidth() - MeasureText(t, 18) - 12, GetScreenHeight() - 28, 18, { 255, 200, 0, 200 });
+        // Petit badge en haut a gauche, sous le chrono : ne touche plus la ligne du bas
+        const char* t = "JURY   F5 : finir   F9 : couper";
+        int tw = MeasureText(t, 16);
+        DrawRectangle(8, 62, tw + 12, 24, { 0, 0, 0, 150 });
+        DrawRectangleLines(8, 62, tw + 12, 24, { 255, 200, 0, 200 });
+        DrawText(t, 14, 66, 16, { 255, 200, 0, 230 });
     }
     if (transition) endScreenGlitch();
     if (!shotPath.empty()) {   // mode capture : l'image qu'on vient de dessiner
@@ -1606,13 +1869,17 @@ void Game::captureStart(const CaptureSetup& c)
     captureMode = true;
     captureFwd = c.fwd;
     captureSide = c.side;
+    juryMode = c.jury;
     if (c.level >= 0) {
         play(std::min(c.level, levelCount() - 1));
+        if (!c.banner) bannerTime = 0.f;   // avant les bugs : leur message central se place comme sans bandeau
         for (int k : c.bugs) toggleGlitch((size_t)(k - 1));
         if (c.hasPos) { world.player.pos = c.pos; resetPlayerMotion(); savePrevPositions(); }
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
-        if (!c.banner) bannerTime = 0.f;
+        // Menu par-dessus un niveau (pause) : camera placee d'abord, sinon elle n'a jamais ete mise a jour (image noire)
+        if (c.menu)
+            for (int i = 0; i < 120; ++i) updateCamera(1.f / 60.f, world.player.pos);
     }
     if (c.menu) {
         std::string m = c.menu;

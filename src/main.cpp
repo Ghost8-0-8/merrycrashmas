@@ -12,7 +12,7 @@
 
 namespace {
 // Mode capture (outil de dev) : MCM_CAPTURE="level=9 t=1,3 out=C:/tmp/shot bugs=1,4 pos=x,y,z yaw=1.57
-// pitch=0.4 move=1,0 banner=0 menu=pause". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
+// pitch=0.4 move=1,0 banner=0 menu=pause jury=1 flashes=0". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
 // image PNG par instant t (out_1.png, out_2.png...), puis quitte. Son coupe, sauvegarde intacte,
 // fenetre sans focus (aucune touche ni souris du joueur n'y arrive).
 struct Capture {
@@ -21,6 +21,7 @@ struct Capture {
     std::vector<float> times;
     std::string out = "capture";
     std::string menu;
+    bool flashes = true;   // flashes=0 : reglage "Flashs et clignotements" coupe
 };
 
 std::vector<float> floats(const std::string& s)
@@ -54,7 +55,9 @@ Capture readCapture()
         else if (k == "pitch" && !f.empty()) c.setup.pitch = f[0];
         else if (k == "move" && f.size() == 2) { c.setup.fwd = f[0]; c.setup.side = f[1]; }
         else if (k == "banner") c.setup.banner = v != "0";
+        else if (k == "jury") c.setup.jury = v != "0";
         else if (k == "menu") c.menu = v;
+        else if (k == "flashes") c.flashes = v != "0";
     }
     if (c.times.empty()) c.times.push_back(1.f);
     if (c.out.size() > 4 && c.out.substr(c.out.size() - 4) == ".png") c.out.resize(c.out.size() - 4);
@@ -82,6 +85,7 @@ int main()
         setSettingsReadOnly(true);
         settings().fullscreen = false;
         settings().masterVolume = 0.f;
+        if (!cap.flashes) settings().screenFlashes = false;
     }
     applySettings();
     loadAssets();
