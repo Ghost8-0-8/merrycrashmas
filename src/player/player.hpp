@@ -15,3 +15,5 @@ void drawPlayer(const World& world, const Camera3D& camera);
 // Pour les invites a l'ecran : une action E est possible maintenant
 bool canPickup(const World& world);
 bool canDeliver(const World& world);
+// Sort le lutin d'un solide dans lequel il se retrouve (fin de noclip, lutin qui regrandit...).
+void unstickPlayer(World& world);
