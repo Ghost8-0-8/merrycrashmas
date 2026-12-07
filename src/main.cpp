@@ -9,6 +9,10 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(__linux__)
+#define GLFW_INCLUDE_NONE
+#include "GLFW/glfw3.h"   // GLFW de raylib : sonde de l'affichage avant InitWindow
+#endif
 
 namespace {
 // Mode capture (outil de dev) : MCM_CAPTURE="level=9 t=1,3 out=C:/tmp/shot bugs=1,4 pos=x,y,z yaw=1.57
@@ -110,6 +114,30 @@ int main()
         TraceLog(LOG_ERROR, "Aucun affichage (DISPLAY vide) : lancer le jeu depuis une session graphique");
         return 1;
     }
+    // DISPLAY renseigne mais injoignable (tunnel ssh -X ferme) ou pilote sans OpenGL 3.3 : meme plantage.
+    // Sonde avec une fenetre invisible et le contexte d'InitWindow ; si tout va bien GLFW reste
+    // initialise et InitWindow le reprend tel quel (son glfwInit ne refait rien)
+    const char* why = nullptr;
+    if (!glfwInit()) {
+        glfwGetError(&why);
+        TraceLog(LOG_ERROR, "Affichage injoignable (%s) : lancer le jeu depuis une session graphique", why ? why : "GLFW");
+        return 1;
+    }
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow* probe = glfwCreateWindow(64, 64, "", nullptr, nullptr);
+    if (!probe) {
+        glfwGetError(&why);
+        TraceLog(LOG_ERROR, "OpenGL 3.3 indisponible (%s) : pilote graphique trop ancien ou sans acceleration",
+                 why ? why : "GLFW");
+        glfwTerminate();
+        return 1;
+    }
+    glfwDestroyWindow(probe);
+    glfwDefaultWindowHints();
+    glfwGetError(nullptr);   // pas d'erreur residuelle : InitWindow la prendrait pour un echec du contexte
 #endif
     InitWindow(1280, 720, "Merry Crash Mass");
     InitAudioDevice();
