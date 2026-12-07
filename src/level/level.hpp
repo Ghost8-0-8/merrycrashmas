@@ -28,5 +28,10 @@ int chimneysDelivered(const World& world);
 // Cheminee accrochee au plafond (ouverture et fleche vers le bas) ?
 bool isCeilingMounted(const Entity& chimney);
 
+// Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
+void updateMovers(World& world, float dt);
+// Le lutin touche-t-il un piege ?
+bool touchesHazard(const World& world);
+
 // Dessine toutes les entites (appele dans BeginMode3D).
 void drawLevel(const World& world);

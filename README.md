@@ -12,12 +12,16 @@ Le principe : on ne répare pas les bugs, on les utilise.
 - Clipping : on traverse les murs, cadeau en main.
 - Rennes dupliqués : ils servent de plateformes ou d'obstacles.
 - Textures qui disparaissent : on joue à l'aveugle, mais les plateformes cachées apparaissent.
+- Retour en arrière : le lutin revient 3 secondes en arrière, en gardant son cadeau.
+- Monde qui boucle : sortir par un mur fait revenir par celui d'en face, tomber fait retomber du plafond.
+- Lutin miniature : il passe dans les conduits, mais saute moins haut.
+- Tout se fige : presses, lasers et plateformes s'arrêtent.
 
 La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des combinaisons avec les précédents.
 
 ## Structure d'une partie
 
-- 5 niveaux, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
+- 9 niveaux, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
 
   | Niveau | Bug débloqué | Ce qu'il faut faire |
   |---|---|---|
@@ -26,9 +30,13 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 2 Fuite de mémoire | 2 Clipping | réserve fermée, salle suspendue et baies serveur indestructibles (gravité + clipping) |
   | 3 Rennes en double | 3 Rennes dupliqués | gouffre à franchir sur un pont de rennes, puis gravité ou clipping de l'autre côté |
   | 4 Écran noir | 4 Textures perdues | chemins invisibles au-dessus du vide, au sol et au plafond, combinés avec tous les autres bugs |
+  | 5 Désynchronisation | 5 Retour en arrière | cadeaux au fond d'une cave sans sortie : y sauter, prendre un cadeau, revenir 3 s en arrière ; cheminées flottant au-dessus du vide |
+  | 6 Hors limites | 6 Monde qui boucle | sortir par un mur pour revenir par l'autre ; tomber dans le gouffre pour retomber du plafond sur un pilier ; noclip + boucle vers un compartiment fermé |
+  | 7 Mise à l'échelle | 7 Lutin miniature | conduit au ras du sol ; armoire serveur ouverte en hauteur (rennes + miniature, retour en arrière pour ressortir) ; coin fermé (miniature au plafond) |
+  | 8 Interblocage | 8 Tout se fige | couloir de presses, île balayée par un laser, ascenseur : figer le temps au bon moment |
 
-- Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 4) ; un panneau à droite montre lesquels sont actifs.
-- Tomber dans un trou ramène au départ du niveau. Chrono écoulé : on recommence le niveau.
+- Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 8) ; un panneau à droite montre lesquels sont actifs.
+- Tomber dans un trou ou toucher un piège (presse, laser) ramène au départ du niveau. Chrono écoulé : on recommence le niveau.
 - La jauge de stabilité suit la progression sur l'ensemble des niveaux.
 - Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide), menu pause, paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS).
 - Boss final : un écran bleu de Noël. Pour gagner, il faut provoquer volontairement le pire bug possible.
@@ -59,7 +67,7 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Caméra | Souris |
 | Sauter | Espace |
 | Ramasser / livrer un cadeau | E |
-| Activer / couper un bug débloqué | 1, 2, 3, 4 |
+| Activer / couper un bug débloqué | 1 à 8 |
 | Recommencer le niveau | R |
 | Pause | Échap ou P |
 | Plein écran | F11 |
