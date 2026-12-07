@@ -28,6 +28,10 @@ constexpr float kShakeDecay = 1.8f;           // par seconde
 constexpr float kShakeAmplitude = 0.45f;      // m au maximum
 constexpr int kSnowFlakes = 260;
 constexpr float kPopupDuration = 1.3f;
+constexpr float kHitStop = 0.07f;             // s de pause a chaque livraison
+constexpr float kCompleteDelay = 1.1f;        // s de crash anime avant l'ecran bleu
+constexpr float kTrailSeconds = 3.6f;
+constexpr float kTensionTime = 10.f;          // s restantes : le chrono s'affole
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
@@ -129,11 +133,15 @@ void Game::startLevel(int index)
     particles().setSnow(toV(world.boundsMin), toV(world.boundsMax), kSnowFlakes);
     shake = flash = glitchTime = popupTime = 0.f;
     camTargetY = world.player.pos.y + kCamTargetHeight;
+    spawnFx();
     bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
     bannerText = levelInfo(index).intro;
     bannerTime = kIntroBannerDuration;
     camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
     camUp = 1.f;
+    camRoll = 0.f;
+    hitStop = completeDelay = playTime = 0.f;
+    trail.clear();
     camera.position = { world.player.pos.x - kCamDistance, world.player.pos.y + 4.f, world.player.pos.z };
     if (index > settings().maxLevelReached) {
         settings().maxLevelReached = index;
@@ -174,6 +182,7 @@ void Game::toggleGlitch(size_t index)
         g->start(world);
         g->stop(world);
         unstickPlayer(world);
+        rollbackTrailFx();
         glitchFx(from, { 120, 200, 255, 255 }, { 40, 80, 255, 255 });
         glitchFx(toV(world.player.pos), { 120, 200, 255, 255 }, { 255, 255, 255, 255 });
         playSfx(SFX_GLITCH);
@@ -202,8 +211,9 @@ void Game::toggleGlitch(size_t index)
 void Game::updateCamera(float dt)
 {
     // Camera retournee quand la gravite est inversee
-    float targetUp = world.gravity >= 0 ? 1.f : -1.f;
-    camUp += (targetUp - camUp) * (1.f - std::exp(-6.f * dt));
+    float targetRoll = world.gravity >= 0 ? 0.f : PI;
+    camRoll += (targetRoll - camRoll) * (1.f - std::exp(-6.f * dt));
+    camUp = std::cos(camRoll);
     float up = camUp >= 0 ? 1.f : -1.f;
 
     const Settings& st = settings();
@@ -233,8 +243,9 @@ void Game::updateCamera(float dt)
     camera.position.y += (wanted.y - camera.position.y) * k;
     camera.position.z += (wanted.z - camera.position.z) * k;
     camera.target = target;
-    camera.up = { 0.f, camUp, 0.f };
-    if (std::fabs(camUp) < 0.05f) camera.up = { 0.f, 0.05f, 0.f };   // evite un vecteur nul pendant le retournement
+    // Roulis : le haut de la camera tourne autour de l'axe de visee (jamais nul)
+    float sr = std::sin(camRoll);
+    camera.up = { -std::cos(camYaw) * sr, camUp, std::sin(camYaw) * sr };
 
     // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2
     shake = std::max(0.f, shake - kShakeDecay * dt);
@@ -246,6 +257,31 @@ void Game::updateCamera(float dt)
         camera.position = { camera.position.x + off.x, camera.position.y + off.y, camera.position.z + off.z };
         camera.target = { camera.target.x + off.x * 0.5f, camera.target.y + off.y * 0.5f, camera.target.z + off.z * 0.5f };
     }
+}
+
+void Game::spawnFx()
+{
+    // Le lutin se materialise : eclat de pixels lumineux
+    Burst fx;
+    fx.count = 40; fx.color = { 120, 255, 200, 255 }; fx.color2 = WHITE;
+    fx.speed = 3.f; fx.size = 0.1f; fx.life = 0.55f; fx.gravity = -2.f; fx.drag = 3.f; fx.glow = true;
+    fx.jitter = 0.6f;
+    particles().burst(toV(world.player.pos), fx);
+}
+
+void Game::rollbackTrailFx()
+{
+    // Fantomes bleus le long du chemin parcouru pendant les dernieres secondes
+    Burst ghost;
+    ghost.count = 1; ghost.color = { 90, 170, 255, 200 }; ghost.color2 = { 180, 220, 255, 200 };
+    ghost.speed = 0.3f; ghost.size = 0.35f; ghost.gravity = 0.f; ghost.drag = 2.f; ghost.glow = true;
+    int i = 0;
+    for (const auto& s : trail) {
+        if (i++ % 4) continue;
+        ghost.life = 0.35f + 0.5f * (playTime - s.first) / kTrailSeconds;   // le chemin s'efface du plus recent au plus ancien
+        particles().burst(s.second, ghost);
+    }
+    trail.clear();
 }
 
 void Game::addShake(float amount) { shake = std::min(1.f, shake + amount); }
@@ -317,6 +353,7 @@ void Game::playerFx(const PlayerEvents& ev)
         addShake(0.3f);
         flash = 0.25f;
         flashColor = GOLD;
+        hitStop = kHitStop;
         int left = chimneyCount(world) - chimneysDelivered(world);
         popupText = left > 0 ? TextFormat("Livre !  encore %d", left) : "Toutes les cheminees !";
         popupTime = kPopupDuration;
@@ -336,6 +373,15 @@ void Game::orbitCamera(float dt)
 
 void Game::updatePlaying(float dt)
 {
+    if (completeDelay > 0.f) {
+        // Crash anime de fin de niveau : ralenti, puis ecran bleu
+        completeDelay -= dt;
+        particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
+        updateCamera(dt * 0.35f);
+        glitchTime = 0.3f;
+        if (completeDelay <= 0.f) openMenu(GameState::LevelComplete);
+        return;
+    }
     if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) { openMenu(GameState::Paused); return; }
     if (IsKeyPressed(KEY_R)) { play(level); return; }
 
@@ -347,14 +393,30 @@ void Game::updatePlaying(float dt)
     if (IsKeyPressed(KEY_F5))   // termine le niveau
         for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
     if (IsKeyPressed(KEY_F6)) debugAllBugs = !debugAllBugs;
+    // Micro-pause apres une livraison : le monde s'arrete un instant (les touches restent lues)
+    if (hitStop > 0.f) { hitStop -= dt; return; }
 
     world.timeLeft -= dt;
+    playTime += dt;
     if (bannerTime > 0.f) bannerTime -= dt;
+    Vector3 before = toV(world.player.pos);
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
     updateMovers(world, dt);
     PlayerEvents ev = updatePlayer(world, dt, camYaw, camUp < 0);
     playerFx(ev);
+    // Teleportation par le monde qui boucle : eclat au bord de sortie et au bord d'arrivee
+    Vector3 after = toV(world.player.pos);
+    float jx = after.x - before.x, jy = after.y - before.y, jz = after.z - before.z;
+    if (jx * jx + jy * jy + jz * jz > 9.f) {
+        glitchFx(before, { 255, 200, 0, 255 }, { 255, 80, 0, 255 });
+        glitchFx(after, { 255, 200, 0, 255 }, { 255, 255, 255, 255 });
+    }
+    trail.push_back({ playTime, after });
+    while (!trail.empty() && playTime - trail.front().first > kTrailSeconds) trail.pop_front();
+    // Moins de 10 s : l'ecran gresille de plus en plus
+    if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
+        glitchTime = std::max(glitchTime, 0.08f);
     updateCamera(dt);
     particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
     flash = std::max(0.f, flash - dt * 2.5f);
@@ -364,6 +426,8 @@ void Game::updatePlaying(float dt)
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
         resetPlayerMotion();
+        spawnFx();
+        trail.clear();
         flash = 0.35f;
         flashColor = BLACK;
         playSfx(SFX_CRASH);
@@ -374,6 +438,8 @@ void Game::updatePlaying(float dt)
         deathFx(toV(world.player.pos));
         respawnPlayer(world);
         resetPlayerMotion();
+        spawnFx();
+        trail.clear();
         playSfx(SFX_CRASH);
         bannerTitle = "KERNEL PANIC";
         bannerText = "Ecrase par un piege : retour au depart";
@@ -394,7 +460,11 @@ void Game::updatePlaying(float dt)
             settings().maxLevelReached = level + 1;   // le niveau suivant est debloque
             saveSettings();
         }
-        openMenu(GameState::LevelComplete);
+        hitStop = 0.f;
+        completeDelay = kCompleteDelay;
+        flash = 0.5f;
+        flashColor = WHITE;
+        addShake(0.5f);
     } else if (world.timeLeft <= 0.f) {
         world.timeLeft = 0.f;
         stopAllGlitches();
@@ -714,17 +784,42 @@ void Game::drawPlayingHud(bool banner)
 void Game::drawScreenFx()
 {
     int w = GetScreenWidth(), h = GetScreenHeight();
+    bool playing = state == GameState::Playing;
+    // THREAD_DEADLOCK : image teintee de bleu, bords assombris
+    if (world.frozen && playing) {
+        DrawRectangle(0, 0, w, h, { 60, 110, 200, 40 });
+        Color edge = { 10, 20, 60, 170 }, none = { 10, 20, 60, 0 };
+        int b = h / 5;
+        DrawRectangleGradientV(0, 0, w, b, edge, none);
+        DrawRectangleGradientV(0, h - b, w, b, none, edge);
+        DrawRectangleGradientH(0, 0, b, h, edge, none);
+        DrawRectangleGradientH(w - b, 0, b, h, none, edge);
+    }
     // Bandes de glitch : tranches decalees et colorees, quelques frames
+    float crash = playing && completeDelay > 0.f ? 1.f - completeDelay / kCompleteDelay : 0.f;   // 0 -> 1
     if (glitchTime > 0.f) {
         float k = glitchTime / 0.3f;
-        for (int i = 0; i < 7; ++i) {
+        int bars = 7 + (int)(40 * crash);
+        for (int i = 0; i < bars; ++i) {
             int y = GetRandomValue(0, h), bh = GetRandomValue(2, 18);
             int off = GetRandomValue(-60, 60);
             Color c = (i % 2) ? Color{ 0, 255, 255, (unsigned char)(70 * k) } : Color{ 255, 0, 255, (unsigned char)(70 * k) };
             DrawRectangle(off, y, w, bh, c);
         }
     }
+    // Fin de niveau : l'ecran bleu monte par-dessus le crash
+    if (crash > 0.5f) DrawRectangle(0, 0, w, h, ColorAlpha({ 0, 0, 120, 255 }, (crash - 0.5f) * 2.f));
     if (flash > 0.f) DrawRectangle(0, 0, w, h, ColorAlpha(flashColor, std::min(0.6f, flash)));
+    // Chrono sous tension
+    if (playing && completeDelay <= 0.f && world.timeLeft < kTensionTime) {
+        float t = (float)GetTime();
+        float beat = std::fmod(world.timeLeft, 1.f);   // 1 -> 0 a chaque seconde
+        int size = (int)(64 + 30 * beat * beat);
+        const char* txt = TextFormat("%d", (int)std::ceil(world.timeLeft));
+        int x = (w - kPanelWidth - MeasureText(txt, size)) / 2 + (int)(std::sin(t * 50.f) * 2.f);
+        DrawText(txt, x + 4, 24 + 4, size, { 0, 0, 0, 140 });
+        DrawText(txt, x, 24, size, { 255, (unsigned char)(60 + 120 * (1.f - beat)), 50, 255 });
+    }
     // "+1" de livraison : monte et s'efface
     if (popupTime > 0.f && state == GameState::Playing) {
         float t = 1.f - popupTime / kPopupDuration;   // 0 -> 1

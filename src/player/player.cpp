@@ -43,6 +43,10 @@ float animTime = 0.f;   // temps passe dans l'animation courante
 float coyote = 0.f, jumpBuffer = 0.f, stepTimer = 0.f;
 bool jumpHeld = false;  // Espace encore tenu depuis le saut
 float squash = 0.f, squashVel = 0.f;   // > 0 etire, < 0 ecrase (ressort)
+float shownHeight = 0.f;   // taille affichee : suit la vraie taille en douceur (SCALE_NOT_FOUND)
+float appear = 1.f;        // 0 -> 1 : le lutin se materialise (debut de niveau, reapparition)
+constexpr float kAppearTime = 0.45f;
+constexpr float kResizeSpeed = 14.f;
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -187,6 +191,7 @@ void resetPlayerMotion()
     coyote = jumpBuffer = stepTimer = 0.f;
     jumpHeld = false;
     squash = squashVel = 0.f;
+    appear = 0.f;
 }
 
 PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
@@ -269,6 +274,9 @@ PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     // Ressort d'ecrasement / etirement du sprite
     squashVel += (-220.f * squash - 16.f * squashVel) * dt;
     squash += squashVel * dt;
+    appear = std::fmin(1.f, appear + dt / kAppearTime);
+    if (shownHeight <= 0.f) shownHeight = p.size.y;
+    shownHeight += (p.size.y - shownHeight) * (1.f - std::exp(-kResizeSpeed * dt));
 
     if (IsKeyPressed(KEY_E)) interact(w, ev);
     return ev;
@@ -284,11 +292,45 @@ void unloadPlayer()
     for (SpriteSheet& sh : sheets) unloadSpriteSheet(sh);
 }
 
+namespace {
+// Ombre ronde sur la surface visible la plus proche, du cote de la gravite
+void drawShadow(const World& w)
+{
+    const Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    float feet = p.pos.y - up * p.size.y / 2;
+    float best = 1e9f, surface = 0.f;
+    for (const Entity& e : w.entities) {
+        if (!e.solid || (!e.visible && w.texturesVisible)) continue;   // ne trahit pas les plateformes cachees
+        if (std::fabs(p.pos.x - e.pos.x) * 2 > e.size.x || std::fabs(p.pos.z - e.pos.z) * 2 > e.size.z) continue;
+        float top = e.pos.y + up * e.size.y / 2;
+        float dist = (feet - top) * up;
+        if (dist < -0.05f || dist > 25.f || dist >= best) continue;
+        best = dist;
+        surface = top;
+    }
+    if (best > 25.f) return;
+    float r = p.size.x * 0.75f / (1.f + best * 0.15f);
+    unsigned char a = (unsigned char)(150.f / (1.f + best * 0.25f));
+    Vector3 at = { p.pos.x, surface + up * 0.02f, p.pos.z };
+    DrawCylinder(at, r, r, 0.01f, 20, { 0, 0, 0, a });
+    DrawCylinder(at, r * 0.6f, r * 0.6f, 0.012f, 20, { 0, 0, 0, (unsigned char)(a / 2) });
+}
+
+float easeOutBack(float t)
+{
+    const float c = 1.7f;
+    float u = t - 1.f;
+    return 1.f + (c + 1.f) * u * u * u + c * u * u;
+}
+}
+
 void drawPlayer(const World& w, const Camera3D& cam)
 {
     const Entity& p = w.player;
     Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
     float up = w.gravity >= 0 ? 1.f : -1.f;
+    drawShadow(w);
 
     if (!w.texturesVisible) {
         // Glitch textures : plus de sprite, juste la boite de collision
@@ -315,13 +357,22 @@ void drawPlayer(const World& w, const Camera3D& cam)
             col = spriteAnimFrame(kRunAnim, animTime);
         }
         Vector3 feet = { c.x, c.y - up * p.size.y / 2, c.z };
-        // Ecrasement / etirement autour des pieds (le volume reste a peu pres constant)
-        float sy = 1.f + squash, sxz = 1.f - squash * 0.6f;
+        // Ecrasement / etirement autour des pieds (le volume reste a peu pres constant),
+        // materialisation (petit rebond) et taille qui suit SCALE_NOT_FOUND en douceur
+        float grow = easeOutBack(appear);
+        float sy = (1.f + squash) * grow, sxz = (1.f - squash * 0.6f) * (appear < 1.f ? 2.f - grow : 1.f);
+        Color tint = WHITE;
+        if (w.noclip) {
+            // COLLISION_NOT_FOUND : lutin fantome qui gresille
+            tint = { 140, 255, 255, 255 };
+            if (GetRandomValue(0, 99) < 8) feet.x += GetRandomValue(-10, 10) / 100.f;
+        }
+        bool hidden = (w.noclip && GetRandomValue(0, 99) < 6) || (appear < 1.f && GetRandomValue(0, 99) < 25);
         rlPushMatrix();
         rlTranslatef(feet.x, feet.y, feet.z);
         rlScalef(sxz, sy, sxz);
         rlTranslatef(-feet.x, -feet.y, -feet.z);
-        drawSpriteBillboard(cam, sheets[dir], col, row, feet, p.size.y, { 0.f, up, 0.f });
+        if (!hidden) drawSpriteBillboard(cam, sheets[dir], col, row, feet, shownHeight, { 0.f, up, 0.f }, tint);
         rlPopMatrix();
     }
 

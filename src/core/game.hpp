@@ -3,6 +3,7 @@
 #include "core/menu.hpp"
 #include "player/player.hpp"
 #include "raylib.h"
+#include <deque>
 #include <string>
 
 enum class GameState {
@@ -48,6 +49,8 @@ private:
     void deathFx(Vector3 at);
     void addShake(float amount);
     void drawScreenFx();
+    void spawnFx();
+    void rollbackTrailFx();
 
     World world;
     GameState state = GameState::MainMenu;
@@ -70,6 +73,12 @@ private:
     float camPitch = 0.35f;
     float camUp = 1.f;   // 1 normal, -1 retourne (gravite inversee), interpole
     float camTargetY = 0.f;   // hauteur visee, lissee (sauts moins secs)
+    float camRoll = 0.f;      // 0 normal, pi retourne : la camera roule pendant le retournement
+
+    float hitStop = 0.f;          // micro-pause apres une livraison
+    float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
+    float playTime = 0.f;
+    std::deque<std::pair<float, Vector3>> trail;   // positions recentes (trainee du retour en arriere)
 
     float shake = 0.f;        // 0 a 1, decroit ; secousse = shake^2
     float flash = 0.f;        // flash plein ecran (0 a 1)
