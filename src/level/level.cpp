@@ -20,6 +20,35 @@ constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
 constexpr int kCoughModel = -4;   // distinct du foyer (-1), de l'ecran (-2) et des vitres (-3) de la finale
 constexpr float kCoughPeriod = 4.f, kCoughLength = 0.12f;
 
+// --- Eclairage du monde (shader, voir drawLevel) : lumiere de base, lumieres ponctuelles, brouillard de
+// profondeur, assombrissement sous le sol. Geometrie seulement : sprites et effets additifs inchanges,
+// fil de fer (TEXTURE_NOT_FOUND) jamais eclaire. Shader refuse par le pilote : rendu sans eclairage.
+constexpr bool kLighting = true;
+constexpr int kMaxLights = 8;                                  // taille des tableaux du shader
+const Vector3 kAmbient = { 0.76f, 0.72f, 0.72f };             // lumiere de base
+constexpr float kLightWrap = 0.2f;          // part d'une lumiere recue par une face qui ne la regarde pas
+constexpr float kFogNear = 6.f;             // m au-dela de la cible de la camera : debut du brouillard
+constexpr float kFogFar = 26.f;             // m au-dela : brouillard au maximum
+constexpr float kFogMax = 0.4f;
+const Vector3 kFogColor = { 0.12f, 0.07f, 0.09f };            // penombre chaude
+constexpr float kDepthDark = 12.f;          // m sous le sol le plus bas pour arriver au noir (gouffres)
+// Lumieres ponctuelles : couleur ajoutee (0..1 par canal), rayon d'action (m)
+const Vector3 kElfLight = { 0.46f, 0.40f, 0.29f };            // le lutin eclaire la zone de jeu
+constexpr float kElfRadius = 7.f, kElfLightHeight = 1.4f;    // m au-dessus de son centre
+const Vector3 kHearthLight = { 0.85f, 0.42f, 0.12f };         // foyer qui scintille
+constexpr float kHearthRadius = 8.f;
+const Vector3 kHazardLight = { 0.62f, 0.08f, 0.05f };         // pieges : rouge qui pulse
+const Vector3 kHazardFrozenLight = { 0.12f, 0.3f, 0.62f };    // fige : bleu fixe
+constexpr float kHazardRadius = 4.f;
+const Vector3 kTargetLight = { 0.55f, 0.22f, 0.08f };         // cheminee a livrer, cadeau en main
+constexpr float kTargetRadius = 3.f;
+const Vector3 kDeliveredLight = { 0.1f, 0.32f, 0.12f };       // cheminee livree
+constexpr float kDeliveredRadius = 2.5f;
+const Vector3 kGiftLight = { 0.42f, 0.31f, 0.1f };            // cadeaux : lueur doree au sol
+constexpr float kGiftRadius = 2.4f;
+const Vector3 kScreenLight = { 0.1f, 0.3f, 0.8f };            // finale : l'ecran bleu eclaire la salle
+constexpr float kScreenRadius = 10.f;
+
 // --- Etat du niveau courant ---
 int current = 0;
 Vec3 spawn{};
@@ -1133,6 +1162,105 @@ bool nearCutFace(Vector3 p)
 }
 
 namespace {
+// --- Shader d'eclairage du monde (reglages en haut du fichier) ---
+// Sommets du lot rlgl deja en coordonnees monde (rlPushMatrix est applique cote CPU) : fragPos = position.
+const char* kWorldVs = R"(#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+uniform mat4 mvp;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+out vec3 fragPos;
+void main()
+{
+    fragTexCoord = vertexTexCoord;
+    fragColor = vertexColor;
+    fragPos = vertexPosition;
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+)";
+
+// Normale de la face tiree des derivees ecran (tournee vers la camera, juste aussi sans culling) ;
+// lignes (derivee nulle en travers) : eclairees de face
+const char* kWorldFs = R"(#version 330
+in vec2 fragTexCoord;
+in vec4 fragColor;
+in vec3 fragPos;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 camPos;
+uniform vec3 ambient;
+uniform float wrap;
+uniform int lightCount;
+uniform vec4 lightPos[8];
+uniform vec3 lightCol[8];
+uniform vec3 fogColor;
+uniform vec3 fog;
+uniform vec2 ground;
+out vec4 finalColor;
+void main()
+{
+    vec4 c = texture(texture0, fragTexCoord) * colDiffuse * fragColor;
+    vec3 cr = cross(dFdx(fragPos), dFdy(fragPos));
+    float n2 = dot(cr, cr);
+    vec3 n = n2 > 1e-14 ? cr * inversesqrt(n2) : vec3(0.0);
+    vec3 light = ambient;
+    for (int i = 0; i < lightCount; ++i) {
+        vec3 d = lightPos[i].xyz - fragPos;
+        float d2 = dot(d, d), r = lightPos[i].w;
+        float k = clamp(1.0 - d2 / (r * r), 0.0, 1.0);
+        float facing = n2 > 1e-14 ? wrap + (1.0 - wrap) * max(dot(n, d) * inversesqrt(max(d2, 1e-4)), 0.0) : 1.0;
+        light += lightCol[i] * (k * k * facing);
+    }
+    vec3 rgb = c.rgb * light;
+    rgb *= clamp(1.0 + (fragPos.y - ground.x) / ground.y, 0.0, 1.0);
+    float f = clamp((distance(fragPos, camPos) - fog.x) / (fog.y - fog.x), 0.0, 1.0) * fog.z;
+    finalColor = vec4(mix(rgb, fogColor, f), c.a);
+}
+)";
+
+Shader worldShader{};
+bool worldShaderOk = false;      // faux : pilote qui refuse le shader, rendu sans eclairage
+struct WorldLocs { int camPos, ambient, wrap, lightCount, lightPos, lightCol, fogColor, fog, ground; } locs{};
+bool litFrame = false;   // eclairage actif pour cette image (shader charge, textures visibles)
+bool litOn = false;      // shader du monde en cours
+
+// Geometrie eclairee (on) ou effet dessine tel quel (off). Les sprites (drawQuad) coupent le shader :
+// jamais de sprite entre setLit(true) et setLit(false).
+void setLit(bool on)
+{
+    on = on && litFrame;
+    if (on == litOn) return;
+    litOn = on;
+    if (on) BeginShaderMode(worldShader);
+    else EndShaderMode();
+}
+
+void loadWorldShader()
+{
+    worldShader = LoadShaderFromMemory(kWorldVs, kWorldFs);
+    worldShaderOk = kLighting && worldShader.id != 0 && worldShader.id != rlGetShaderIdDefault();
+    if (!worldShaderOk) {
+        TraceLog(LOG_WARNING, "LEVEL: shader d'eclairage indisponible, rendu sans eclairage");
+        return;
+    }
+    const Shader& s = worldShader;
+    locs = { GetShaderLocation(s, "camPos"), GetShaderLocation(s, "ambient"), GetShaderLocation(s, "wrap"),
+             GetShaderLocation(s, "lightCount"), GetShaderLocation(s, "lightPos"), GetShaderLocation(s, "lightCol"),
+             GetShaderLocation(s, "fogColor"), GetShaderLocation(s, "fog"), GetShaderLocation(s, "ground") };
+    SetShaderValue(s, locs.ambient, &kAmbient, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s, locs.wrap, &kLightWrap, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(s, locs.fogColor, &kFogColor, SHADER_UNIFORM_VEC3);
+}
+
+void unloadWorldShader()
+{
+    if (worldShader.id != 0) UnloadShader(worldShader);   // ne libere jamais le shader par defaut
+    worldShader = {};
+    worldShaderOk = false;
+}
+
 Color colorOf(Kind k)
 {
     switch (k) {
@@ -1531,8 +1659,8 @@ bool isCeiling(const Entity& e)
 
 // --- Lueurs : texture radiale en additif, sans ecriture de profondeur ---
 Texture2D glowTex{};
-struct Bulb { Vector3 pos; Color color; };
-std::vector<Bulb> bulbs;   // ampoules dessinees par drawCeiling, leurs halos viennent apres
+struct Bulb { Vector3 pos; Color lit, color; };   // lit : ampoule, color : son halo
+std::vector<Bulb> bulbs;   // ampoules posees par drawCeiling, dessinees hors eclairage (drawBulbs), halos apres
 constexpr float kBulbGlow = 0.6f;          // m, halo d'une ampoule
 constexpr float kHearthGlow = 2.5f;        // m, halo du foyer
 constexpr float kHearthPool = 3.f;         // m, rayon de la flaque de lumiere au sol devant le foyer
@@ -1620,10 +1748,15 @@ void drawCeiling(const Entity& e, float t)
                 float tw = 0.55f + 0.45f * std::sin(t * 3.f + hash01(seed) * 6.28f);
                 Color c = kBulbColors[(i + r + (int)b) % 4];
                 Color lit = { (unsigned char)(c.r * tw), (unsigned char)(c.g * tw), (unsigned char)(c.b * tw), 255 };
-                DrawSphereEx({ q.x, q.y - kBulbRadius, q.z }, kBulbRadius, 5, 6, lit);
-                bulbs.push_back({ { q.x, q.y - kBulbRadius, q.z }, ColorAlpha(c, 0.6f * tw) });
+                bulbs.push_back({ { q.x, q.y - kBulbRadius, q.z }, lit, ColorAlpha(c, 0.6f * tw) });
             }
         }
+}
+
+// Ampoules : elles brillent, l'eclairage du monde ne les assombrit pas
+void drawBulbs()
+{
+    for (const Bulb& b : bulbs) DrawSphereEx(b.pos, kBulbRadius, 5, 6, b.lit);
 }
 
 // Charpente a deux pentes (faitage selon x) au-dessus de la piece, pignons, tuiles et neige
@@ -1708,6 +1841,7 @@ void drawRoof()
 void drawHouse(const World& w, float t)
 {
     bulbs.clear();
+    setLit(true);
     rlDisableBackfaceCulling();
     for (const Entity& e : w.entities)
         if (isCeiling(e)) drawCeiling(e, t);
@@ -1715,6 +1849,8 @@ void drawHouse(const World& w, float t)
     rlSetTexture(0);
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
+    setLit(false);
+    drawBulbs();
 }
 
 void drawDecor(const Camera3D& camera, float t)
@@ -2028,6 +2164,7 @@ void drawVoid(const World& w, const Camera3D& camera, bool wire)
     const Vector3 cam = camera.position;
     const Vec3 pl = w.player.pos;
     if (!wire) {
+        setLit(true);   // parois : assombries avec la profondeur ; la grille et les donnees brillent
         rlDisableBackfaceCulling();
         const Color hi = gray(kVoidTopShade), lo = BLACK;
         const Color cs[4] = { hi, hi, lo, lo };
@@ -2051,6 +2188,7 @@ void drawVoid(const World& w, const Camera3D& camera, bool wire)
         rlSetTexture(0);
         rlDrawRenderBatchActive();
         rlEnableBackfaceCulling();
+        setLit(false);
     }
     // Grille du fond qui pulse, lignes en z qui defilent
     const Color grid = ColorAlpha(kVoidGrid, 0.55f + 0.3f * std::sin(clock * 2.5f));
@@ -2216,6 +2354,7 @@ void drawChevron(Vector3 c, Vector3 d, Vector3 side, float s, float w, Color col
 // chevrons dans le sens du mouvement du moment
 void drawMovingPlatform(const Entity& e, float t, bool frozen)
 {
+    setLit(true);
     drawTexturedBox(e, whiteTexture(), 1.f, 1.f, kPlatformSteel);
     const float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     const float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
@@ -2227,6 +2366,7 @@ void drawMovingPlatform(const Entity& e, float t, bool frozen)
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
     DrawCubeWires({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kSteelEdge);
+    setLit(false);   // feux et chevrons : ils brillent
 
     bool lit = std::fmod(t * 2.f, 1.f) < 0.5f;
     Color lamp = frozen ? kFrozenGlow : lit ? Color{ 255, 170, 40, 255 } : Color{ 90, 55, 15, 255 };
@@ -2256,6 +2396,77 @@ void drawMovingPlatform(const Entity& e, float t, bool frozen)
     EndBlendMode();
     rlEnableDepthMask();
 }
+
+float distance3(Vector3 a, Vector3 b)
+{
+    float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Lumieres de l'image : lutin, foyer et ecran de la finale d'abord, puis pieges, cheminees et cadeaux
+// les plus proches du lutin (kMaxLights au plus). Envoie aussi camera, brouillard et sol de reference.
+// allDelivered : finale en phase 2 (l'ecran vacille).
+void updateLights(const World& w, const Camera3D& camera, float t, bool allDelivered)
+{
+    struct Light { Vector3 pos; float radius; Vector3 col; float key; bool gift = false; };   // key : priorite
+    std::vector<Light> lights;
+    const Vector3 pl = { w.player.pos.x, w.player.pos.y, w.player.pos.z };
+    auto key = [&](Vector3 p) { return distance3(p, pl); };
+    auto scaled = [](Vector3 c, float k) { return Vector3{ c.x * k, c.y * k, c.z * k }; };
+
+    const float up = w.gravity >= 0.f ? 1.f : -1.f;   // gravite inversee : la lumiere reste au-dessus de sa tete
+    lights.push_back({ { pl.x, pl.y + up * kElfLightHeight, pl.z }, kElfRadius, kElfLight, -3.f });
+    if (hasHearth) {
+        const Vector3& f = fireplaceFeet;
+        float flicker = 0.85f + 0.1f * std::sin(t * 7.f) + 0.05f * std::sin(t * 17.f + 1.f);
+        Vector3 fire = { f.x, f.y + kFireplaceHeight * (kFireBottom + kFireHeight * 0.4f), f.z + 0.8f };
+        lights.push_back({ fire, kHearthRadius, scaled(kHearthLight, flicker), -2.f });
+    }
+    float ground = 0.f;   // sol le plus bas (cave du niveau 5) : rien n'y est assombri
+    for (const Entity& e : w.entities) {
+        Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
+        if (e.visible && e.period <= 0.f && isWalkableFloor(e)) ground = std::fmin(ground, e.pos.y + e.size.y / 2);
+        if (e.model == kScreenModel) {   // finale : lumiere bleue devant l'ecran (vers -x), violette en phase 2
+            float k = allDelivered ? 0.7f + 0.3f * std::sin(t * 2.f * PI * 1.5f) : 1.f;
+            Vector3 c = allDelivered ? Vector3{ 0.3f, 0.12f, 0.5f } : kScreenLight;
+            lights.push_back({ { e.pos.x - e.size.x / 2 - 2.5f, e.pos.y, e.pos.z }, kScreenRadius, scaled(c, k), -1.f });
+        } else if (e.kind == Kind::Hazard) {
+            // Presse : sur la zone d'ecrasement (position de repos) ; laser : bas du plan, a hauteur du lutin
+            float low = e.travel.y != 0.f ? e.origin.y - e.size.y / 2 + 0.3f : e.pos.y - e.size.y / 2 + 1.f;
+            Vector3 at = { p.x, std::fmin(low, p.y), p.z };
+            Vector3 c = w.frozen ? kHazardFrozenLight : scaled(kHazardLight, 0.75f + 0.25f * std::sin(t * 6.f + p.x));
+            lights.push_back({ at, kHazardRadius, c, key(at) });
+        } else if (e.kind == Kind::Chimney && e.visible) {
+            if (e.used) lights.push_back({ p, kDeliveredRadius, kDeliveredLight, key(p) });
+            else if (w.carryingGift)
+                lights.push_back({ p, kTargetRadius, scaled(kTargetLight, 0.75f + 0.25f * std::sin(t * 4.f)), key(p) });
+        } else if (e.kind == Kind::Gift && e.visible) {
+            Vector3 c = { p.x, p.y - e.size.y / 2 + giftBob(e, t) + kGiftSpriteHeight / 2, p.z };
+            bool merged = false;   // pile de cadeaux : une seule lumiere
+            for (const Light& l : lights) merged = merged || (l.gift && distance3(l.pos, c) < 1.2f);
+            if (!merged) lights.push_back({ c, kGiftRadius, kGiftLight, key(c), true });
+        }
+    }
+    std::stable_sort(lights.begin(), lights.end(), [](const Light& a, const Light& b) { return a.key < b.key; });
+
+    float pos[kMaxLights * 4] = {}, col[kMaxLights * 3] = {};
+    const int n = (int)std::min(lights.size(), (size_t)kMaxLights);
+    for (int i = 0; i < n; ++i) {
+        const Light& l = lights[i];
+        pos[i * 4] = l.pos.x; pos[i * 4 + 1] = l.pos.y; pos[i * 4 + 2] = l.pos.z; pos[i * 4 + 3] = l.radius;
+        col[i * 3] = l.col.x; col[i * 3 + 1] = l.col.y; col[i * 3 + 2] = l.col.z;
+    }
+    const float focus = distance3(camera.position, camera.target);   // brouillard au-dela de la cible
+    const Vector3 fog = { focus + kFogNear, focus + kFogFar, kFogMax };
+    const Vector2 depth = { ground, kDepthDark };
+    const Shader& s = worldShader;
+    SetShaderValue(s, locs.camPos, &camera.position, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s, locs.lightCount, &n, SHADER_UNIFORM_INT);
+    SetShaderValueV(s, locs.lightPos, pos, SHADER_UNIFORM_VEC4, n);
+    SetShaderValueV(s, locs.lightCol, col, SHADER_UNIFORM_VEC3, n);
+    SetShaderValue(s, locs.fog, &fog, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s, locs.ground, &depth, SHADER_UNIFORM_VEC2);
+}
 }
 
 void loadLevel()
@@ -2277,6 +2488,7 @@ void loadLevel()
     brick = makeBrick();
     shingles = makeShingles();
     screenTex = makeScreen();
+    loadWorldShader();
 }
 
 void unloadLevel()
@@ -2303,6 +2515,7 @@ void unloadLevel()
     wood = {};
     brick = {};
     shingles = {};
+    unloadWorldShader();
 }
 
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
@@ -2316,9 +2529,22 @@ void drawLevel(const World& w, const Camera3D& camera)
     std::vector<Vector3> usedChimneys;
     const float t = (float)GetTime();
     updateCutAway(camera.position, w.player.pos);
-    std::vector<const Entity*> glass;
+    std::vector<const Entity*> glass, sprites, lasers;
     const int chimneys = chimneyCount(w);
     const bool allDelivered = chimneys > 0 && chimneysDelivered(w) == chimneys;   // finale : phase 2
+    // Eclairage par shader : geometrie seulement, jamais en fil de fer (TEXTURE_NOT_FOUND reste tres lisible)
+    litFrame = worldShaderOk && w.texturesVisible;
+    if (litFrame) updateLights(w, camera, t, allDelivered);
+    // Piege fige : il tremble, comme s'il forcait pour repartir
+    auto shaken = [&](const Entity& e) {
+        Entity shown = e;
+        if (w.frozen) {
+            float ph = t * 47.f + e.pos.x;
+            shown.pos.x += std::sin(ph) * 0.025f;
+            shown.pos.z += std::cos(ph * 1.3f) * 0.025f;
+        }
+        return shown;
+    };
     for (const Entity& e : w.entities) {
         if (cutAway(w, e)) continue;   // vue en coupe : mur exterieur entre la camera et la piece
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
@@ -2334,43 +2560,28 @@ void drawLevel(const World& w, const Camera3D& camera)
             continue;
         }
         if (!e.visible) continue;
-        if (e.kind == Kind::Gift) {
-            // Cadeau qui flotte doucement (chacun a son rythme) et respire un peu
-            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + giftBob(e, t), p.z });
-            continue;
-        }
-        if (e.kind == Kind::Chimney) {
-            // Sprite pose sur sa base, ou la tete en bas si la cheminee pend du plafond ; vert une fois livree
-            float side = isCeilingMounted(e) ? -1.f : 1.f;
-            Vector3 base = { p.x, p.y - side * (e.size.y / 2), p.z };
-            drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f },
-                                e.used ? kDeliveredTint : WHITE);
-            if (e.used && side > 0.f) usedChimneys.push_back({ p.x, p.y + e.size.y / 2, p.z });   // fumee apres le decor
-            continue;
-        }
+        // Sprites apres la geometrie eclairee (drawQuad coupe le shader)
+        if (e.kind == Kind::Gift || e.kind == Kind::Chimney) { sprites.push_back(&e); continue; }
         if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
-        if (e.model == kScreenModel) { drawScreen(e, (float)GetTime(), allDelivered); continue; }   // finale
+        if (e.model == kScreenModel) { setLit(false); drawScreen(e, t, allDelivered); continue; }   // finale : il brille
         if (e.model == kGlassModel) { glass.push_back(&e); continue; }               // dessinees a la fin
+        setLit(true);   // geometrie
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         if (e.kind == Kind::Hazard) {
-            // Piege fige : il tremble, comme s'il forcait pour repartir
-            Entity shown = e;
-            if (w.frozen) {
-                float ph = t * 47.f + e.pos.x;
-                shown.pos.x += std::sin(ph) * 0.025f;
-                shown.pos.z += std::cos(ph * 1.3f) * 0.025f;
-            }
-            if (e.travel.y != 0.f) drawPress(shown, t, w.frozen);   // presse, broyeur : monte et retombe
-            else drawLaser(shown, t, w.frozen);                     // laser qui balaie
+            if (e.travel.y != 0.f) drawPress(shaken(e), t, w.frozen);   // presse, broyeur : monte et retombe
+            else lasers.push_back(&e);                                  // laser qui balaie : effet lumineux, apres
             continue;
         }
         if (e.kind == Kind::Wall) {
             if (e.model == kCoughModel && serverCoughs(w, t)) {   // niveau 0 : le serveur tousse deja
+                setLit(false);
                 DrawCubeWires(p, e.size.x, e.size.y, e.size.z, LIME);
                 continue;
             }
             if (w.noclip) {
-                // COLLISION_NOT_FOUND : bois fantome cyan, aretes qui pulsent (la brique reste solide)
+                // COLLISION_NOT_FOUND : bois fantome cyan, aretes qui pulsent (la brique reste solide).
+                // Effet de glitch qui brille : hors eclairage, aussi vif au fond de la piece.
+                setLit(false);
                 drawTexturedBox(e, wood, kWoodTile, 1.f, kNoclipWood);
                 // Lueur ajoutee par-dessus le bois : memes sommets que le bois (meme profondeur, pas de
                 // scintillement en vue rasante, contrairement a DrawCube)
@@ -2397,6 +2608,24 @@ void drawLevel(const World& w, const Camera3D& camera)
         DrawCube(p, e.size.x, e.size.y, e.size.z, c);
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }
+    setLit(false);
+
+    for (const Entity* s : sprites) {
+        const Entity& e = *s;
+        Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
+        if (e.kind == Kind::Gift) {
+            // Cadeau qui flotte doucement (chacun a son rythme) et respire un peu
+            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + giftBob(e, t), p.z });
+            continue;
+        }
+        // Cheminee : sprite pose sur sa base, ou la tete en bas si elle pend du plafond ; vert une fois livree
+        float side = isCeilingMounted(e) ? -1.f : 1.f;
+        Vector3 base = { p.x, p.y - side * (e.size.y / 2), p.z };
+        drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f },
+                            e.used ? kDeliveredTint : WHITE);
+        if (e.used && side > 0.f) usedChimneys.push_back({ p.x, p.y + e.size.y / 2, p.z });   // fumee apres le decor
+    }
+    for (const Entity* l : lasers) drawLaser(shaken(*l), t, w.frozen);   // additif : apres ce qu'il traverse
 
     if (!w.texturesVisible) { drawVoid(w, camera, true); return; }   // glitch textures : plus de sprites de decor
     drawGroundShadows(w, t);
