@@ -3,6 +3,7 @@
 #include "level/level.hpp"
 #include "utils/spritesheet.hpp"
 #include "raylib.h"
+#include "rlgl.h"
 #include <cmath>
 
 namespace {
@@ -13,6 +14,12 @@ constexpr float kBaseHeight = 1.2f;    // taille normale du lutin (SCALE_NOT_FOU
 constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
 constexpr float kEps = 0.001f;
+constexpr float kGroundAccel = 70.f;  // m/s^2 : demarrage et arret nets mais pas instantanes
+constexpr float kAirAccel = 30.f;     // controle en l'air plus doux
+constexpr float kCoyoteTime = 0.1f;   // s : on peut encore sauter juste apres avoir quitte un bord
+constexpr float kJumpBuffer = 0.12f;  // s : saut appuye un peu avant d'atterrir, garde en memoire
+constexpr float kJumpCut = 0.45f;     // relacher Espace en montant coupe le saut (saut court)
+constexpr float kStepInterval = 0.22f;// s entre deux nuages de poussiere en courant
 constexpr float kStep = 0.3f;         // petite marche franchie sans sauter (bord d'une plateforme mobile)
 
 // --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
@@ -33,6 +40,9 @@ bool moving = false;
 int carriedGift = 0;    // modele (Entity::model) du cadeau porte
 float facing = 0.f;     // direction du lutin (radians, 0 = +z)
 float animTime = 0.f;   // temps passe dans l'animation courante
+float coyote = 0.f, jumpBuffer = 0.f, stepTimer = 0.f;
+bool jumpHeld = false;  // Espace encore tenu depuis le saut
+float squash = 0.f, squashVel = 0.f;   // > 0 etire, < 0 ecrase (ressort)
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -81,6 +91,8 @@ void moveAxis(World& w, int axis, float delta, bool canStep = false)
         float half = ((axis == 0 ? e.size.x + p.size.x : axis == 1 ? e.size.y + p.size.y : e.size.z + p.size.z)) / 2;
         bool before = *pp < ep;
         *pp = before ? ep - half - kEps : ep + half + kEps;
+        if (axis == 0) p.vel.x = 0;
+        if (axis == 2) p.vel.z = 0;
         if (axis == 1) {
             // Au sol si l'obstacle est du cote de la gravite
             bool obstacleBelow = !before;
@@ -115,11 +127,13 @@ int chimneyInReach(const World& w)
     return -1;
 }
 
-void interact(World& w)
+void interact(World& w, PlayerEvents& ev)
 {
     if (!w.carryingGift) {
         int i = giftInReach(w);
         if (i < 0) return;
+        ev.picked = true;
+        ev.giftPos = w.entities[i].pos;
         carriedGift = w.entities[i].model;
         w.entities.erase(w.entities.begin() + i);
         w.carryingGift = true;
@@ -129,6 +143,8 @@ void interact(World& w)
     int c = chimneyInReach(w);
     if (c >= 0) {
         w.entities[c].used = true;   // une seule livraison par cheminee
+        ev.delivered = true;
+        ev.chimneyPos = w.entities[c].pos;
         w.carryingGift = false;
         playSfx(SFX_DELIVER);
         spawnGiftAtPile(w);
@@ -166,8 +182,16 @@ void unstickPlayer(World& w)
     w.player.pos = start;   // rien trouve : on laisse la physique faire
 }
 
-void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
+void resetPlayerMotion()
 {
+    coyote = jumpBuffer = stepTimer = 0.f;
+    jumpHeld = false;
+    squash = squashVel = 0.f;
+}
+
+PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
+{
+    PlayerEvents ev;
     Entity& p = w.player;
 
     // Entrees : ZQSD sur AZERTY = WASD (touches physiques), ou fleches
@@ -193,26 +217,61 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     animTime += dt;
     // Vitesse et saut proportionnels a la taille du lutin (miniature : petits pas, petits sauts)
     float scale = p.size.y / kBaseHeight;
-    p.vel.x = mx * kSpeed * std::sqrt(scale);
-    p.vel.z = mz * kSpeed * std::sqrt(scale);
+    // Acceleration vers la vitesse voulue (plus douce en l'air)
+    float accel = (grounded ? kGroundAccel : kAirAccel) * std::sqrt(scale) * dt;
+    auto approach = [accel](float v, float target) {
+        return v < target ? std::fmin(v + accel, target) : std::fmax(v - accel, target);
+    };
+    p.vel.x = approach(p.vel.x, mx * kSpeed * std::sqrt(scale));
+    p.vel.z = approach(p.vel.z, mz * kSpeed * std::sqrt(scale));
 
     // Gravite et saut (le saut part toujours a l'oppose de la gravite)
     float up = w.gravity >= 0 ? 1.f : -1.f;
-    if (grounded && IsKeyPressed(KEY_SPACE)) {
+    coyote = grounded ? kCoyoteTime : coyote - dt;
+    jumpBuffer = IsKeyPressed(KEY_SPACE) ? kJumpBuffer : jumpBuffer - dt;
+    if (jumpBuffer > 0.f && coyote > 0.f) {
         p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight * scale);
+        jumpBuffer = coyote = 0.f;
+        jumpHeld = true;
+        squash = 0.22f; squashVel = 0.f;
+        ev.jumped = true;
         playSfx(SFX_JUMP);
+    }
+    if (jumpHeld && (!IsKeyDown(KEY_SPACE) || p.vel.y * up <= 0.f)) {
+        if (p.vel.y * up > 0.f) p.vel.y *= kJumpCut;   // saut court
+        jumpHeld = false;
     }
     p.vel.y -= w.gravity * dt;
     if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
     if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
 
     bool wasGrounded = grounded;
+    float fallSpeed = -p.vel.y * up;
     grounded = false;
     moveAxis(w, 0, p.vel.x * dt, wasGrounded);
     moveAxis(w, 2, p.vel.z * dt, wasGrounded);
     moveAxis(w, 1, p.vel.y * dt);
 
-    if (IsKeyPressed(KEY_E)) interact(w);
+    if (grounded && !wasGrounded && fallSpeed > 2.f) {
+        ev.landed = true;
+        ev.impact = fallSpeed;
+        squash = -std::fmin(0.35f, fallSpeed / 45.f);
+        squashVel = 0.f;
+    }
+    float hspeed = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+    if (grounded && hspeed > 2.f * std::sqrt(scale)) {
+        stepTimer -= dt;
+        if (stepTimer <= 0.f) { ev.footstep = true; stepTimer = kStepInterval; }
+    } else {
+        stepTimer = 0.f;
+    }
+
+    // Ressort d'ecrasement / etirement du sprite
+    squashVel += (-220.f * squash - 16.f * squashVel) * dt;
+    squash += squashVel * dt;
+
+    if (IsKeyPressed(KEY_E)) interact(w, ev);
+    return ev;
 }
 
 void loadPlayer()
@@ -256,11 +315,18 @@ void drawPlayer(const World& w, const Camera3D& cam)
             col = spriteAnimFrame(kRunAnim, animTime);
         }
         Vector3 feet = { c.x, c.y - up * p.size.y / 2, c.z };
+        // Ecrasement / etirement autour des pieds (le volume reste a peu pres constant)
+        float sy = 1.f + squash, sxz = 1.f - squash * 0.6f;
+        rlPushMatrix();
+        rlTranslatef(feet.x, feet.y, feet.z);
+        rlScalef(sxz, sy, sxz);
+        rlTranslatef(-feet.x, -feet.y, -feet.z);
         drawSpriteBillboard(cam, sheets[dir], col, row, feet, p.size.y, { 0.f, up, 0.f });
+        rlPopMatrix();
     }
 
     if (w.carryingGift) {
-        Vector3 head = { c.x, c.y + up * (p.size.y / 2 + 0.35f), c.z };
+        Vector3 head = { c.x, c.y + up * (p.size.y / 2 * (1.f + squash) * 2.f - p.size.y / 2 + 0.35f), c.z };
         if (w.texturesVisible) drawGift(cam, carriedGift, head, { 0.f, up, 0.f });
         else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
     }

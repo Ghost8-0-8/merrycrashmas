@@ -1,6 +1,7 @@
 #pragma once
 #include "core/contract.hpp"
 #include "core/menu.hpp"
+#include "player/player.hpp"
 #include "raylib.h"
 #include <string>
 
@@ -41,6 +42,13 @@ private:
     void drawBanner();
     void drawPlayingHud(bool banner = true);
 
+    // Effets (particules, secousses, flash) : rendent le jeu plus vivant
+    void playerFx(const PlayerEvents& ev);
+    void glitchFx(Vector3 at, Color a, Color b);
+    void deathFx(Vector3 at);
+    void addShake(float amount);
+    void drawScreenFx();
+
     World world;
     GameState state = GameState::MainMenu;
     GameState returnState = GameState::MainMenu;   // ou revenir depuis Parametres / Commandes / Niveaux
@@ -61,4 +69,12 @@ private:
     float camYaw = 0.f;
     float camPitch = 0.35f;
     float camUp = 1.f;   // 1 normal, -1 retourne (gravite inversee), interpole
+    float camTargetY = 0.f;   // hauteur visee, lissee (sauts moins secs)
+
+    float shake = 0.f;        // 0 a 1, decroit ; secousse = shake^2
+    float flash = 0.f;        // flash plein ecran (0 a 1)
+    Color flashColor = WHITE;
+    float glitchTime = 0.f;   // bandes de glitch a l'ecran
+    std::string popupText;    // "+1 cheminee" qui monte et s'efface
+    float popupTime = 0.f;
 };

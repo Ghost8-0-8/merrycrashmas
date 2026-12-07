@@ -1,4 +1,5 @@
 #include "core/game.hpp"
+#include "core/particles.hpp"
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "level/level.hpp"
@@ -20,6 +21,15 @@ constexpr float kCamTargetHeight = 1.f;
 constexpr float kMouseSensitivity = 0.003f;
 constexpr float kCamSmoothing = 10.f;
 constexpr float kCamMargin = 0.3f;            // distance minimale camera / mur
+constexpr float kCamHeightSmoothing = 8.f;    // la camera suit les sauts avec un peu de retard
+
+// --- Effets ---
+constexpr float kShakeDecay = 1.8f;           // par seconde
+constexpr float kShakeAmplitude = 0.45f;      // m au maximum
+constexpr int kSnowFlakes = 260;
+constexpr float kPopupDuration = 1.3f;
+
+Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
 bool insideSolid(const World& w, Vector3 pt)
 {
@@ -114,6 +124,11 @@ void Game::startLevel(int index)
     world = World{};
     world.stability = (float)index / levelCount();
     buildLevel(world, index);
+    resetPlayerMotion();
+    particles().clear();
+    particles().setSnow(toV(world.boundsMin), toV(world.boundsMax), kSnowFlakes);
+    shake = flash = glitchTime = popupTime = 0.f;
+    camTargetY = world.player.pos.y + kCamTargetHeight;
     bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
     bannerText = levelInfo(index).intro;
     bannerTime = kIntroBannerDuration;
@@ -155,9 +170,12 @@ void Game::toggleGlitch(size_t index)
     if ((int)index >= bugsAvailable()) return;   // bug pas encore debloque
     Glitch* g = glitches[index].get();
     if (g->instant()) {
+        Vector3 from = toV(world.player.pos);
         g->start(world);
         g->stop(world);
         unstickPlayer(world);
+        glitchFx(from, { 120, 200, 255, 255 }, { 40, 80, 255, 255 });
+        glitchFx(toV(world.player.pos), { 120, 200, 255, 255 }, { 255, 255, 255, 255 });
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH instant : %s", g->name());
         return;
@@ -166,12 +184,14 @@ void Game::toggleGlitch(size_t index)
     if (it != active.end()) {
         g->stop(world);
         unstickPlayer(world);
+        glitchFx(toV(world.player.pos), { 120, 120, 140, 255 }, { 200, 200, 220, 255 });
         active.erase(it);
         auto& names = world.activeGlitches;
         names.erase(std::find(names.begin(), names.end(), g->name()));
         TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
     } else {
         g->start(world);
+        glitchFx(toV(world.player.pos), { 0, 255, 255, 255 }, { 255, 0, 255, 255 });
         active.push_back(g);
         world.activeGlitches.push_back(g->name());
         playSfx(SFX_GLITCH);
@@ -197,7 +217,10 @@ void Game::updateCamera(float dt)
     float scale = std::clamp(world.player.size.y / 1.2f, 0.3f, 1.f);
     float dist = kCamDistance * std::max(scale, 0.4f);
     const Vec3& p = world.player.pos;
-    Vector3 target = { p.x, p.y + camUp * kCamTargetHeight * scale, p.z };
+    float wantedY = p.y + camUp * kCamTargetHeight * scale;
+    camTargetY += (wantedY - camTargetY) * (1.f - std::exp(-kCamHeightSmoothing * dt));
+    if (std::fabs(wantedY - camTargetY) > 4.f) camTargetY = wantedY;   // teleportation : pas de long travelling
+    Vector3 target = { p.x, camTargetY, p.z };
     float horiz = std::cos(camPitch) * dist;
     Vector3 wanted = {
         target.x - std::sin(camYaw) * horiz,
@@ -212,6 +235,92 @@ void Game::updateCamera(float dt)
     camera.target = target;
     camera.up = { 0.f, camUp, 0.f };
     if (std::fabs(camUp) < 0.05f) camera.up = { 0.f, 0.05f, 0.f };   // evite un vecteur nul pendant le retournement
+
+    // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2
+    shake = std::max(0.f, shake - kShakeDecay * dt);
+    if (shake > 0.f) {
+        float t = (float)GetTime() * 25.f, a = shake * shake * kShakeAmplitude;
+        Vector3 off = { a * (std::sin(t) + 0.5f * std::sin(t * 2.3f + 1.f)) / 1.5f,
+                        a * (std::sin(t * 1.3f + 2.f) + 0.5f * std::sin(t * 3.1f)) / 1.5f,
+                        a * (std::sin(t * 0.9f + 4.f) + 0.5f * std::sin(t * 2.7f + 3.f)) / 1.5f };
+        camera.position = { camera.position.x + off.x, camera.position.y + off.y, camera.position.z + off.z };
+        camera.target = { camera.target.x + off.x * 0.5f, camera.target.y + off.y * 0.5f, camera.target.z + off.z * 0.5f };
+    }
+}
+
+void Game::addShake(float amount) { shake = std::min(1.f, shake + amount); }
+
+void Game::glitchFx(Vector3 at, Color a, Color b)
+{
+    Burst fx;
+    fx.count = 34; fx.color = a; fx.color2 = b;
+    fx.speed = 4.5f; fx.size = 0.13f; fx.life = 0.5f; fx.gravity = 0.f; fx.drag = 3.f;
+    fx.glow = true; fx.jitter = 0.5f;
+    particles().burst(at, fx);
+    glitchTime = 0.3f;
+    addShake(0.25f);
+}
+
+void Game::deathFx(Vector3 at)
+{
+    Burst fx;
+    fx.count = 50; fx.color = { 255, 50, 40, 255 }; fx.color2 = { 255, 180, 40, 255 };
+    fx.speed = 7.f; fx.size = 0.14f; fx.life = 0.9f; fx.gravity = 12.f; fx.jitter = 0.3f;
+    particles().burst(at, fx);
+    addShake(0.7f);
+    flash = 0.45f;
+    flashColor = { 255, 30, 30, 255 };
+}
+
+void Game::playerFx(const PlayerEvents& ev)
+{
+    const Entity& p = world.player;
+    float up = world.gravity >= 0 ? 1.f : -1.f;
+    float scale = p.size.y / 1.2f;
+    Vector3 feet = { p.pos.x, p.pos.y - up * p.size.y / 2, p.pos.z };
+    Burst dust;
+    dust.color = { 210, 205, 220, 200 }; dust.color2 = { 160, 150, 170, 160 };
+    dust.dir = { 0.f, up, 0.f }; dust.gravity = -1.5f; dust.drag = 4.f; dust.jitter = 0.2f * scale;
+    dust.size = 0.12f * scale;
+    if (ev.jumped) {
+        dust.count = 8; dust.speed = 2.5f * scale; dust.spread = 0.8f; dust.life = 0.4f;
+        particles().burst(feet, dust);
+    }
+    if (ev.landed) {
+        float k = std::min(1.f, ev.impact / 20.f);
+        dust.count = 6 + (int)(18 * k); dust.speed = (2.f + 5.f * k) * scale; dust.spread = 1.f; dust.life = 0.5f;
+        particles().burst(feet, dust);
+        if (ev.impact > 9.f) addShake(std::min(0.5f, (ev.impact - 9.f) / 30.f));
+    }
+    if (ev.footstep) {
+        dust.count = 2; dust.speed = 1.2f * scale; dust.spread = 1.f; dust.life = 0.35f;
+        particles().burst(feet, dust);
+    }
+    if (ev.picked) {
+        Burst fx;
+        fx.count = 26; fx.color = GOLD; fx.color2 = { 255, 255, 200, 255 };
+        fx.speed = 3.5f; fx.size = 0.09f; fx.life = 0.7f; fx.gravity = -2.f; fx.drag = 2.f; fx.glow = true;
+        particles().burst(toV(ev.giftPos), fx);
+        addShake(0.1f);
+    }
+    if (ev.delivered) {
+        Vector3 c = toV(ev.chimneyPos);
+        Burst confetti;
+        confetti.count = 70; confetti.rainbow = true; confetti.dir = { 0.f, up, 0.f }; confetti.spread = 0.55f;
+        confetti.speed = 8.f; confetti.size = 0.11f; confetti.life = 1.8f; confetti.gravity = 9.f; confetti.drag = 1.2f;
+        confetti.jitter = 0.4f;
+        particles().burst(c, confetti);
+        Burst sparks;
+        sparks.count = 30; sparks.color = GOLD; sparks.color2 = WHITE; sparks.speed = 5.f; sparks.size = 0.08f;
+        sparks.life = 0.6f; sparks.gravity = 0.f; sparks.drag = 3.f; sparks.glow = true;
+        particles().burst(c, sparks);
+        addShake(0.3f);
+        flash = 0.25f;
+        flashColor = GOLD;
+        int left = chimneyCount(world) - chimneysDelivered(world);
+        popupText = left > 0 ? TextFormat("Livre !  encore %d", left) : "Toutes les cheminees !";
+        popupTime = kPopupDuration;
+    }
 }
 
 void Game::orbitCamera(float dt)
@@ -244,17 +353,27 @@ void Game::updatePlaying(float dt)
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
     updateMovers(world, dt);
-    updatePlayer(world, dt, camYaw, camUp < 0);
+    PlayerEvents ev = updatePlayer(world, dt, camYaw, camUp < 0);
+    playerFx(ev);
     updateCamera(dt);
+    particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
+    flash = std::max(0.f, flash - dt * 2.5f);
+    glitchTime = std::max(0.f, glitchTime - dt);
+    popupTime = std::max(0.f, popupTime - dt);
 
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
+        resetPlayerMotion();
+        flash = 0.35f;
+        flashColor = BLACK;
         playSfx(SFX_CRASH);
         bannerTitle = "SEGMENTATION FAULT";
         bannerText = "Tombe hors du niveau : retour au depart";
         bannerTime = kFallBannerDuration;
     } else if (touchesHazard(world)) {
+        deathFx(toV(world.player.pos));
         respawnPlayer(world);
+        resetPlayerMotion();
         playSfx(SFX_CRASH);
         bannerTitle = "KERNEL PANIC";
         bannerText = "Ecrase par un piege : retour au depart";
@@ -265,6 +384,10 @@ void Game::updatePlaying(float dt)
     world.stability = (level + (total ? (float)done / total : 1.f)) / levelCount();
 
     if (total > 0 && done == total) {
+        Burst confetti;
+        confetti.count = 160; confetti.rainbow = true; confetti.speed = 9.f; confetti.size = 0.12f;
+        confetti.life = 2.5f; confetti.gravity = 6.f; confetti.drag = 1.f; confetti.jitter = 1.f;
+        particles().burst(toV(world.player.pos), confetti);
         stopAllGlitches();
         playSfx(SFX_WIN);
         if (level + 1 < levelCount() && level + 1 > settings().maxLevelReached) {
@@ -421,6 +544,8 @@ void Game::update(float dt)
         // Tous les menus
         bool background = state == GameState::MainMenu || returnState == GameState::MainMenu;
         if (state != GameState::Paused && background) orbitCamera(dt);
+        if (state != GameState::Paused) particles().update(dt, 1.f, false);   // neige, confettis de fin de niveau
+        flash = std::max(0.f, flash - dt * 2.5f);
         int id = menu.update();
         if (menu.changed()) applySettings();
         if (id != Menu::kNone) handleMenu(id);
@@ -586,6 +711,34 @@ void Game::drawPlayingHud(bool banner)
     if (banner) drawBanner();
 }
 
+void Game::drawScreenFx()
+{
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    // Bandes de glitch : tranches decalees et colorees, quelques frames
+    if (glitchTime > 0.f) {
+        float k = glitchTime / 0.3f;
+        for (int i = 0; i < 7; ++i) {
+            int y = GetRandomValue(0, h), bh = GetRandomValue(2, 18);
+            int off = GetRandomValue(-60, 60);
+            Color c = (i % 2) ? Color{ 0, 255, 255, (unsigned char)(70 * k) } : Color{ 255, 0, 255, (unsigned char)(70 * k) };
+            DrawRectangle(off, y, w, bh, c);
+        }
+    }
+    if (flash > 0.f) DrawRectangle(0, 0, w, h, ColorAlpha(flashColor, std::min(0.6f, flash)));
+    // "+1" de livraison : monte et s'efface
+    if (popupTime > 0.f && state == GameState::Playing) {
+        float t = 1.f - popupTime / kPopupDuration;   // 0 -> 1
+        float pop = t < 0.15f ? t / 0.15f : 1.f;       // grossit vite au debut
+        int size = (int)(30 + 18 * pop - 6 * t);
+        int y = (int)(h * 0.36f - 60 * t);
+        const char* txt = popupText.c_str();
+        unsigned char a = (unsigned char)(255 * std::min(1.f, popupTime * 2.f));
+        int x = (w - kPanelWidth - MeasureText(txt, size)) / 2;
+        DrawText(txt, x + 3, y + 3, size, { 0, 0, 0, (unsigned char)(a / 2) });
+        DrawText(txt, x, y, size, { 255, 220, 90, a });
+    }
+}
+
 void Game::draw()
 {
     BeginDrawing();
@@ -595,11 +748,13 @@ void Game::draw()
     drawLevel(world, camera);
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
     if (state == GameState::Playing) drawMarkers(world);
+    particles().draw();
     for (Glitch* g : active) g->draw(world);
     if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
         for (int i = 0; i < bugsAvailable(); ++i)
             if (glitches[i]->instant()) glitches[i]->draw(world);
     EndMode3D();
+    drawScreenFx();
 
     switch (state) {
     case GameState::Playing: drawPlayingHud(); break;
