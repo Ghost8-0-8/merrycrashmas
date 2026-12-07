@@ -32,8 +32,8 @@ void updateMusic(int, float) {}
 
 namespace {
 constexpr float kDt = 1.f / 120.f;   // pas fixe du jeu (Game::kFixedStep)
-// Surchauffe : memes reglages que game.cpp
-constexpr float kHeatPerExtraBug = 0.08f, kCoolOneBug = 0.05f, kCoolNoBug = 0.2f;
+// Surchauffe : memes reglages que game.cpp (kCrashPhaseHeat : finale, phase 2)
+constexpr float kHeatPerExtraBug = 0.08f, kCoolOneBug = 0.05f, kCoolNoBug = 0.2f, kCrashPhaseHeat = 2.f;
 
 bool blocks(const World& w, const Entity& e)
 {
@@ -54,6 +54,8 @@ struct Sim {
     std::vector<Glitch*> active;
     int level = 0;
     float heat = 0.f, t = 0.f;
+    bool crashPhase = false;   // finale : cheminees livrees, la surchauffe fait gagner
+    bool serverDown = false;   // finale terminee (serveur plante en phase 2)
     PlayerInput in;
     std::string error;
 
@@ -66,6 +68,7 @@ struct Sim {
         buildLevel(w, index);
         resetPlayerMotion();
         heat = t = 0.f;
+        crashPhase = serverDown = false;
     }
     bool isActive(const Glitch* g) const { return std::find(active.begin(), active.end(), g) != active.end(); }
 
@@ -106,6 +109,7 @@ struct Sim {
 
     bool step()
     {
+        if (serverDown) return true;   // finale gagnee : le jeu passe au crash anime
         w.timeLeft -= kDt;
         t += kDt;
         for (int i = 0; i < std::min(levelInfo(level).bugs, (int)glitches.size()); ++i) glitches[i]->tick(w, kDt);
@@ -114,12 +118,15 @@ struct Sim {
         updatePlayer(w, kDt, in);
         in.jumpPressed = in.interact = false;   // un appui = un seul pas
         int n = (int)active.size();
-        if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * kDt;
+        if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * (crashPhase ? kCrashPhaseHeat : 1.f) * kDt;
         else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * kDt;
         heat = std::clamp(heat, 0.f, 1.f);
+        if (heat >= 1.f && crashPhase) { serverDown = true; return true; }
         if (heat >= 1.f) return fail("CPU OVERHEAT");
         if (isOutOfLevel(w)) return fail("SEGMENTATION FAULT (tombe hors du niveau)");
         if (crushed || touchesHazard(w)) return fail("KERNEL PANIC (piege ou ecrase)");
+        int total = chimneyCount(w);
+        if (levelInfo(level).finale && total > 0 && chimneysDelivered(w) == total) crashPhase = true;
         if (w.timeLeft <= 0.f) return fail("chrono ecoule");
         return true;
     }
@@ -311,9 +318,9 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
         std::printf("  ECHEC niveau %d, le raccourci passe (%s)\n", index, blocked);
         return false;
     }
-    bool ok = done == total;
-    std::printf("  %s niveau %d \"%s\" : %d / %d cheminees en %.1f s (chrono %.0f s)\n", ok ? "OK   " : "ECHEC", index, info.name, done,
-                total, s.t, info.time);
+    bool ok = done == total && (!info.finale || s.serverDown);   // finale : il faut aussi faire planter le serveur
+    std::printf("  %s niveau %d \"%s\" : %d / %d cheminees%s en %.1f s (chrono %.0f s)\n", ok ? "OK   " : "ECHEC", index, info.name, done,
+                total, info.finale ? (s.serverDown ? " + serveur plante" : ", serveur debout") : "", s.t, info.time);
     return ok;
 }
 
@@ -395,6 +402,25 @@ Action lasersCentered(float period)
 Action xBelow(float x) { return until("x below", [=](const Sim& s) { return s.w.player.pos.x < x; }); }
 Action xAbove(float x) { return until("x above", [=](const Sim& s) { return s.w.player.pos.x > x; }); }
 Action zBelow(float z) { return until("z below", [=](const Sim& s) { return s.w.player.pos.z < z; }); }
+Action zAbove(float z) { return until("z above", [=](const Sim& s) { return s.w.player.pos.z > z; }); }
+Action serverDown() { return until("serveur plante", [](const Sim& s) { return s.serverDown; }); }
+
+// Finale : les trois livraisons (la phase 2 commence apres)
+void finaleDeliveries(B& b)
+{
+    // C3 : corniche du pare-feu par l'escalier de rennes, presse figee (rennes + interblocage), redescente
+    b << toGift() << pick() << go(-3.f, 8.f) << bug(3);
+    b.hop(-1.2f, 8.f).hop(0.4f, 8.f).hop(2.f, 8.f).hop(3.6f, 8.f).hop(5.2f, 8.f);
+    b << go(7.f, 8.1f, 0.1f) << bug(3) << hazardUp(9.5f, 8.1f, 5.6f) << bug(8) << go(11.4f, 8.1f, 0.1f) << deliver()
+      << go(7.f, 8.1f, 0.1f) << bug(8) << go(4.f, 8.1f) << land();
+    // C2 : pile, conduit nord en miniature, le monde boucle dans le compartiment sud ; sortie par le conduit sud
+    b << toGift() << pick() << go(-6.5f, 7.6f) << go(-6.5f, 8.4f, 0.05f) << bug(7) << bug(6) << aim(-6.5f, 10.f)
+      << zBelow(0.f) << halt() << bug(6) << go(-6.3f, -8.2f, 0.1f) << deliver() << go(-6.5f, -8.6f, 0.05f) << bug(6)
+      << aim(-6.5f, -10.f) << zAbove(0.f) << halt() << bug(6) << go(-6.5f, 7.5f, 0.1f) << bug(7);
+    // C1 : coeur du serveur, par le plafond et a travers la cage (gravite + clipping)
+    b << toGift() << pick() << go(-3.f, 0.f) << bug(1) << land() << bug(2) << go(-0.3f, 0.f, 0.1f) << bug(2) << bug(1)
+      << land() << go(-0.1f, 0.f, 0.1f) << deliver();
+}
 
 std::vector<std::pair<int, Script>> scenarios()
 {
@@ -487,6 +513,15 @@ std::vector<std::pair<int, Script>> scenarios()
         b << go(-4.f, 2.f) << toGift() << pick() << go(1.4f, -5.5f) << bug(1) << land() << bug(6) << bug(4) << go(9.f, -5.f) << deliver();
         all.push_back({ 12, b.s });
     }
+
+    // Finale : Ecran bleu (trois cheminees, puis faire planter le serveur)
+    {
+        B b;
+        finaleDeliveries(b);
+        // Phase 2 : trois bugs a la fois, la surchauffe fait planter le serveur
+        b << bug(2) << bug(4) << bug(8) << serverDown();
+        all.push_back({ 13, b.s });
+    }
     return all;
 }
 
@@ -535,6 +570,34 @@ std::vector<Shortcut> shortcuts()
         b << toGift() << pick() << go(13.f, 0.f) << bug(2) << bug(6) << aim(16.f, 0.f) << xBelow(0.f) << bug(2) << bug(6)
           << go(-9.95f, 0.f, 0.05f);
         all.push_back({ 12, "pare-feu sans figer", b.s });
+    }
+    {   // Finale, C1 : le coeur par le plafond sans clipping (la cage monte jusqu'au plafond)
+        B b;
+        b << toGift() << pick() << go(-3.f, 0.f) << bug(1) << land() << go(-0.3f, 0.f, 0.1f);
+        all.push_back({ 13, "coeur sans clipping", b.s });
+    }
+    {   // Finale, C2 : le conduit nord en miniature sans le monde qui boucle (on tombe dehors)
+        B b;
+        b << toGift() << pick() << go(-6.5f, 7.6f) << go(-6.5f, 8.4f, 0.05f) << bug(7) << aim(-6.5f, 10.f) << zBelow(0.f);
+        all.push_back({ 13, "pile sans boucle", b.s });
+    }
+    {   // Finale, C3 : la corniche par le plafond, sans rennes (le linteau ferme le haut)
+        B b;
+        b << toGift() << pick() << go(5.f, 8.1f) << bug(1) << land() << go(8.f, 8.1f, 0.1f);
+        all.push_back({ 13, "corniche sans rennes", b.s });
+    }
+    {   // Finale, C3 : sous la presse sans la figer
+        B b;
+        b << toGift() << pick() << go(-3.f, 8.f) << bug(3);
+        b.hop(-1.2f, 8.f).hop(0.4f, 8.f).hop(2.f, 8.f).hop(3.6f, 8.f).hop(5.2f, 8.f);
+        b << go(7.f, 8.1f, 0.1f) << bug(3) << go(11.4f, 8.1f, 0.1f);
+        all.push_back({ 13, "pare-feu de la finale sans figer", b.s });
+    }
+    {   // Finale : tout livrer ne suffit pas, avec un seul bug le serveur tient (le niveau ne se termine pas)
+        B b;
+        finaleDeliveries(b);
+        b << bug(4) << serverDown();
+        all.push_back({ 13, "serveur debout avec un seul bug", b.s });
     }
     return all;
 }

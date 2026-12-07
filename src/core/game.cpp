@@ -25,6 +25,9 @@ constexpr float kHeatPerExtraBug = 0.08f;     // par seconde et par bug actif au
 constexpr float kCoolOneBug = 0.05f;          // par seconde avec un seul bug actif
 constexpr float kCoolNoBug = 0.2f;            // par seconde sans aucun bug actif
 constexpr float kHeatWarning = 0.75f;         // la jauge clignote au-dela
+// Finale, phase 2 (cheminees livrees) : la surchauffe devient la victoire, la charge monte deux fois plus vite
+constexpr float kCrashPhaseHeat = 2.f;        // 2 bugs : 6 s, 3 bugs : 3 s
+const char* const kCrashPhaseHint = "Allume plusieurs bugs en meme temps : a 100 % de charge, le serveur plante pour de bon.";
 
 // --- Retours visuels ---
 constexpr float kGlitchDecay = 2.5f;          // par seconde, parasites d'un evenement
@@ -80,9 +83,10 @@ constexpr float kFallZoomMax = 1.5f;          // m de recul en chute rapide
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
-// "Niveau 3" dans le tutoriel, "Histoire 2" ensuite (majuscules pour les titres)
+// "Niveau 3" dans le tutoriel, "Histoire 2" ensuite, "Finale" pour l'ecran bleu (majuscules pour les titres)
 const char* levelLabel(int index, bool upper = false)
 {
+    if (levelInfo(index).finale) return upper ? "FINALE" : "Finale";
     if (index < firstStoryLevel()) return TextFormat(upper ? "NIVEAU %d" : "Niveau %d", index);
     return TextFormat(upper ? "HISTOIRE %d" : "Histoire %d", index - firstStoryLevel() + 1);
 }
@@ -119,10 +123,13 @@ Vector3 unoccluded(const World& w, Vector3 target, Vector3 wanted)
 const Color kGiftColor = { 255, 200, 40, 255 };
 const Color kChimneyColor = { 255, 70, 50, 255 };
 
-// Objectifs du moment : cadeaux visibles (mains vides) ou cheminees a livrer (cadeau en main)
+// Objectifs du moment : cadeaux visibles (mains vides) ou cheminees a livrer (cadeau en main) ;
+// plus rien une fois tout livre (phase 2 de la finale : il ne reste qu'a faire planter le serveur)
 std::vector<const Entity*> objectives(const World& w)
 {
     std::vector<const Entity*> v;
+    int total = chimneyCount(w);
+    if (total > 0 && chimneysDelivered(w) == total) return v;
     for (const Entity& e : w.entities) {
         if (!e.visible) continue;
         if (!w.carryingGift && e.kind == Kind::Gift) v.push_back(&e);
@@ -375,6 +382,7 @@ void Game::startLevel(int index)
     glitches = makeGlitches();   // etat interne des glitchs remis a zero (historique du rollback...)
     level = index;
     heat = 0.f;
+    crashPhase = false;
     fxGlitch = fxFov = 0.f;
     lastGravitySign = 1.f;
     world = World{};
@@ -513,16 +521,43 @@ void Game::toggleGlitch(size_t index)
 void Game::updateHeat(float dt)
 {
     int n = (int)active.size();   // les bugs instantanes (retour en arriere) ne restent pas actifs
-    if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * dt;
+    if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * (crashPhase ? kCrashPhaseHeat : 1.f) * dt;
     else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * dt;
     heat = std::clamp(heat, 0.f, 1.f);
     if (heat < 1.f) return;
+    if (crashPhase) {
+        // Finale : le serveur plante pour de bon, c'est gagne (crash anime, ecran bleu de fin)
+        TraceLog(LOG_INFO, "GAME finale : le serveur plante");
+        completeLevel();
+        Burst sparks;   // geyser de confettis vers le haut (pas dans la camera)
+        sparks.count = 220; sparks.rainbow = true; sparks.speed = 12.f; sparks.spread = 0.5f; sparks.size = 0.14f;
+        sparks.life = 3.f; sparks.gravity = 5.f; sparks.drag = 1.f; sparks.jitter = 1.5f;
+        particles().burst(toV(world.player.pos), sparks);
+        feedback(0.5f, 1.f, { 60, 120, 255, 255 }, 0.6f);
+        return;
+    }
     // Surchauffe : le serveur coupe tous les bugs et renvoie le lutin au depart
     stopAllGlitches();
     heat = 0.f;
     crash("CPU OVERHEAT", "Trop de bugs en meme temps : tout est coupe, retour au depart");
     feedback(0.4f, 1.f, kCrashColor, 0.45f);   // plus fort qu'un plantage ordinaire
     TraceLog(LOG_INFO, "GLITCH surchauffe : tous les bugs coupes");
+}
+
+void Game::completeLevel()
+{
+    // Toutes les cheminees livrees (ou serveur plante en finale) : confettis, bugs coupes, etoiles
+    // et record, puis crash anime avant l'ecran bleu de fin (updatePlaying)
+    Burst confetti;
+    confetti.count = 160; confetti.rainbow = true; confetti.speed = 9.f; confetti.size = 0.12f;
+    confetti.life = 2.5f; confetti.gravity = 6.f; confetti.drag = 1.f; confetti.jitter = 1.f;
+    particles().burst(toV(world.player.pos), confetti);
+    stopAllGlitches();
+    playSfx(SFX_WIN);
+    finishRun();   // etoiles, record, niveau suivant debloque
+    hitStop = 0.f;
+    completeDelay = kCompleteDelay;
+    feedback(0.1f, 0.f, WHITE, 0.5f);
 }
 
 void Game::crash(const char* title, const char* text)
@@ -821,6 +856,11 @@ void Game::updatePlaying(float dt)
     if (IsKeyPressed(KEY_F5)) {   // termine le niveau (ni etoile ni record)
         for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
         skipped = true;
+        if (levelInfo(level).finale) {   // finale : le serveur plante tout de suite, sans phase 2
+            crashPhase = true;
+            completeLevel();
+            return;
+        }
     }
     if (IsKeyPressed(KEY_F6)) debugAllBugs = !debugAllBugs;
     // Commandes lues une fois par image ; les appuis attendent le prochain pas de physique
@@ -886,6 +926,7 @@ void Game::stepPlaying(float dt)
     PlayerEvents ev = updatePlayer(world, dt, pendingInput);
     playerFx(ev);
     updateHeat(dt);
+    if (completeDelay > 0.f) return;   // finale : le serveur vient de planter
     // Teleportation par le monde qui boucle : eclat au bord de sortie et au bord d'arrivee
     Vector3 after = toV(world.player.pos);
     float jx = after.x - before.x, jy = after.y - before.y, jz = after.z - before.z;
@@ -914,17 +955,18 @@ void Game::stepPlaying(float dt)
     int total = chimneyCount(world), done = chimneysDelivered(world);
     world.stability = (level + (total ? (float)done / total : 1.f)) / levelCount();
 
-    if (total > 0 && done == total) {
-        Burst confetti;
-        confetti.count = 160; confetti.rainbow = true; confetti.speed = 9.f; confetti.size = 0.12f;
-        confetti.life = 2.5f; confetti.gravity = 6.f; confetti.drag = 1.f; confetti.jitter = 1.f;
-        particles().burst(toV(world.player.pos), confetti);
-        stopAllGlitches();
-        playSfx(SFX_WIN);
-        finishRun();   // etoiles, record, niveau suivant debloque
-        hitStop = 0.f;
-        completeDelay = kCompleteDelay;
-        feedback(0.1f, 0.f, WHITE, 0.5f);
+    bool allDelivered = total > 0 && done == total;
+    if (allDelivered && levelInfo(level).finale && !crashPhase) {
+        // Finale : le niveau ne se termine pas, il faut maintenant faire planter le serveur (updateHeat)
+        crashPhase = true;
+        stuckTime = 0.f;
+        showBanner("PHASE 2 : FAIS PLANTER LE SERVEUR", "Allume plusieurs bugs a la fois : la surchauffe fait gagner", false);
+        bannerTime = kIntroBannerDuration;
+        feedback(0.25f, 0.6f, { 60, 120, 255, 255 }, 0.35f);
+        playSfx(SFX_GLITCH);
+    }
+    if (allDelivered && !crashPhase) {
+        completeLevel();
     } else if (world.timeLeft <= 0.f) {
         // Les bugs restent actifs : "Continuer" reprend tel quel (Reessayer et Menu les coupent via startLevel)
         world.timeLeft = 0.f;
@@ -964,7 +1006,8 @@ void Game::openMenu(GameState s)
     case GameState::LevelSelect:
         // Deux sections (en-tetes non selectionnables) ; cadenas, etoiles et record dessines par drawMenuScreen.
         // levelSelectRow() doit suivre cet ordre.
-        menu.compact(Menu::kTightItemH);   // 13 niveaux + 2 en-tetes + Retour : doit tenir en 720 px
+        // Niveaux + 2 en-tetes + Retour : doit tenir en 720 px (aide en bas comprise), lignes resserrees si besoin
+        menu.compact(std::min(Menu::kTightItemH, (GetScreenHeight() / 2 + 190) / (levelCount() + 3)));
         menu.header("TUTORIEL");
         for (int i = 0; i < levelCount(); ++i) {
             if (i == firstStoryLevel()) menu.header("MODE HISTOIRE");
@@ -1007,7 +1050,9 @@ void Game::openMenu(GameState s)
     case GameState::LevelComplete:
         completeTime = GetTime();   // les etoiles apparaissent une a une
         starsShown = 0;
-        menu.button(ID_NEXT_LEVEL, level + 1 < levelCount() ? "Niveau suivant" : "Affronter l'ecran bleu");
+        // Apres l'histoire 4 : la finale ; apres la finale : boss (Tache 3) puis victoire
+        menu.button(ID_NEXT_LEVEL, level + 1 >= levelCount() ? "Continuer"
+                                   : levelInfo(level + 1).finale ? "Affronter l'ecran bleu" : "Niveau suivant");
         menu.button(ID_REPLAY, "Rejouer  (battre le record)");
         menu.button(ID_MAIN_MENU, "Menu principal");
         break;
@@ -1268,7 +1313,8 @@ void Game::drawLevelCompleteText(int y)
     DrawText("Le serveur du Pere Noel a rencontre un probleme.", x0, y + 116, 26, RAYWHITE);
     int pct = (int)(100.f * std::clamp(t / 0.9f, 0.f, 1.f));
     DrawText(TextFormat("Collecte des cadeaux : %d %%", pct), x0, y + 150, 20, pale);
-    DrawText(TextFormat("%s TERMINE", levelLabel(level, true)), x0, y + 186, 44, RAYWHITE);
+    const bool finale = levelInfo(level).finale;
+    DrawText(finale ? "FINALE TERMINEE" : TextFormat("%s TERMINE", levelLabel(level, true)), x0, y + 186, 44, RAYWHITE);
 
     // Trois etoiles qui apparaissent une a une en grossissant ; celles qui manquent restent en contour
     const int sy = y + 268;
@@ -1305,12 +1351,21 @@ void Game::drawLevelCompleteText(int y)
 
     // Colonne de droite : ce qui attend le joueur
     int ry = y + 244;
-    if (level + 1 >= levelCount()) {
+    if (finale) {
+        DrawText("SERVEUR HORS SERVICE", x1, ry, 24, GOLD);
+        ry += 38;
+        ry += 8 + drawWrapped("Tu as provoque le pire bug possible : le serveur ne redemarrera pas.", x1, ry, colW, 26, RAYWHITE);
+        drawWrapped("Sans lui, plus de bugs : la tournee du Pere Noel peut partir.", x1, ry, colW, 22, SKYBLUE);
+        return;
+    }
+    if (level + 1 >= levelCount() || levelInfo(level + 1).finale) {
         DrawText("DERNIER TEST REUSSI", x1, ry, 24, GOLD);
         ry += 38;
         ry += drawWrapped("Le serveur central ne repond plus...", x1, ry, colW, 26, RAYWHITE);
         ry += 8 + drawWrapped("Un ecran bleu geant bloque la tournee.", x1, ry + 8, colW, 22, SKYBLUE);
-        drawWrapped("Le Pere Noel compte sur toi.", x1, ry, colW, 22, SKYBLUE);
+        ry += 8 + drawWrapped("Le Pere Noel compte sur toi.", x1, ry, colW, 22, SKYBLUE);
+        if (level + 1 < levelCount())
+            drawWrapped("FINALE : livre ses cheminees, puis fais-le planter pour de bon.", x1, ry + 8, colW, 20, GOLD);
         return;
     }
     if (levelInfo(level + 1).bugs <= levelInfo(level).bugs) {
@@ -1508,8 +1563,12 @@ void Game::drawGlitchPanel()
     bool blink = warn && std::fmod((float)GetTime(), 0.4f) < 0.2f;
     Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
     int n = (int)active.size();
-    DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
-    const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
+    DrawText(TextFormat(crashPhase ? "CRASH DU SERVEUR %3.0f%%" : "CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14,
+             blink ? WHITE : gc);
+    const float boost = crashPhase ? kCrashPhaseHeat : 1.f;   // finale, phase 2 : la surchauffe fait gagner
+    const char* rate = crashPhase && completeDelay > 0.f ? "PLANTE !"
+                     : n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * boost * 100.f)
+                     : crashPhase ? "2 bugs ou plus" : "1 bug : gratuit";
     DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
     DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
     DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
@@ -1603,11 +1662,11 @@ void Game::drawPlayingHud(bool banner)
     drawRunHud();   // etoiles en direct, R maintenu (lot progression)
     if (state == GameState::Playing) drawOffscreenMarkers();
     int h = GetScreenHeight();
-    const char* goal = world.carryingGift
-        ? "Livre le cadeau dans une cheminee (fleche rouge)"
+    const char* goal = crashPhase ? "Allume plusieurs bugs a la fois : fais planter le serveur !"
+        : world.carryingGift ? "Livre le cadeau dans une cheminee (fleche rouge)"
         : "Ramasse un cadeau (fleche jaune)";
     DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
-    drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
+    drawCentered(goal, h - 60, 24, crashPhase ? SKYBLUE : world.carryingGift ? RED : GOLD);
     drawCentered(TextFormat("%s  -  Cheminees : %d / %d  -  Echap : pause", levelLabel(level), chimneysDelivered(world),
                             chimneyCount(world)), h - 30, 20, RAYWHITE);
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
@@ -1654,6 +1713,7 @@ void Game::drawRunHud()
 const char* Game::currentHint(bool force) const
 {
     if (!force && stuckTime < kHintDelay) return nullptr;
+    if (crashPhase) return kCrashPhaseHint;   // finale, phase 2 : plus de cheminee, il faut faire planter le serveur
     const char* best = nullptr;
     float bestD = 1e9f;
     const Vec3& p = world.player.pos;
@@ -1881,6 +1941,8 @@ void Game::captureStart(const CaptureSetup& c)
         if (!c.banner) bannerTime = 0.f;
         crashes = c.crashes;
         hintShown = c.hint;
+        if (c.delivered)   // cheminees livrees : fin du niveau, ou phase 2 de la finale, au premier pas
+            for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
         updateCamera(1.f / 60.f, world.player.pos);   // camera valide des la premiere image (menu pause par-dessus)
     }
     if (c.menu) {

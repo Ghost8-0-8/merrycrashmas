@@ -33,6 +33,7 @@ public:
         bool banner = true;
         int crashes = 0;                        // plantages deja comptes (etoiles)
         bool hint = false;                      // indice affiche dans la pause
+        bool delivered = false;                 // cheminees deja livrees (finale : phase 2)
     };
     void captureStart(const CaptureSetup& c);
     void screenshot(const std::string& path) { shotPath = path; }
@@ -50,6 +51,7 @@ private:
     void showBanner(const char* title, const char* text, bool alarm = true);
     void updateHeat(float dt);     // surchauffe du serveur : le cout des bugs cumules
     void crash(const char* title, const char* text);   // chute, piege, surchauffe : retour au depart, compte
+    void completeLevel();          // niveau fini : confettis, etoiles, crash anime puis ecran bleu de fin
     void finishRun();              // niveau fini : etoiles, record, sauvegarde (ni en mode jury, ni apres F5)
     int bestStars(int index) const;     // record d'etoiles (sauvegarde ou session en cours)
     float bestTime(int index) const;    // meilleur temps (s), 0 si jamais termine
@@ -130,6 +132,7 @@ private:
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
     float heat = 0.f;   // 0 a 1 : charge du serveur, 1 = surchauffe (tous les bugs coupes, retour au depart)
+    bool crashPhase = false;   // finale, phase 2 : cheminees livrees, la surchauffe fait gagner
 
     // Etat des retours visuels (tout decroit tout seul)
     float fxGlitch = 0.f;          // parasites declenches par un evenement (0 a 1)
