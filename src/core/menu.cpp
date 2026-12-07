@@ -3,7 +3,6 @@
 #include <cmath>
 
 namespace {
-constexpr int kItemH = 44;
 constexpr int kItemW = 520;
 constexpr int kFont = 26;
 constexpr int kSliderW = 200;
@@ -129,18 +128,18 @@ void Menu::draw(int y)
     if (hover.size() != items.size()) hover.assign(items.size(), 0.f);
 
     // Cadre de selection qui glisse d'un element a l'autre
-    float wantY = (float)(y + selected * kItemH);
+    float wantY = (float)(y + selected * itemH);
     if (selY < 0.f) selY = wantY;
     selY += (wantY - selY) * (1.f - std::exp(-kSlideSpeed * dt));
     for (int i = 0; i < (int)items.size(); ++i) {
         hover[i] += ((i == selected ? 1.f : 0.f) - hover[i]) * (1.f - std::exp(-kSlideSpeed * dt));
-        Rectangle r = { (float)x, (float)(y + i * kItemH), (float)kItemW, (float)(kItemH - 6) };
+        Rectangle r = { (float)x, (float)(y + i * itemH), (float)kItemW, (float)(itemH - 6) };
         rects.push_back(r);
         DrawRectangleRec(r, fade({ 0, 0, 0, 140 }));
     }
     if (!items.empty()) {
         float grow = kHoverGrow * hover[selected];
-        Rectangle s = { (float)x - grow, selY - grow / 3.f, (float)kItemW + 2.f * grow, (float)(kItemH - 6) + 2.f * grow / 3.f };
+        Rectangle s = { (float)x - grow, selY - grow / 3.f, (float)kItemW + 2.f * grow, (float)(itemH - 6) + 2.f * grow / 3.f };
         DrawRectangleRec(s, fade({ 200, 40, 40, 220 }));
         DrawRectangleLinesEx(s, 2, fade(GOLD));
     }
@@ -172,5 +171,5 @@ void Menu::draw(int y)
     }
     DrawText("Fleches / souris : choisir    Entree : valider    Echap : retour",
              (GetScreenWidth() - MeasureText("Fleches / souris : choisir    Entree : valider    Echap : retour", 16)) / 2,
-             y + (int)items.size() * kItemH + 14, 16, fade(GRAY));
+             y + (int)items.size() * itemH + 14, 16, fade(GRAY));
 }

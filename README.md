@@ -17,11 +17,11 @@ Le principe : on ne répare pas les bugs, on les utilise.
 - Lutin miniature : il passe dans les conduits, mais saute moins haut.
 - Tout se fige : presses, lasers et plateformes s'arrêtent.
 
-La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des combinaisons avec les précédents.
+La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des combinaisons avec les précédents. Une fois les 8 bugs appris, le mode histoire les met tous à l'épreuve en même temps, comme des chambres de test.
 
 ## Structure d'une partie
 
-- 9 niveaux, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
+- 9 niveaux de tutoriel (0 à 8), puis 4 niveaux du mode histoire, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
 
   | Niveau | Bug débloqué | Ce qu'il faut faire |
   |---|---|---|
@@ -34,6 +34,15 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 6 Hors limites | 6 Monde qui boucle | sortir par un mur pour revenir par l'autre ; tomber dans le gouffre pour retomber du plafond sur un pilier ; noclip + boucle vers un compartiment fermé |
   | 7 Mise à l'échelle | 7 Lutin miniature | conduit au ras du sol ; armoire serveur ouverte en hauteur (rennes + miniature, retour en arrière pour ressortir) ; coin fermé (miniature au plafond) |
   | 8 Interblocage | 8 Tout se fige | couloir de presses, île balayée par un laser, ascenseur : figer le temps au bon moment |
+
+- Mode histoire (après le niveau 8) : les 8 bugs sont disponibles, chaque cheminée en demande deux ou trois à la fois, et la surchauffe oblige à les allumer dans le bon ordre.
+
+  | Histoire | Ce qu'il faut faire |
+  |---|---|
+  | 1 Recette | réserve sans sol (clipping + textures) ; salle suspendue sous le plafond (gravité + clipping) ; bloc sous un trou du plafond (rennes + marche invisible) |
+  | 2 Régression | chambre forte sous un trou du plafond : sortir par le haut, revenir par le sol, dedans (gravité + boucle) ; puits sous une grille (miniature, puis retour en arrière) ; ouverture en hauteur qui boucle dans un compartiment fermé (rennes + boucle) |
+  | 3 Montée en charge | conduit derrière un broyeur (figer + miniature) ; salle noire par un conduit sous le plafond, dalle invisible (gravité + miniature + textures) ; salle suspendue dans une halle balayée par des lasers (figer + gravité + clipping) |
+  | 4 Mise en production | pare-feu derrière le mur opposé, deux presses (clipping + boucle + figer deux fois) ; grenier en haut d'un escalier de rennes (rennes + miniature + retour en arrière) ; île invisible au-dessus d'un gouffre, cheminée accrochée dessous (gravité + boucle + textures) |
 
 - Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 8) ; un panneau à droite montre lesquels sont actifs.
 - Surchauffe : un bug seul est gratuit, mais chaque bug cumulé fait chauffer le serveur (jauge « charge serveur »). À 100 %, tous les bugs sont coupés et on repart du départ : on jongle entre les bugs au lieu de tout laisser allumé.

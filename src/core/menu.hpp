@@ -23,7 +23,10 @@ public:
     static constexpr int kBack = -2;   // Echap / Retour arriere
     static constexpr int kNone = -1;
 
-    void clear() { items.clear(); selected = 0; openTime = (float)GetTime(); selY = -1.f; hover.clear(); }
+    static constexpr int kDefaultItemH = 44, kCompactItemH = 36;   // px par element
+    void clear() { items.clear(); selected = 0; openTime = (float)GetTime(); selY = -1.f; hover.clear(); itemH = kDefaultItemH; }
+    // Elements plus serres (longues listes, ex. choix du niveau)
+    void compact() { itemH = kCompactItemH; }
     void button(int id, const std::string& label, bool enabled = true);
     void slider(const std::string& label, float* value, float min, float max, float step,
                 const char* format = "%.0f %%", float scale = 100.f);
@@ -42,6 +45,7 @@ private:
 
     std::vector<MenuItem> items;
     std::vector<Rectangle> rects;   // zones cliquables (calculees au dernier draw)
+    int itemH = kDefaultItemH;
     int selected = 0;
     bool valueChanged = false;
     bool dragging = false;
