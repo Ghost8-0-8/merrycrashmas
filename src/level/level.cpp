@@ -210,7 +210,7 @@ void level1(World& w)
 }
 
 // ---------------------------------------------------------------------------
-// Niveau 2 : + COLLISION_NOT_FOUND. Reserve fermee, salle suspendue, baies serveur.
+// Niveau 2 : + COLLISION_NOT_FOUND. Reserve fermee, salle suspendue, bunker au toit en bois.
 // ---------------------------------------------------------------------------
 void level2(World& w)
 {
@@ -221,26 +221,32 @@ void level2(World& w)
     ceilingRect(E, h, -12, 12, -8, 8);
     shell(E, 12, 8, h);
 
-    // C1 : reserve fermee jusqu'au plafond -> noclip
-    add(E, Kind::Wall, 5.75f, 6.25f, 0, h, -8, -2);
-    add(E, Kind::Wall, 6.f, 12.f, 0, h, -2.25f, -1.75f);
-    chimney(E, { 9.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });
+    // C1 : reserve fermee jusqu'au plafond, la plus proche de la pile -> noclip
+    add(E, Kind::Wall, -6.25f, -5.75f, 0, h, -8, -2);
+    add(E, Kind::Wall, -0.25f, 0.25f, 0, h, -8, -2);
+    add(E, Kind::Wall, -6.f, 0.f, 0, h, -2.25f, -1.75f);
+    chimney(E, { -3.f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f }, "Reserve sans porte : appuie sur 2, et traverse le mur en bois.");
 
     // C2 : salle suspendue (sol indestructible a 4 m, murs normaux jusqu'au plafond)
     // -> gravite pour monter au plafond, noclip pour entrer, gravite coupee pour atterrir
-    add(E, Kind::Floor, -4.f, 2.f, 3.8f, 4.2f, -8, -3);
-    add(E, Kind::Wall, -4.25f, -3.75f, 4.2f, h, -8, -3);
-    add(E, Kind::Wall, 1.75f, 2.25f, 4.2f, h, -8, -3);
-    add(E, Kind::Wall, -4.f, 2.f, 4.2f, h, -3.25f, -2.75f);
-    chimney(E, { -1.f, 5.2f, -6.f }, { 1.5f, 2.f, 1.5f });
+    add(E, Kind::Floor, 6.f, 12.f, 3.8f, 4.2f, -8, -3);
+    add(E, Kind::Wall, 5.75f, 6.25f, 4.2f, h, -8, -3);
+    add(E, Kind::Wall, 6.f, 12.f, 4.2f, h, -3.25f, -2.75f);
+    chimney(E, { 9.f, 5.2f, -5.5f }, { 1.5f, 2.f, 1.5f },
+            "Salle suspendue : 1 pour le plafond, 2 pour traverser son mur, 1 pour atterrir.");
 
-    // C3 : coin ferme par des baies serveur indestructibles (0-3 m) surmontees de murs normaux
-    // -> passer en haut : gravite + noclip
-    add(E, Kind::Floor, 4.f, 12.f, 0, 3.f, 2.75f, 3.25f);
-    add(E, Kind::Wall, 4.f, 12.f, 3.f, h, 2.75f, 3.25f);
-    add(E, Kind::Floor, 3.75f, 4.25f, 0, 3.f, 3.25f, 8.f);
-    add(E, Kind::Wall, 3.75f, 4.25f, 3.f, h, 3.25f, 8.f);
-    chimney(E, { 9.f, 1.f, 6.f }, { 1.5f, 2.f, 1.5f });
+    // C3 : bunker en brique (indestructible) au toit en bois, escalier de caisses jusqu'au toit
+    // -> noclip sur le toit : on tombe a travers. Sortie : gravite + noclip, par le toit
+    add(E, Kind::Floor, 7.f, 7.5f, 0, 3.f, 3.5f, 7.5f);
+    add(E, Kind::Floor, 10.5f, 11.f, 0, 3.f, 3.5f, 7.5f);
+    add(E, Kind::Floor, 7.5f, 10.5f, 0, 3.f, 3.5f, 4.f);
+    add(E, Kind::Floor, 7.5f, 10.5f, 0, 3.f, 7.f, 7.5f);
+    add(E, Kind::Wall, 7.f, 11.f, 3.f, 3.4f, 3.5f, 7.5f);
+    add(E, Kind::Wall, 4.f, 5.f, 0, 1.f, 4.75f, 6.25f);
+    add(E, Kind::Wall, 5.f, 6.f, 0, 1.8f, 4.75f, 6.25f);
+    add(E, Kind::Wall, 6.f, 7.f, 0, 2.6f, 4.75f, 6.25f);
+    chimney(E, { 9.f, 1.f, 5.5f }, { 1.2f, 2.f, 1.2f },
+            "Bunker en brique : monte sur son toit en bois par les caisses, puis 2 pour passer a travers.");
 }
 
 // ---------------------------------------------------------------------------
@@ -263,8 +269,9 @@ void level3(World& w)
 
     chimney(E, { 11.f, 1.f, -5.f }, { 1.5f, 2.f, 1.5f });      // C1 : de l'autre cote
 
-    // C2 : pilier de 5 m -> traverser + plafond
+    // C2 : pilier de 5 m -> escalier de rennes (dernier palier a 4,2 m, saut de 0,8 m), ou plafond
     add(E, Kind::Wall, 8.f, 11.f, 0, 5.f, 0.5f, 3.5f);
+    reindeer(E, 9.5f, -7.f, 0, 1);
     chimney(E, { 10.4f, 6.f, 2.9f }, { 1.2f, 2.f, 1.2f });
 
     // C3 : reserve fermee -> traverser + noclip
@@ -299,12 +306,7 @@ void level4(World& w)
 
     chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f });        // C1 : textures
 
-    // C3 : reserve fermee sur l'autre rive -> textures + noclip
-    add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 4.f, 8.f);
-    add(E, Kind::Wall, 10.f, 14.f, 0, h, 3.75f, 4.25f);
-    chimney(E, { 12.f, 1.f, 6.f }, { 1.5f, 2.f, 1.5f });
-
-    // C4 : corniche a 4,2 m -> textures + rennes (escalier vers +z)
+    // C3 : corniche a 4,2 m -> textures + rennes (escalier vers +z)
     reindeer(E, 11.f, -7.2f, 0, 1);
     add(E, Kind::Wall, 10.f, 14.f, 3.8f, 4.2f, 0.f, 3.f);
     chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f });

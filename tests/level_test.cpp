@@ -434,15 +434,17 @@ std::vector<std::pair<int, Script>> scenarios()
     // Niveau 2 : + clipping
     {
         B b;
-        // C1 : reserve fermee
-        b << toGift() << pick() << go(5.f, -5.5f) << bug(2) << go(8.4f, -5.5f, 0.1f) << bug(2) << deliver() << bug(2)
-          << go(5.f, -5.5f) << bug(2);
+        // C1 : reserve fermee, pres de la pile
+        b << toGift() << pick() << go(-3.f, -0.8f) << bug(2) << go(-3.f, -4.2f, 0.1f) << bug(2) << deliver() << bug(2)
+          << go(-3.f, -0.8f) << bug(2);
+        // C3 : bunker, par le toit en bois (escalier de caisses, puis clipping) ; sortie par le plafond
+        b << toGift() << pick() << go(3.f, 5.5f);
+        b.hop(4.5f, 5.5f).hop(5.5f, 5.5f).hop(6.5f, 5.5f).hop(8.f, 5.5f);
+        b << bug(2) << land() << bug(2) << deliver() << bug(1) << land() << bug(2) << land() << go(9.f, 2.5f) << bug(2)
+          << bug(1) << land();
         // C2 : salle suspendue (plafond, mur, atterrir) ; sortie par le plafond
-        b << toGift() << pick() << go(-1.f, -2.f) << bug(1) << land() << bug(2) << go(-1.f, -4.6f, 0.1f) << bug(2) << bug(1)
-          << land() << deliver() << bug(1) << land() << bug(2) << go(-1.f, -2.f) << bug(2) << bug(1) << land();
-        // C3 : coin ferme, par le haut des baies
-        b << toGift() << pick() << go(3.f, 2.f) << bug(1) << land() << bug(2) << go(7.6f, 5.f, 0.1f) << bug(2) << bug(1)
-          << land() << deliver();
+        b << toGift() << pick() << go(9.f, -2.f) << bug(1) << land() << bug(2) << go(9.f, -4.1f, 0.1f) << bug(2) << bug(1)
+          << land() << deliver() << bug(1) << land() << bug(2) << go(9.f, -2.f) << bug(2) << bug(1) << land();
         all.push_back({ 2, b.s });
     }
 
@@ -461,7 +463,7 @@ std::vector<std::pair<int, Script>> scenarios()
         // C1 : de l'autre cote du gouffre
         b << toGift() << pick();
         east();
-        b << go(9.8f, -5.f) << deliver();
+        b << go(11.f, -3.6f, 0.1f) << deliver() << go(7.f, -1.f);
         west();
         // C3 : reserve fermee (clipping)
         b << toGift() << pick();
@@ -469,10 +471,12 @@ std::vector<std::pair<int, Script>> scenarios()
         b << go(7.f, 4.5f) << go(9.f, 7.f) << bug(2) << go(10.9f, 7.f, 0.1f) << bug(2) << deliver() << bug(2) << go(9.f, 7.f)
           << bug(2) << go(7.f, 4.5f);
         west();
-        // C2 : pilier, par le plafond
+        // C2 : pilier, par l'escalier du renne de la rive est
         b << toGift() << pick();
         east();
-        b << go(7.f, 1.5f) << bug(1) << land() << go(9.2f, 1.8f, 0.1f) << bug(1) << land() << deliver();
+        b << go(8.2f, -7.f, 0.1f);
+        b.hop(9.5f, -7.f).hop(9.5f, -5.4f).hop(9.5f, -3.8f).hop(9.5f, -2.2f).hop(9.5f, -0.6f).hop(9.3f, 1.6f);
+        b << deliver();
         all.push_back({ 3, b.s });
     }
 
@@ -495,13 +499,7 @@ std::vector<std::pair<int, Script>> scenarios()
         // C2 : chemin invisible au plafond
         b << toGift() << pick() << go(-6.5f, -4.f) << bug(1) << land() << bug(4) << go(1.f, -4.f) << go(1.f, -5.5f, 0.1f)
           << deliver() << go(1.f, -4.f) << go(-6.8f, -4.f) << bug(4) << bug(1) << land();
-        // C3 : reserve de l'autre rive (clipping)
-        b << toGift() << pick();
-        across();
-        b << go(12.f, 2.5f) << bug(2) << go(12.f, 4.8f, 0.1f) << bug(2) << deliver() << bug(2) << go(12.f, 2.5f) << bug(2);
-        b << go(10.8f, -2.f);
-        back();
-        // C4 : corniche, escalier de rennes
+        // C3 : corniche, escalier de rennes
         b << toGift() << pick();
         across();
         b << go(12.3f, -7.2f) << bug(3);
@@ -692,8 +690,15 @@ std::vector<Shortcut> shortcuts()
     }
     {   // Niveau 2, C1 : reserve sans clipping
         B b;
-        b << toGift() << pick() << go(5.f, -5.5f) << go(8.4f, -5.5f);
+        b << toGift() << pick() << go(-3.f, -0.8f) << go(-3.f, -4.2f);
         all.push_back({ 2, "reserve sans clipping", b.s });
+    }
+    {   // Niveau 2, C3 : du toit du bunker, la cheminee est hors de portee
+        B b;
+        b << toGift() << pick() << go(3.f, 5.5f);
+        b.hop(4.5f, 5.5f).hop(5.5f, 5.5f).hop(6.5f, 5.5f).hop(8.f, 5.5f);
+        b << go(8.6f, 5.5f, 0.1f) << deliver();
+        all.push_back({ 2, "bunker sans clipping", b.s });
     }
     {   // Niveau 3, C1 : gouffre sans rennes
         B b;
