@@ -2160,9 +2160,11 @@ void drawLevel(const World& w, const Camera3D& camera)
             if (w.noclip) {
                 // COLLISION_NOT_FOUND : bois fantome cyan, aretes qui pulsent (la brique reste solide)
                 drawTexturedBox(e, wood, kWoodTile, 1.f, kNoclipWood);
-                BeginBlendMode(BLEND_ADDITIVE);   // lueur ajoutee par-dessus le bois (meme geometrie)
+                // Lueur ajoutee par-dessus le bois : memes sommets que le bois (meme profondeur, pas de
+                // scintillement en vue rasante, contrairement a DrawCube)
+                BeginBlendMode(BLEND_ADDITIVE);
                 rlDisableDepthMask();
-                DrawCube(p, e.size.x, e.size.y, e.size.z, kNoclipGlow);
+                drawTexturedBox(e, whiteTexture(), 1.f, 1.f, kNoclipGlow);
                 EndBlendMode();
                 rlEnableDepthMask();
                 DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorAlpha(kNoclipEdge, 0.6f + 0.4f * std::sin(t * 6.f)));
