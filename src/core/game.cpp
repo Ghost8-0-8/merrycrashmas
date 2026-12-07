@@ -271,10 +271,79 @@ Rectangle creditRect(int i, int y)
     return { (GetScreenWidth() - kCreditW) / 2.f, (float)(y + i * kCreditGap), (float)kCreditW, (float)kCreditH };
 }
 
+// --- Progression : etoiles, records, chrono ---
+constexpr float kRestartHold = 0.6f;          // s de R maintenu pour recommencer (R est a cote de E)
+constexpr float kTimeWarning = 30.f;          // s restantes : bandeau d'alerte (une fois par niveau)
+constexpr float kExtendTime = 60.f;           // s rendues par "Continuer" apres un chrono ecoule
+constexpr float kStarDelay = 0.3f, kStarStagger = 0.25f, kStarPop = 0.2f;   // apparition des etoiles (s)
+const Color kStarGold = { 255, 205, 50, 255 };
+const Color kStarOff = { 120, 130, 160, 255 };
+
+// "1:12.4" (minutes, secondes, dixiemes), ou "1:12"
+std::string formatTime(float s, bool tenths = true)
+{
+    int d = (int)(std::max(0.f, s) * 10.f + (tenths ? 0.5f : 0.f));   // sans dixiemes : tronque, comme un chrono
+    if (!tenths) return TextFormat("%d:%02d", d / 600, d / 10 % 60);
+    return TextFormat("%d:%02d.%d", d / 600, d / 10 % 60, d % 10);
+}
+
+// Etoile a 5 branches (la police n'a pas de glyphe etoile) : pleine, ou contour seul
+void drawStar(Vector2 c, float r, Color col, bool filled = true)
+{
+    Vector2 v[10];
+    for (int i = 0; i < 10; ++i) {
+        float a = -PI / 2.f + i * PI / 5.f, k = i % 2 ? 0.45f * r : r;
+        v[i] = { c.x + std::cos(a) * k, c.y + std::sin(a) * k };
+    }
+    for (int i = 0; i < 10; ++i) {
+        const Vector2& a = v[i];
+        const Vector2& b = v[(i + 1) % 10];
+        if (filled) DrawTriangle(c, b, a, col);   // sommets dans le sens anti-horaire a l'ecran
+        else DrawLineEx(a, b, std::max(1.5f, r * 0.12f), col);
+    }
+}
+
+// Texte coupe en lignes de largeur maxW au plus ; renvoie la hauteur occupee
+int drawWrapped(const char* text, int x, int y, int maxW, int size, Color c)
+{
+    std::string line, word;
+    int lines = 0;
+    auto flush = [&]() {
+        if (line.empty()) return;
+        DrawText(line.c_str(), x, y + lines * (size + 6), size, c);
+        ++lines;
+        line.clear();
+    };
+    for (const char* p = text;; ++p) {
+        if (*p && *p != ' ') { word += *p; continue; }
+        if (!word.empty()) {
+            std::string next = line.empty() ? word : line + " " + word;
+            if (!line.empty() && MeasureText(next.c_str(), size) > maxW) { flush(); next = word; }
+            line = next;
+            word.clear();
+        }
+        if (!*p) break;
+    }
+    flush();
+    return lines * (size + 6);
+}
+
+// Position dans le menu Choisir un niveau : en-tete TUTORIEL, niveaux, en-tete MODE HISTOIRE, histoires
+int levelSelectRow(int index) { return index + 1 + (index >= firstStoryLevel() ? 1 : 0); }
+
+// Petit cadenas (niveau verrouille)
+void drawLock(int x, int y, Color c)
+{
+    DrawRing({ (float)x + 7.f, (float)y + 7.f }, 3.5f, 5.5f, 180.f, 360.f, 12, c);
+    DrawRectangle(x, y + 7, 14, 11, c);
+    DrawRectangle(x + 6, y + 10, 2, 4, { 0, 0, 0, 160 });
+}
+
 // Identifiants des boutons de menu
 enum MenuId {
     ID_CONTINUE, ID_NEW_GAME, ID_LEVEL_SELECT, ID_SETTINGS, ID_CONTROLS, ID_CREDITS, ID_QUIT,
     ID_RESUME, ID_RESTART, ID_MAIN_MENU, ID_NEXT_LEVEL, ID_BACK,
+    ID_REPLAY, ID_EXTEND, ID_HINT,
     ID_LEVEL_0 = 100,   // ID_LEVEL_0 + i : niveau i
 };
 }
@@ -324,6 +393,9 @@ void Game::startLevel(int index)
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = stuckTime = 0.f;
+    crashes = bugUses = runStars = 0;
+    skipped = newRecord = timeWarned = hintShown = false;
+    restartHold = 0.f;
     trail.clear();
     for (float& v : panelPulse) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
@@ -335,7 +407,7 @@ void Game::startLevel(int index)
     fallZoom = 0.f;
     savePrevPositions();
     camera.position = { world.player.pos.x - kCamDistance, world.player.pos.y + 4.f, world.player.pos.z };
-    if (index > settings().maxLevelReached) {
+    if (index > settings().maxLevelReached && !juryMode) {   // mode jury : la sauvegarde n'est pas touchee
         settings().maxLevelReached = index;
         saveSettings();
     }
@@ -387,6 +459,7 @@ void Game::toggleGlitch(size_t index)
             return;
         }
         resetPlayerMotion();
+        ++bugUses;
         rollbackTrailFx();
         rewindTime = kRewindFx;
         fxFov = -10.f;   // la vue se resserre puis revient : on est aspire en arriere
@@ -429,6 +502,7 @@ void Game::toggleGlitch(size_t index)
         }
         glitchFx(toV(world.player.pos), { 0, 255, 255, 255 }, { 255, 0, 255, 255 });
         active.push_back(g);
+        ++bugUses;
         world.activeGlitches.push_back(g->name());
         feedback(0.12f, 0.35f, bugColor(index), 0.25f);
         playSfx(SFX_GLITCH);
@@ -445,21 +519,70 @@ void Game::updateHeat(float dt)
     if (heat < 1.f) return;
     // Surchauffe : le serveur coupe tous les bugs et renvoie le lutin au depart
     stopAllGlitches();
-    respawnPlayer(world);
     heat = 0.f;
-    playSfx(SFX_CRASH);
-    showBanner("CPU OVERHEAT", "Trop de bugs en meme temps : tout est coupe, retour au depart");
+    crash("CPU OVERHEAT", "Trop de bugs en meme temps : tout est coupe, retour au depart");
     feedback(0.4f, 1.f, kCrashColor, 0.45f);   // plus fort qu'un plantage ordinaire
     TraceLog(LOG_INFO, "GLITCH surchauffe : tous les bugs coupes");
 }
 
-void Game::showBanner(const char* title, const char* text)
+void Game::crash(const char* title, const char* text)
+{
+    // Chute, piege ou surchauffe : retour au depart (le cadeau porte retourne sur la pile), une etoile perdue
+    ++crashes;
+    respawnPlayer(world);
+    resetPlayerMotion();
+    spawnFx();
+    trail.clear();
+    playSfx(SFX_CRASH);
+    showBanner(title, text);
+}
+
+void Game::showBanner(const char* title, const char* text, bool alarm)
 {
     bannerTitle = title;
     bannerText = text;
     bannerTime = kFallBannerDuration;
-    // Ces bandeaux annoncent tous un plantage (chute, piege, bug refuse) : flash rouge et parasites
-    feedback(0.25f, 0.6f, kCrashColor, 0.35f);
+    // Plantage (chute, piege, bug refuse) : flash rouge et parasites ; simple avertissement : rien
+    if (alarm) feedback(0.25f, 0.6f, kCrashColor, 0.35f);
+}
+
+void Game::finishRun()
+{
+    // Etoiles : niveau fini, temps <= objectif, aucun plantage. F5 (niveau passe) : rien
+    runStars = skipped ? 0 : 1 + (playTime <= levelPar(level) ? 1 : 0) + (crashes == 0 ? 1 : 0);
+    prevBest = bestTime(level);
+    newRecord = !skipped && (prevBest <= 0.f || playTime < prevBest);
+    bool slot = level >= 0 && level < Settings::kMaxSavedLevels;
+    if (slot && !skipped) {   // records de la session : comptent aussi en mode jury (ecran de victoire)
+        sessionStars[level] = std::max(sessionStars[level], runStars);
+        if (sessionBest[level] <= 0.f || playTime < sessionBest[level]) sessionBest[level] = playTime;
+    }
+    if (juryMode) return;   // soutenance : la sauvegarde n'est pas touchee
+    Settings& st = settings();
+    bool save = false;
+    if (level + 1 < levelCount() && level + 1 > st.maxLevelReached) {
+        st.maxLevelReached = level + 1;   // le niveau suivant est debloque
+        save = true;
+    }
+    if (slot && !skipped) {
+        if (st.bestTime[level] <= 0.f || playTime < st.bestTime[level]) { st.bestTime[level] = playTime; save = true; }
+        if (runStars > st.stars[level]) { st.stars[level] = runStars; save = true; }
+    }
+    if (save) saveSettings();
+}
+
+int Game::bestStars(int index) const
+{
+    if (index < 0 || index >= Settings::kMaxSavedLevels) return 0;
+    return std::max(settings().stars[index], sessionStars[index]);
+}
+
+float Game::bestTime(int index) const
+{
+    if (index < 0 || index >= Settings::kMaxSavedLevels) return 0.f;
+    float a = settings().bestTime[index], b = sessionBest[index];
+    if (a <= 0.f) return b;
+    return b > 0.f ? std::min(a, b) : a;
 }
 
 void Game::feedback(float shakeMeters, float glitch, Color color, float flashAlpha)
@@ -681,15 +804,24 @@ void Game::updatePlaying(float dt)
         return;
     }
     if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) { openMenu(GameState::Paused); return; }
-    if (IsKeyPressed(KEY_R)) { play(level); return; }
+    // R maintenu pour recommencer : un appui rate (R est a cote de E) n'efface plus les livraisons
+    if (!IsKeyDown(KEY_R)) restartHold = 0.f;
+    else if (restartHold >= 0.f) restartHold += dt;
+    if (restartHold >= kRestartHold) {
+        play(level);
+        restartHold = -1.f;   // toujours enfonce : pas de second redemarrage avant de relacher
+        return;
+    }
 
     // Bugs debloques : actives / coupes a volonte
     for (int k = 0; k < 9; ++k)
         if (IsKeyPressed(KEY_ONE + k)) toggleGlitch(k);
 
     // Touches de debug moteur
-    if (IsKeyPressed(KEY_F5))   // termine le niveau
+    if (IsKeyPressed(KEY_F5)) {   // termine le niveau (ni etoile ni record)
         for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
+        skipped = true;
+    }
     if (IsKeyPressed(KEY_F6)) debugAllBugs = !debugAllBugs;
     // Commandes lues une fois par image ; les appuis attendent le prochain pas de physique
     PlayerInput in = readPlayerInput(camYaw, camUp < 0);
@@ -773,20 +905,10 @@ void Game::stepPlaying(float dt)
     }
 
     if (isOutOfLevel(world)) {
-        respawnPlayer(world);
-        resetPlayerMotion();
-        spawnFx();
-        trail.clear();
-        playSfx(SFX_CRASH);
-        showBanner("SEGMENTATION FAULT", "Tombe hors du niveau : retour au depart");
+        crash("SEGMENTATION FAULT", "Tombe hors du niveau : retour au depart");
     } else if (crushed || touchesHazard(world)) {
         deathFx(toV(world.player.pos));
-        respawnPlayer(world);
-        resetPlayerMotion();
-        spawnFx();
-        trail.clear();
-        playSfx(SFX_CRASH);
-        showBanner("KERNEL PANIC", "Ecrase par un piege ou une plateforme : retour au depart");
+        crash("KERNEL PANIC", "Ecrase par un piege ou une plateforme : retour au depart");
     }
 
     int total = chimneyCount(world), done = chimneysDelivered(world);
@@ -799,18 +921,18 @@ void Game::stepPlaying(float dt)
         particles().burst(toV(world.player.pos), confetti);
         stopAllGlitches();
         playSfx(SFX_WIN);
-        if (level + 1 < levelCount() && level + 1 > settings().maxLevelReached) {
-            settings().maxLevelReached = level + 1;   // le niveau suivant est debloque
-            saveSettings();
-        }
+        finishRun();   // etoiles, record, niveau suivant debloque
         hitStop = 0.f;
         completeDelay = kCompleteDelay;
         feedback(0.1f, 0.f, WHITE, 0.5f);
     } else if (world.timeLeft <= 0.f) {
+        // Les bugs restent actifs : "Continuer" reprend tel quel (Reessayer et Menu les coupent via startLevel)
         world.timeLeft = 0.f;
-        stopAllGlitches();
         playSfx(SFX_CRASH);
         openMenu(GameState::Defeat);
+    } else if (!timeWarned && world.timeLeft <= kTimeWarning && levelInfo(level).time > kTimeWarning) {
+        timeWarned = true;
+        showBanner("30 SECONDES AVANT LE CRASH", "Livre vite les dernieres cheminees", false);
     }
 }
 
@@ -840,12 +962,17 @@ void Game::openMenu(GameState s)
         break;
     }
     case GameState::LevelSelect:
-        menu.compact();   // tutoriel + mode histoire : la liste doit tenir en 720 px
-        for (int i = 0; i < levelCount(); ++i)
+        // Deux sections (en-tetes non selectionnables) ; cadenas, etoiles et record dessines par drawMenuScreen.
+        // levelSelectRow() doit suivre cet ordre.
+        menu.compact(Menu::kTightItemH);   // 13 niveaux + 2 en-tetes + Retour : doit tenir en 720 px
+        menu.header("TUTORIEL");
+        for (int i = 0; i < levelCount(); ++i) {
+            if (i == firstStoryLevel()) menu.header("MODE HISTOIRE");
             menu.button(ID_LEVEL_0 + i,
                         i <= lastUnlocked() ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
-                                            : TextFormat("%s - ???  (verrouille)", levelLabel(i)),
+                                            : TextFormat("%s - ???", levelLabel(i)),
                         i <= lastUnlocked());
+        }
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Settings:
@@ -870,21 +997,28 @@ void Game::openMenu(GameState s)
         break;
     case GameState::Paused:
         menu.button(ID_RESUME, "Reprendre");
-        menu.button(ID_RESTART, "Recommencer le niveau  (R)");
+        menu.button(ID_HINT, "Voir / cacher l'indice");
+        menu.button(ID_RESTART, "Recommencer  (R maintenu)");
         menu.button(ID_SETTINGS, "Parametres");
         menu.button(ID_CONTROLS, "Comment jouer");
         menu.button(ID_MAIN_MENU, "Menu principal");
         menu.button(ID_QUIT, "Quitter le jeu");
         break;
     case GameState::LevelComplete:
+        completeTime = GetTime();   // les etoiles apparaissent une a une
+        starsShown = 0;
         menu.button(ID_NEXT_LEVEL, level + 1 < levelCount() ? "Niveau suivant" : "Affronter l'ecran bleu");
+        menu.button(ID_REPLAY, "Rejouer  (battre le record)");
         menu.button(ID_MAIN_MENU, "Menu principal");
         break;
     case GameState::Defeat:
+        menu.button(ID_EXTEND, TextFormat("Continuer  (+%.0f s)", kExtendTime));
         menu.button(ID_RESTART, "Reessayer le niveau");
         menu.button(ID_MAIN_MENU, "Menu principal");
         break;
     case GameState::Victory:
+        victoryFx = 0.f;
+        menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
         menu.button(ID_MAIN_MENU, "Menu principal");
         menu.button(ID_CREDITS, "Credits");
         menu.button(ID_QUIT, "Quitter");
@@ -924,6 +1058,12 @@ void Game::handleMenu(int id)
         openMenu(GameState::MainMenu);
         break;
     case ID_NEXT_LEVEL: nextLevel(); break;
+    case ID_REPLAY: play(level); break;
+    case ID_EXTEND:   // chrono ecoule : on reprend avec les livraisons deja faites (l'etoile du temps est perdue)
+        world.timeLeft = kExtendTime;
+        resume();
+        break;
+    case ID_HINT: hintShown = !hintShown; break;
     case ID_BACK:
         if (state == GameState::Settings) saveSettings();
         openMenu(returnState);
@@ -1014,6 +1154,19 @@ void Game::update(float dt)
         bool background = state == GameState::MainMenu || (sub && returnState == GameState::MainMenu);
         if (state != GameState::Paused && background) orbitCamera(dt);
         if (state != GameState::Paused) particles().update(dt, 1.f, false);   // neige, confettis de fin de niveau
+        if (state == GameState::LevelComplete) {   // un son par etoile qui apparait
+            int due = std::clamp((int)std::floor((GetTime() - completeTime - kStarDelay) / kStarStagger) + 1, 0, runStars);
+            if (due > starsShown) { starsShown = due; playMenuHover(); }
+        }
+        if (state == GameState::Victory && (victoryFx -= dt) <= 0.f) {   // confettis en continu
+            victoryFx = 0.8f;
+            Burst confetti;
+            confetti.count = 90; confetti.rainbow = true; confetti.speed = 8.f; confetti.size = 0.12f;
+            confetti.life = 2.5f; confetti.gravity = 6.f; confetti.drag = 1.f; confetti.jitter = 1.5f;
+            Vector3 at = { camera.target.x + GetRandomValue(-30, 30) / 10.f, camera.target.y + 1.5f,
+                           camera.target.z + GetRandomValue(-30, 30) / 10.f };
+            particles().burst(at, confetti);
+        }
         if (state == GameState::Credits) {
             // Un nom cliquable ouvre le GitHub de l'auteur
             int a = creditUnderMouse(GetScreenHeight() / 2 - 170);
@@ -1047,7 +1200,7 @@ void Game::drawControlsText(int y)
     const char* lines[] = {
         "ZQSD / fleches : se deplacer",   "Souris : camera",
         "Espace : sauter",                "E : ramasser / livrer",
-        "1 - 8 : activer / couper un bug","R : recommencer le niveau",
+        "1 - 8 : activer / couper un bug","R (maintenu) : recommencer",
         "Echap / P : pause",              "F11 : plein ecran",
     };
     int x0 = GetScreenWidth() / 2 - 300;
@@ -1105,31 +1258,80 @@ void Game::drawCredits(int y)
 
 void Game::drawLevelCompleteText(int y)
 {
-    bool last = level + 1 >= levelCount();
-    drawCentered(TextFormat("%s TERMINE", levelLabel(level, true)), y, 56, RAYWHITE);
-    if (last) {
-        drawCentered("Le serveur central ne repond plus...", y + 90, 26, LIGHTGRAY);
-        drawCentered("Un ecran bleu geant bloque la tournee du Pere Noel.", y + 126, 26, LIGHTGRAY);
+    // Ecran bleu facon Windows 10 : visage triste, collecte qui monte, bilan et etoiles a gauche,
+    // bug debloque (ou niveau suivant) a droite. Le menu est dessine dessous par drawMenuScreen.
+    const int w = GetScreenWidth();
+    const int x0 = (int)(w * 0.12f), x1 = (int)(w * 0.55f), colW = w - x1 - 40;
+    const float t = (float)(GetTime() - completeTime);
+    const Color pale = { 190, 200, 240, 255 }, dim = { 150, 160, 215, 255 };
+    DrawText(":(", x0, y, 110, RAYWHITE);
+    DrawText("Le serveur du Pere Noel a rencontre un probleme.", x0, y + 116, 26, RAYWHITE);
+    int pct = (int)(100.f * std::clamp(t / 0.9f, 0.f, 1.f));
+    DrawText(TextFormat("Collecte des cadeaux : %d %%", pct), x0, y + 150, 20, pale);
+    DrawText(TextFormat("%s TERMINE", levelLabel(level, true)), x0, y + 186, 44, RAYWHITE);
+
+    // Trois etoiles qui apparaissent une a une en grossissant ; celles qui manquent restent en contour
+    const int sy = y + 268;
+    for (int i = 0; i < 3; ++i) {
+        Vector2 c = { (float)(x0 + 26 + i * 64), (float)sy };
+        float k = (t - kStarDelay - i * kStarStagger) / kStarPop;   // 0 -> 1 : apparition
+        if (i < runStars && k > 0.f) drawStar(c, 26.f * (1.f + 0.4f * (1.f - std::min(k, 1.f))), kStarGold);
+        else drawStar(c, 26.f, kStarOff, false);
+    }
+    // Detail : une ligne par etoile
+    int ly = sy + 42;
+    auto line = [&](bool ok, const char* text) {
+        drawStar({ (float)x0 + 9.f, (float)ly + 9.f }, 9.f, ok ? kStarGold : kStarOff, ok);
+        DrawText(text, x0 + 28, ly, 20, ok ? RAYWHITE : dim);
+        ly += 27;
+    };
+    const float par = levelPar(level);
+    if (skipped) {
+        DrawText("Niveau passe (F5) : ni etoile ni record", x0, ly, 20, dim);
+        ly += 27;
+    } else {
+        line(true, "Niveau termine");
+        line(playTime <= par, TextFormat("Temps %s  (objectif %s)", formatTime(playTime).c_str(), formatTime(par, false).c_str()));
+        line(crashes == 0, crashes == 0 ? "Aucun plantage" : TextFormat("Plantages : %d", crashes));
+    }
+    DrawText(TextFormat("Bugs declenches : %d", bugUses), x0, ly + 4, 20, pale);
+    ly += 31;
+    if (!skipped && newRecord)
+        DrawText(prevBest > 0.f ? TextFormat("NOUVEAU RECORD !  (ancien : %s)", formatTime(prevBest).c_str()) : "NOUVEAU RECORD !",
+                 x0, ly, 20, kStarGold);
+    else if (!skipped)
+        DrawText(TextFormat("Record : %s", formatTime(prevBest).c_str()), x0, ly, 20, pale);
+    DrawText("Code d'arret : SANTA_SERVER_EXCEPTION (0x0000002A)", x0, ly + 30, 16, dim);
+
+    // Colonne de droite : ce qui attend le joueur
+    int ry = y + 244;
+    if (level + 1 >= levelCount()) {
+        DrawText("DERNIER TEST REUSSI", x1, ry, 24, GOLD);
+        ry += 38;
+        ry += drawWrapped("Le serveur central ne repond plus...", x1, ry, colW, 26, RAYWHITE);
+        ry += 8 + drawWrapped("Un ecran bleu geant bloque la tournee.", x1, ry + 8, colW, 22, SKYBLUE);
+        drawWrapped("Le Pere Noel compte sur toi.", x1, ry, colW, 22, SKYBLUE);
         return;
     }
-    int unlocked = levelInfo(level + 1).bugs - 1;   // bug debloque pour le niveau suivant
-    drawCentered("*** STOP 0x0000002A : SANTA_SERVER_EXCEPTION ***", y + 80, 22, LIGHTGRAY);
     if (levelInfo(level + 1).bugs <= levelInfo(level).bugs) {
         // Pas de nouveau bug : entree dans le mode histoire, ou test suivant
         bool entering = level + 1 == firstStoryLevel();
-        drawCentered(entering ? "MODE HISTOIRE DEBLOQUE" : "TEST SUIVANT", y + 124, 28, GOLD);
-        drawCentered(TextFormat("%s : %s", levelLabel(level + 1), levelInfo(level + 1).name), y + 162, 36, RAYWHITE);
-        drawCentered(entering ? "Fini le tutoriel : tous les bugs a la fois, chaque cheminee en demande plusieurs."
-                              : levelInfo(level + 1).intro,
-                     y + 206, 24, SKYBLUE);
+        DrawText(entering ? "MODE HISTOIRE DEBLOQUE" : "TEST SUIVANT", x1, ry, 24, GOLD);
+        ry += 38;
+        ry += 8 + drawWrapped(TextFormat("%s : %s", levelLabel(level + 1), levelInfo(level + 1).name), x1, ry, colW, 30, RAYWHITE);
+        drawWrapped(entering ? "Fini le tutoriel : tous les bugs a la fois, chaque cheminee en demande plusieurs."
+                             : levelInfo(level + 1).intro,
+                    x1, ry, colW, 20, SKYBLUE);
         return;
     }
+    int unlocked = levelInfo(level + 1).bugs - 1;   // bug debloque pour le niveau suivant
     if (unlocked >= 0 && unlocked < (int)glitches.size()) {
         const Glitch* g = glitches[unlocked].get();
-        drawCentered("NOUVEAU BUG DEBLOQUE", y + 124, 28, GOLD);
-        drawCentered(TextFormat("[%d] %s", unlocked + 1, g->name()), y + 162, 36, RAYWHITE);
-        drawCentered(g->description(), y + 206, 24, SKYBLUE);
-        drawCentered(TextFormat("Appuie sur %d pour l'activer ou le couper, quand tu veux.", unlocked + 1), y + 240, 20, LIGHTGRAY);
+        DrawText("NOUVEAU BUG DEBLOQUE", x1, ry, 24, GOLD);
+        ry += 38;
+        ry += 8 + drawWrapped(TextFormat("[%d] %s", unlocked + 1, g->name()), x1, ry, colW, 30, RAYWHITE);
+        ry += 8 + drawWrapped(g->description(), x1, ry, colW, 20, SKYBLUE);
+        drawWrapped(TextFormat("Touche %d : l'activer ou le couper, quand tu veux.", unlocked + 1), x1, ry, colW, 18, LIGHTGRAY);
     }
 }
 
@@ -1143,11 +1345,28 @@ void Game::drawMenuScreen()
         drawCentered("Le serveur du Pere Noel plante. Sers-toi de ses bugs.", h / 2 - 170, 22, GOLD);
         menu.draw(h / 2 - 110);
         break;
-    case GameState::LevelSelect:
+    case GameState::LevelSelect: {
         drawOverlay({ 10, 20, 40, 200 });
         drawCentered("CHOISIR UN NIVEAU", h / 2 - 300, 48, RAYWHITE);
         menu.draw(h / 2 - 235);
+        // A cote de chaque niveau : cadenas s'il est verrouille, sinon record d'etoiles et meilleur temps
+        float a = menu.openFade();
+        for (int i = 0; i < levelCount(); ++i) {
+            Rectangle r = menu.itemRect(levelSelectRow(i));
+            if (r.width <= 0.f) continue;
+            float cy = r.y + r.height / 2.f;
+            if (i > lastUnlocked()) {
+                drawLock((int)r.x + 14, (int)cy - 10, ColorAlpha({ 110, 110, 120, 255 }, a));
+                continue;
+            }
+            int got = bestStars(i);
+            for (int s = 0; s < 3; ++s)
+                drawStar({ r.x + r.width + 32.f + s * 24.f, cy }, 9.f, ColorAlpha(s < got ? kStarGold : kStarOff, a), s < got);
+            float best = bestTime(i);
+            if (best > 0.f) DrawText(formatTime(best).c_str(), (int)(r.x + r.width + 104.f), (int)cy - 9, 18, ColorAlpha(RAYWHITE, a));
+        }
         break;
+    }
     case GameState::Settings:
         drawOverlay({ 10, 20, 40, 200 });
         drawCentered("PARAMETRES", h / 2 - 280, 48, RAYWHITE);
@@ -1166,29 +1385,76 @@ void Game::drawMenuScreen()
         drawCredits(h / 2 - 170);
         menu.draw(h / 2 + 200);
         break;
-    case GameState::Paused:
+    case GameState::Paused: {
         drawOverlay({ 0, 0, 0, 160 });
-        drawCentered("PAUSE", h / 2 - 260, 56, RAYWHITE);
-        drawCentered(TextFormat("%s : %s", levelLabel(level), levelInfo(level).name), h / 2 - 190, 22, GOLD);
-        menu.draw(h / 2 - 140);
+        drawCentered("PAUSE", h / 2 - 300, 56, RAYWHITE);
+        drawCentered(TextFormat("%s : %s", levelLabel(level), levelInfo(level).name), h / 2 - 232, 22, GOLD);
+        drawCentered(TextFormat("Cheminees %d / %d     Temps restant %s     Plantages %d", chimneysDelivered(world),
+                                chimneyCount(world), formatTime(world.timeLeft, false).c_str(), crashes),
+                     h / 2 - 202, 20, LIGHTGRAY);
+        menu.draw(h / 2 - 166);
+        if (hintShown) {
+            // Indice a la demande : cheminee restante la plus proche (mode histoire), sinon la consigne du niveau
+            const char* hint = currentHint(true);
+            if (!hint) hint = levelInfo(level).intro;
+            const int bw = 900, bx = (GetScreenWidth() - bw) / 2, by = h / 2 + 186;
+            DrawRectangle(bx, by, bw, 96, { 0, 0, 30, 220 });
+            DrawRectangleLines(bx, by, bw, 96, { 255, 200, 0, 200 });
+            DrawText("INDICE", bx + 12, by + 10, 20, GOLD);
+            drawWrapped(hint, bx + 12, by + 38, bw - 24, 20, RAYWHITE);
+        }
         break;
+    }
     case GameState::LevelComplete:
         drawOverlay({ 0, 0, 110, 235 });   // ecran bleu
-        drawLevelCompleteText(h / 2 - 250);
-        menu.draw(h / 2 + 60);
+        drawLevelCompleteText(28);
+        menu.draw(h / 2 + 150);
         break;
-    case GameState::Defeat:
+    case GameState::Defeat: {
         drawOverlay({ 120, 20, 20, 220 });
-        drawCentered("CRASH TOTAL", h / 2 - 160, 64, RAYWHITE);
-        drawCentered("Le chrono est ecoule.", h / 2 - 80, 24, LIGHTGRAY);
-        menu.draw(h / 2 - 20);
+        drawCentered("CRASH TOTAL", h / 2 - 230, 64, RAYWHITE);
+        drawCentered("Le chrono est ecoule. Continue pour garder tes livraisons.", h / 2 - 150, 24, LIGHTGRAY);
+        drawCentered(TextFormat("Cheminees livrees : %d / %d", chimneysDelivered(world), chimneyCount(world)), h / 2 - 112, 22, GOLD);
+        const char* hint = currentHint(true);
+        if (!hint) hint = levelInfo(level).intro;
+        int size = MeasureText(hint, 20) < GetScreenWidth() - 40 ? 20 : 16;
+        drawCentered("INDICE", h / 2 - 76, 16, GOLD);
+        drawCentered(hint, h / 2 - 56, size, RAYWHITE);
+        menu.draw(h / 2 - 10);
         break;
-    case GameState::Victory:
-        drawOverlay({ 20, 90, 40, 220 });
-        drawCentered("NOEL EST SAUVE", h / 2 - 160, 64, RAYWHITE);
-        drawCentered("Le serveur redemarre. Joyeux Noel !", h / 2 - 80, 24, LIGHTGRAY);
-        menu.draw(h / 2 - 20);
+    }
+    case GameState::Victory: {
+        drawOverlay({ 20, 90, 40, 200 });
+        drawCentered("NOEL EST SAUVE", h / 2 - 260, 64, RAYWHITE);
+        drawCentered("Le serveur redemarre. Joyeux Noel !", h / 2 - 180, 24, LIGHTGRAY);
+        // Bilan de la tournee : etoiles et temps des records (sauvegarde et session en cours), rang
+        int stars = 0, finished = 0;
+        float total = 0.f;
+        for (int i = 0; i < levelCount(); ++i) {
+            stars += bestStars(i);
+            float b = bestTime(i);
+            if (b > 0.f) { total += b; ++finished; }
+        }
+        const int maxStars = 3 * levelCount();
+        float share = (float)stars / (float)maxStars;
+        const char* starLine = TextFormat("Etoiles : %d / %d", stars, maxStars);
+        int sw = MeasureText(starLine, 30), cx = GetScreenWidth() / 2;
+        drawStar({ (float)(cx - sw / 2 - 30), (float)(h / 2 - 115) }, 16.f, kStarGold);
+        drawStar({ (float)(cx + sw / 2 + 30), (float)(h / 2 - 115) }, 16.f, kStarGold);
+        drawCentered(starLine, h / 2 - 130, 30, kStarGold);
+        if (finished > 0)
+            drawCentered(TextFormat("Temps total des records : %s   (%d / %d niveaux)", formatTime(total, false).c_str(),
+                                    finished, levelCount()),
+                         h / 2 - 88, 20, RAYWHITE);
+        if (stars > 0)
+            drawCentered(TextFormat("Rang : %s", share < 0.5f ? "Stagiaire" : share < 0.8f ? "Lutin confirme"
+                                                 : share < 1.f ? "Chef d'atelier" : "Pere Noel du code"),
+                         h / 2 - 54, 30, GOLD);
+        else
+            drawCentered("Finis des niveaux sans F5 pour gagner des etoiles et un rang.", h / 2 - 50, 20, GOLD);
+        menu.draw(h / 2);
         break;
+    }
     default:
         break;
     }
@@ -1334,6 +1600,7 @@ void Game::drawOffscreenMarkers()
 void Game::drawPlayingHud(bool banner)
 {
     drawHUD(world);
+    drawRunHud();   // etoiles en direct, R maintenu (lot progression)
     if (state == GameState::Playing) drawOffscreenMarkers();
     int h = GetScreenHeight();
     const char* goal = world.carryingGift
@@ -1358,9 +1625,35 @@ void Game::drawPlayingHud(bool banner)
     if (banner) drawBanner();
 }
 
-const char* Game::currentHint() const
+void Game::drawRunHud()
 {
-    if (stuckTime < kHintDelay) return nullptr;
+    // Sous le HUD de la Tache 3 : chrono ecoule / objectif et zero plantage, avec l'etoile encore possible ou perdue
+    if (completeDelay > 0.f) return;
+    const float par = levelPar(level);
+    const bool timeOk = playTime <= par, crashOk = crashes == 0;
+    const Color off = { 170, 175, 200, 255 };
+    const int x = 10, y = 62;
+    DrawRectangle(x - 4, y - 4, 232, 52, { 0, 0, 0, 110 });
+    drawStar({ (float)x + 9.f, (float)y + 9.f }, 9.f, timeOk ? kStarGold : kStarOff, timeOk);
+    DrawText(TextFormat("%s / %s", formatTime(playTime).c_str(), formatTime(par, false).c_str()), x + 26, y, 20,
+             timeOk ? RAYWHITE : off);
+    drawStar({ (float)x + 9.f, (float)y + 33.f }, 9.f, crashOk ? kStarGold : kStarOff, crashOk);
+    DrawText(crashOk ? "Sans plantage" : TextFormat("Plantages : %d", crashes), x + 26, y + 24, 20, crashOk ? RAYWHITE : off);
+
+    // R maintenu : barre qui se remplit avant de recommencer
+    if (restartHold > 0.f) {
+        const int cx = (GetScreenWidth() - kPanelWidth) / 2, by = GetScreenHeight() / 2 + 40, bw = 320;
+        const char* txt = "Maintiens R : recommencer";
+        DrawRectangle(cx - bw / 2 - 14, by - 36, bw + 28, 66, { 0, 0, 0, 170 });
+        DrawText(txt, cx - MeasureText(txt, 20) / 2, by - 26, 20, RAYWHITE);
+        DrawRectangle(cx - bw / 2, by + 6, bw, 10, { 60, 60, 80, 255 });
+        DrawRectangle(cx - bw / 2, by + 6, (int)(bw * std::min(1.f, restartHold / kRestartHold)), 10, kChimneyColor);
+    }
+}
+
+const char* Game::currentHint(bool force) const
+{
+    if (!force && stuckTime < kHintDelay) return nullptr;
     const char* best = nullptr;
     float bestD = 1e9f;
     const Vec3& p = world.player.pos;
@@ -1586,13 +1879,18 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
         if (!c.banner) bannerTime = 0.f;
+        crashes = c.crashes;
+        hintShown = c.hint;
+        updateCamera(1.f / 60.f, world.player.pos);   // camera valide des la premiere image (menu pause par-dessus)
     }
     if (c.menu) {
         std::string m = c.menu;
         GameState s = m == "levels" ? GameState::LevelSelect : m == "pause" ? GameState::Paused
                     : m == "complete" ? GameState::LevelComplete : m == "credits" ? GameState::Credits
                     : m == "controls" ? GameState::Controls : m == "settings" ? GameState::Settings
+                    : m == "victory" ? GameState::Victory : m == "defeat" ? GameState::Defeat
                     : GameState::MainMenu;
+        if (s == GameState::LevelComplete) finishRun();   // etoiles et record (settings.cfg n'est pas ecrit en capture)
         openMenu(s);
     }
     EnableCursor();

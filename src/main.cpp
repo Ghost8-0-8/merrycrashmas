@@ -55,6 +55,8 @@ Capture readCapture()
         else if (k == "move" && f.size() == 2) { c.setup.fwd = f[0]; c.setup.side = f[1]; }
         else if (k == "banner") c.setup.banner = v != "0";
         else if (k == "menu") c.menu = v;
+        else if (k == "crashes") c.setup.crashes = std::atoi(v.c_str());
+        else if (k == "hint") c.setup.hint = v != "0";
     }
     if (c.times.empty()) c.times.push_back(1.f);
     if (c.out.size() > 4 && c.out.substr(c.out.size() - 4) == ".png") c.out.resize(c.out.size() - 4);

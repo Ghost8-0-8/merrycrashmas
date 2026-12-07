@@ -1,6 +1,7 @@
 #pragma once
 #include "core/contract.hpp"
 #include "core/menu.hpp"
+#include "core/settings.hpp"
 #include "player/player.hpp"
 #include "raylib.h"
 #include <deque>
@@ -30,6 +31,8 @@ public:
         float yaw = -1000.f, pitch = -1000.f;   // radians, -1000 = valeur du jeu
         float fwd = 0.f, side = 0.f;            // commande de deplacement constante
         bool banner = true;
+        int crashes = 0;                        // plantages deja comptes (etoiles)
+        bool hint = false;                      // indice affiche dans la pause
     };
     void captureStart(const CaptureSetup& c);
     void screenshot(const std::string& path) { shotPath = path; }
@@ -43,8 +46,14 @@ private:
     void nextLevel();              // niveau suivant, avec le gros glitch de transition
     void goToNextLevel();          // change vraiment de niveau (au pic du glitch)
     void toggleGlitch(size_t glitchIndex);
-    void showBanner(const char* title, const char* text);   // bandeau court (chute, bug refuse)
+    // Bandeau court (chute, bug refuse) ; alarm : flash rouge de plantage (faux pour un simple avertissement)
+    void showBanner(const char* title, const char* text, bool alarm = true);
     void updateHeat(float dt);     // surchauffe du serveur : le cout des bugs cumules
+    void crash(const char* title, const char* text);   // chute, piege, surchauffe : retour au depart, compte
+    void finishRun();              // niveau fini : etoiles, record, sauvegarde (ni en mode jury, ni apres F5)
+    int bestStars(int index) const;     // record d'etoiles (sauvegarde ou session en cours)
+    float bestTime(int index) const;    // meilleur temps (s), 0 si jamais termine
+    void drawRunHud();             // en jeu : chrono, objectif et etoiles encore possibles, R maintenu
 
     // Retours visuels : secousse de camera, flash, parasites a l'ecran (reglages en haut de game.cpp)
     // shakeMeters : amplitude de secousse voulue (m), glitch : parasites 0 a 1, flash : couleur et opacite
@@ -83,7 +92,8 @@ private:
     void drawScreenFx();
     void drawOffscreenMarkers();   // fleches au bord de l'ecran vers les objectifs hors champ
     void spawnFx();
-    const char* currentHint() const;   // indice de la cheminee non livree la plus proche, si le joueur bloque
+    // Indice de la cheminee non livree la plus proche, si le joueur bloque (force : tout de suite)
+    const char* currentHint(bool force = false) const;
     void rollbackTrailFx();
 
     World world;
@@ -100,6 +110,22 @@ private:
     int lastUnlocked() const;    // dernier niveau jouable (progression, ou tous en mode jury)
     bool quitRequested = false;
     bool nextLevelPending = false;   // transition en cours : le niveau change au pic du glitch
+
+    // Bilan du niveau en cours (etoiles : fini, temps <= levelPar, zero plantage)
+    int crashes = 0;              // chutes, pieges et surchauffes depuis le debut du niveau
+    int bugUses = 0;              // bugs declenches (instantanes compris)
+    bool skipped = false;         // F5 : niveau passe, ni etoile ni record
+    int runStars = 0;             // etoiles de la partie qui vient de finir
+    float prevBest = 0.f;         // record avant cette partie (0 : premier passage)
+    bool newRecord = false;
+    double completeTime = 0.0;    // ouverture de l'ecran de fin (les etoiles apparaissent une a une)
+    int starsShown = 0;           // etoiles deja apparues (un son chacune)
+    bool timeWarned = false;      // bandeau des 30 s deja montre
+    float restartHold = 0.f;      // R maintenu (s) ; < 0 : attendre qu'il soit relache
+    bool hintShown = false;       // indice demande depuis la pause
+    float victoryFx = 0.f;        // prochain jet de confettis sur l'ecran de victoire
+    int sessionStars[Settings::kMaxSavedLevels] = {};     // records de la session (comptent aussi en mode jury)
+    float sessionBest[Settings::kMaxSavedLevels] = {};
 
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
