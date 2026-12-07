@@ -120,4 +120,5 @@ private:
     Color flashColor = WHITE;
     std::string popupText;    // "+1 cheminee" qui monte et s'efface
     float popupTime = 0.f;
+    float rewindTime = 0.f;   // effet "cassette rembobinee" apres un retour en arriere
 };

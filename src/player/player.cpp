@@ -497,8 +497,15 @@ Vector3 spriteUp(const Camera3D& cam, float up)
     return ul > 0.f ? Vector3{ u.x / ul, u.y / ul, u.z / ul } : Vector3{ 0.f, up, 0.f };
 }
 
+namespace {
+Camera3D lastCam{};      // camera du dernier drawPlayer (pour les fantomes dessines par les glitchs)
+bool haveCam = false;
+}
+
 void drawPlayer(const World& w, const Camera3D& cam)
 {
+    lastCam = cam;
+    haveCam = true;
     const Entity& p = w.player;
     Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
     float up = w.gravity >= 0 ? 1.f : -1.f;
@@ -566,4 +573,22 @@ void drawPlayer(const World& w, const Camera3D& cam)
         if (w.texturesVisible) drawGift(cam, carriedGift, head, sUp);
         else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
     }
+}
+
+void drawPlayerGhost(const World& w, Vec3 pos, Color tint)
+{
+    const Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    if (!haveCam || !w.texturesVisible) {
+        DrawCubeWires({ pos.x, pos.y, pos.z }, p.size.x, p.size.y, p.size.z, tint);
+        return;
+    }
+    // Le shader des sprites jette les pixels a moins de 50 % d'opacite : on garde l'opacite pleine et
+    // l'alpha demande assombrit la teinte (en melange additif, plus sombre = plus transparent)
+    float k = tint.a / 255.f;
+    tint = { (unsigned char)(tint.r * k), (unsigned char)(tint.g * k), (unsigned char)(tint.b * k), 255 };
+    Vector3 feet = { pos.x, pos.y - up * p.size.y / 2, pos.z };
+    float height = shownHeight > 0.f ? shownHeight : p.size.y;
+    drawSpriteBillboard(lastCam, sheets[DIR_FACE], spriteAnimFrame(kIdleAnim, animTime), kRowIdle, feet, height,
+                        { 0.f, up, 0.f }, tint);
 }

@@ -63,6 +63,7 @@ constexpr float kShakeDecay = 1.8f;           // par seconde
 constexpr float kShakeAmplitude = 0.45f;      // m au maximum
 constexpr int kSnowFlakes = 260;
 constexpr float kPopupDuration = 1.3f;
+constexpr float kRewindFx = 0.55f;            // s d'effet "cassette rembobinee" apres un retour en arriere
 constexpr float kHitStop = 0.07f;             // s de pause a chaque livraison
 constexpr float kCompleteDelay = 1.1f;        // s de crash anime avant l'ecran bleu
 constexpr float kTrailSeconds = 3.6f;
@@ -289,7 +290,7 @@ void Game::startLevel(int index)
     resetPlayerMotion();
     particles().clear();
     particles().setSnow(toV(world.boundsMin), toV(world.boundsMax), kSnowFlakes);
-    shake = flash = popupTime = 0.f;
+    shake = flash = popupTime = rewindTime = 0.f;
     camTargetY = world.player.pos.y + kCamTargetHeight;
     spawnFx();
     bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
@@ -362,6 +363,8 @@ void Game::toggleGlitch(size_t index)
         }
         resetPlayerMotion();
         rollbackTrailFx();
+        rewindTime = kRewindFx;
+        fxFov = -10.f;   // la vue se resserre puis revient : on est aspire en arriere
         glitchFx(from, { 120, 200, 255, 255 }, { 40, 80, 255, 255 });
         glitchFx(toV(world.player.pos), { 120, 200, 255, 255 }, { 255, 255, 255, 255 });
         feedback(0.1f, 0.45f, bugColor(index), 0.3f);
@@ -539,8 +542,9 @@ void Game::rollbackTrailFx()
 {
     // Fantomes bleus le long du chemin parcouru pendant les dernieres secondes
     Burst ghost;
-    ghost.count = 1; ghost.color = { 90, 170, 255, 200 }; ghost.color2 = { 180, 220, 255, 200 };
-    ghost.speed = 0.3f; ghost.size = 0.35f; ghost.gravity = 0.f; ghost.drag = 2.f; ghost.glow = true;
+    ghost.count = 2; ghost.color = { 40, 110, 255, 150 }; ghost.color2 = { 120, 200, 255, 150 };
+    ghost.speed = 0.6f; ghost.size = 0.18f; ghost.gravity = -1.f; ghost.drag = 2.f; ghost.glow = true;
+    ghost.jitter = 0.25f;
     int i = 0;
     for (const auto& s : trail) {
         if (i++ % 4) continue;
@@ -687,6 +691,7 @@ void Game::updatePlaying(float dt)
     updateCamera(dt, interpolated(prevPlayerPos, world.player.pos));
     particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
     popupTime = std::max(0.f, popupTime - dt);
+    rewindTime = std::max(0.f, rewindTime - dt);
     newBugTime = std::max(0.f, newBugTime - dt);
     for (float& v : panelPulse) v = std::max(0.f, v - dt * 2.5f);
     // Moins de 10 s : l'ecran gresille de plus en plus
@@ -1247,6 +1252,33 @@ void Game::drawScreenFx()
         int x = (w - kPanelWidth - MeasureText(txt, size)) / 2 + (int)(std::sin(t * 50.f) * 2.f);
         DrawText(txt, x + 4, 24 + 4, size, { 0, 0, 0, 140 });
         DrawText(txt, x, 24, size, { 255, (unsigned char)(60 + 120 * (1.f - beat)), 50, 255 });
+    }
+    // Retour en arriere : cassette rembobinee (teinte bleue, lignes de defilement, << REWIND)
+    if (rewindTime > 0.f && playing) {
+        float k = rewindTime / kRewindFx;   // 1 -> 0
+        float t = (float)GetTime();
+        DrawRectangle(0, 0, w, h, { 40, 90, 220, (unsigned char)(70 * k) });
+        if (flashes) {
+            for (int j = 0; j < 3; ++j) {   // bandes de bruit qui remontent l'ecran
+                int y = h - (int)std::fmod(t * 1400.f + j * h / 3.f, (float)h);
+                DrawRectangle(0, y, w, 4 + j * 3, { 255, 255, 255, (unsigned char)(70 * k) });
+                for (int q = 0; q < 12; ++q)
+                    DrawRectangle(GetRandomValue(0, w), y + GetRandomValue(-10, 10), GetRandomValue(10, 80), 2,
+                                  { 200, 230, 255, (unsigned char)(120 * k) });
+            }
+        }
+        if (std::fmod(t, 0.2f) < 0.14f || !flashes) {
+            unsigned char a = (unsigned char)(255 * std::min(1.f, k * 2.f));
+            int sz = 44, y = (int)(h * 0.16f);
+            int x = (w - kPanelWidth - (64 + MeasureText("REWIND", sz))) / 2;   // centre de la zone de jeu
+            // Deux triangles "<<" puis le texte
+            for (int q = 0; q < 2; ++q) {
+                float ox = (float)(x + q * 26);
+                DrawTriangle({ ox, y + sz / 2.f }, { ox + 26.f, y + (float)sz }, { ox + 26.f, (float)y }, { 255, 255, 255, a });
+            }
+            DrawText("REWIND", x + 64 + 3, y + 3, sz, { 20, 40, 120, a });
+            DrawText("REWIND", x + 64, y, sz, { 255, 255, 255, a });
+        }
     }
     // "+1" de livraison : monte et s'efface
     if (popupTime > 0.f && state == GameState::Playing) {
