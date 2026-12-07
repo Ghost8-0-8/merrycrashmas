@@ -33,6 +33,10 @@ void loadPlayer();
 void unloadPlayer();
 // Dessine le lutin (appele dans BeginMode3D), face a la camera.
 void drawPlayer(const World& world, const Camera3D& camera);
+// Silhouette du lutin (au repos, face camera) placee en pos, teintee : apercu d'un glitch (retour en arriere).
+// A appeler dans BeginMode3D apres drawPlayer, en BLEND_ADDITIVE : l'alpha de tint dose la luminosite.
+// Sans textures : boite en fil de fer.
+void drawPlayerGhost(const World& world, Vec3 pos, Color tint);
 // Le lutin est-il dans un solide (ex. clipping coupe au milieu d'un mur) ?
 bool playerStuck(const World& world);
 // Sort le lutin d'un solide dans lequel il se retrouve (copie de renne, retour en arriere, monde qui boucle) :

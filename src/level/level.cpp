@@ -1492,18 +1492,92 @@ bool isChimneyBody(const World& w, const Entity& e)
     return false;
 }
 
-void drawReindeer(Vector3 p, const Entity& e, Color c)
+// --- Renne de Noel en 3D (formes raylib, style jouet) ---
+// Tout tient dans la boite de collision : dos (couverture) pile sur le dessus de la boite pour
+// qu'on marche dessus, tete dans l'emprise (les copies d'escalier s'emboitent sans se traverser),
+// seuls les bois depassent vers le haut. Tete tournee dans la direction de l'escalier (vel).
+const Color kDeerBody = { 150, 96, 58, 255 };
+const Color kDeerDark = { 98, 60, 36, 255 };       // pattes, dos
+const Color kDeerLight = { 214, 182, 140, 255 };   // ventre, museau
+const Color kDeerHoof = { 40, 30, 26, 255 };
+const Color kDeerAntler = { 226, 200, 150, 255 };
+const Color kDeerBlanket = { 190, 30, 40, 255 };
+const Color kDeerGold = { 240, 190, 60, 255 };
+constexpr float kDeerBob = 0.03f;                  // m de hochement de tete
+
+void drawReindeer(Vector3 p, const Entity& e, Color)
 {
-    DrawCube(p, e.size.x, e.size.y, e.size.z, c);
-    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     float dx = e.vel.x, dz = e.vel.z;
     if (dx == 0 && dz == 0) dx = 1;
-    float half = std::fabs(dx) * e.size.x / 2 + std::fabs(dz) * e.size.z / 2;
-    Vector3 head = { p.x + dx * half, p.y + e.size.y * 0.6f, p.z + dz * half };
-    DrawCube(head, 0.5f, 0.5f, 0.5f, c);
-    DrawSphere({ head.x + dx * 0.28f, head.y, head.z + dz * 0.28f }, 0.1f, RED);   // nez
-    DrawCube({ head.x - dz * 0.2f, head.y + 0.4f, head.z - dx * 0.2f }, 0.06f, 0.4f, 0.06f, BEIGE);   // bois
-    DrawCube({ head.x + dz * 0.2f, head.y + 0.4f, head.z + dx * 0.2f }, 0.06f, 0.4f, 0.06f, BEIGE);
+    float len = std::sqrt(dx * dx + dz * dz);
+    dx /= len; dz /= len;
+    // Longueur selon la direction, largeur en travers, hauteur
+    const float L = std::fabs(dx) * e.size.x + std::fabs(dz) * e.size.z;
+    const float W = std::fabs(dz) * e.size.x + std::fabs(dx) * e.size.z;
+    const float H = e.size.y;
+    const float hl = L / 2, hw = W / 2;
+    // Petit decalage d'animation propre a chaque renne
+    const float t = (float)GetTime() + hash01((int)(e.pos.x * 13.f + e.pos.z * 7.f + e.pos.y * 3.f)) * 6.28f;
+    const float bob = std::sin(t * 2.2f) * kDeerBob;
+
+    rlPushMatrix();
+    rlTranslatef(p.x, p.y - H / 2, p.z);
+    rlRotatef(std::atan2(-dz, dx) * RAD2DEG, 0.f, 1.f, 0.f);   // +x local = avant
+    // Echelle verticale : le modele est concu pour 1 m de haut
+    rlScalef(1.f, H, 1.f);
+
+    // Pattes et sabots
+    const float legX = hl * 0.62f, legZ = hw * 0.42f, legTop = 0.48f;
+    for (float sx : { -1.f, 1.f })
+        for (float sz : { -1.f, 1.f }) {
+            Vector3 top = { sx * legX, legTop, sz * legZ }, bottom = { sx * legX, 0.08f, sz * legZ };
+            DrawCylinderEx(bottom, top, 0.07f, 0.09f, 8, kDeerDark);
+            DrawCylinderEx({ bottom.x, 0.f, bottom.z }, bottom, 0.085f, 0.075f, 8, kDeerHoof);
+        }
+
+    // Corps : capsule horizontale, dessus a 1 m ; ventre plus clair dessous
+    const float bodyR = hw * 0.62f, bodyY = 1.f - bodyR;
+    DrawCapsule({ -hl * 0.55f, bodyY, 0.f }, { hl * 0.45f, bodyY, 0.f }, bodyR, 12, 6, kDeerBody);
+    DrawCapsule({ -hl * 0.4f, bodyY - bodyR * 0.35f, 0.f }, { hl * 0.3f, bodyY - bodyR * 0.35f, 0.f },
+                bodyR * 0.72f, 10, 4, kDeerLight);
+    // Couverture rouge sur le dos (la ou on marche), liseres dores
+    DrawCube({ -hl * 0.05f, 1.f - 0.02f, 0.f }, hl * 0.9f, 0.04f, W * 0.78f, kDeerBlanket);
+    DrawCube({ -hl * 0.05f, 1.f - 0.015f, hw * 0.39f }, hl * 0.9f, 0.05f, 0.05f, kDeerGold);
+    DrawCube({ -hl * 0.05f, 1.f - 0.015f, -hw * 0.39f }, hl * 0.9f, 0.05f, 0.05f, kDeerGold);
+    // Queue blanche
+    DrawSphereEx({ -hl * 0.55f - bodyR * 0.9f, bodyY + 0.1f + std::sin(t * 6.f) * 0.02f, 0.f }, 0.09f, 6, 8, RAYWHITE);
+
+    // Cou, collier et grelot
+    Vector3 neckBase = { hl * 0.45f, bodyY + 0.05f, 0.f };
+    Vector3 headPos = { hl * 0.72f, 1.22f + bob, 0.f };
+    DrawCapsule(neckBase, { headPos.x - 0.05f, headPos.y - 0.08f, 0.f }, 0.13f, 10, 4, kDeerBody);
+    Vector3 collar = { (neckBase.x + headPos.x) / 2 - 0.02f, (neckBase.y + headPos.y) / 2 - 0.05f, 0.f };
+    DrawCylinderEx({ collar.x - 0.03f, collar.y - 0.03f, 0.f }, { collar.x + 0.03f, collar.y + 0.03f, 0.f },
+                   0.16f, 0.16f, 12, kDeerBlanket);
+    DrawSphereEx({ collar.x + 0.1f, collar.y - 0.12f, 0.f }, 0.06f, 6, 8, kDeerGold);
+
+    // Tete : crane + museau clair, nez rouge, yeux, oreilles
+    DrawSphereEx(headPos, 0.16f, 10, 12, kDeerBody);
+    Vector3 snout = { std::min(headPos.x + 0.14f, hl - 0.08f), headPos.y - 0.05f, 0.f };
+    DrawCapsule(headPos, snout, 0.1f, 8, 4, kDeerLight);
+    DrawSphereEx({ snout.x + 0.07f, snout.y + 0.01f, 0.f }, 0.06f, 8, 8, RED);
+    for (float sz : { -1.f, 1.f }) {
+        DrawSphereEx({ headPos.x + 0.08f, headPos.y + 0.06f, sz * 0.11f }, 0.03f, 6, 6, BLACK);
+        DrawCapsule({ headPos.x - 0.04f, headPos.y + 0.08f, sz * 0.12f },
+                    { headPos.x - 0.1f, headPos.y + 0.12f, sz * 0.24f }, 0.035f, 6, 3, kDeerDark);
+    }
+    // Bois : une perche par cote qui monte vers l'arriere, avec deux andouillers
+    for (float sz : { -1.f, 1.f }) {
+        Vector3 a = { headPos.x - 0.04f, headPos.y + 0.12f, sz * 0.07f };
+        Vector3 b = { headPos.x - 0.14f, headPos.y + 0.42f, sz * 0.2f };
+        Vector3 c = { headPos.x - 0.3f, headPos.y + 0.62f, sz * 0.26f };
+        DrawCylinderEx(a, b, 0.03f, 0.025f, 6, kDeerAntler);
+        DrawCylinderEx(b, c, 0.025f, 0.018f, 6, kDeerAntler);
+        DrawCylinderEx(b, { b.x + 0.12f, b.y + 0.16f, b.z + sz * 0.02f }, 0.02f, 0.012f, 6, kDeerAntler);
+        Vector3 m = { (b.x + c.x) / 2, (b.y + c.y) / 2, (b.z + c.z) / 2 };
+        DrawCylinderEx(m, { m.x + 0.02f, m.y + 0.18f, m.z + sz * 0.04f }, 0.018f, 0.01f, 6, kDeerAntler);
+    }
+    rlPopMatrix();
 }
 }
 

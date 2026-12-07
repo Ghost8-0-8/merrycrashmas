@@ -25,6 +25,8 @@ private:
     void play(int index);          // demarre un niveau et passe en jeu
     void resume();
     void stopAllGlitches();
+    void nextLevel();              // niveau suivant, avec le gros glitch de transition
+    void goToNextLevel();          // change vraiment de niveau (au pic du glitch)
     void toggleGlitch(size_t glitchIndex);
     void showBanner(const char* title, const char* text);   // bandeau court (chute, bug refuse)
     void updateHeat(float dt);     // surchauffe du serveur : le cout des bugs cumules
@@ -73,6 +75,7 @@ private:
     int level = 0;
     bool debugAllBugs = false;   // F6 : tous les bugs disponibles
     bool quitRequested = false;
+    bool nextLevelPending = false;   // transition en cours : le niveau change au pic du glitch
 
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
@@ -117,4 +120,5 @@ private:
     Color flashColor = WHITE;
     std::string popupText;    // "+1 cheminee" qui monte et s'efface
     float popupTime = 0.f;
+    float rewindTime = 0.f;   // effet "cassette rembobinee" apres un retour en arriere
 };
