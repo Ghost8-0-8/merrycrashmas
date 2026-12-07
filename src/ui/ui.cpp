@@ -84,7 +84,7 @@ void duck(float seconds, float level = kMusicDuck)
 
 // Sons du contrat (playSfx) : nullptr = pas encore de fichier, l'appel ne fait rien
 const char* const kSfxPaths[SFX_COUNT] = {
-    nullptr,                          // SFX_JUMP
+    "assets/sfx/jump.ogg",            // SFX_JUMP : s'il manque, son de saut genere (makeJumpWave)
     "assets/sfx/collectgift.ogg",     // SFX_PICKUP : le lutin ramasse un cadeau
     "assets/sfx/sendgift.ogg",        // SFX_DELIVER : le cadeau part dans la cheminee
     nullptr,                          // SFX_GLITCH (les glitchs jouent leur propre son)
@@ -96,6 +96,55 @@ const bool kSfxDuck[SFX_COUNT] = { false, false, true, false, false, false };
 Sound sfx[SFX_COUNT]{};
 bool sfxOk[SFX_COUNT]{};
 float sfxSeconds[SFX_COUNT]{};
+
+// --- Saut genere (pas de fichier de saut) : "boing" qui monte, souffle d'elan, grelot du bonnet ---
+constexpr int kJumpRate = 44100;
+constexpr float kJumpLength = 0.32f;       // s
+constexpr float kJumpSweep = 0.16f;        // s du "boing"
+constexpr float kJumpFreqLow = 280.f, kJumpFreqHigh = 650.f;   // Hz
+constexpr float kJumpBell = 2350.f;        // Hz du grelot
+constexpr float kJumpPitchJitter = 0.06f;
+constexpr float kJumpVolume = 0.7f;        // un peu en retrait : on saute souvent
+bool jumpGenerated = false;
+
+Wave makeJumpWave()
+{
+    const int n = (int)(kJumpLength * kJumpRate);
+    float* data = (float*)MemAlloc(n * sizeof(float));
+    float phase = 0.f, noise = 0.f;
+    unsigned int seed = 12345u;
+    for (int i = 0; i < n; ++i) {
+        float t = (float)i / kJumpRate;
+        // Boing : sinus dont la frequence monte vite puis se stabilise, attaque 5 ms, decroissance
+        float k = t < kJumpSweep ? t / kJumpSweep : 1.f;
+        float freq = kJumpFreqLow + (kJumpFreqHigh - kJumpFreqLow) * (1.f - (1.f - k) * (1.f - k));
+        phase += 2.f * PI * freq / kJumpRate;
+        float env = std::fmin(1.f, t / 0.005f) * std::exp(-t / 0.07f);
+        float boing = (std::sin(phase) + 0.3f * std::sin(2.f * phase)) * env;
+        // Souffle d'elan : bruit filtre, tres court
+        seed = seed * 1664525u + 1013904223u;
+        float white = ((seed >> 9) & 0xFFFF) / 32768.f - 1.f;
+        noise += (white - noise) * 0.25f;
+        float whoosh = noise * std::exp(-t / 0.03f) * 0.5f;
+        // Grelot : deux partiels inharmoniques qui sonnent un peu plus longtemps
+        float bt = t - 0.02f;
+        float bell = bt > 0.f ? (std::sin(2.f * PI * kJumpBell * bt) + 0.5f * std::sin(2.f * PI * kJumpBell * 2.76f * bt))
+                                * std::exp(-bt / 0.09f) * 0.22f : 0.f;
+        data[i] = boing * 0.7f + whoosh + bell;
+    }
+    // Fondu de sortie, puis normalisation (les trois couches additionnees peuvent depasser 1)
+    for (int i = n - n / 10; i < n; ++i) data[i] *= (float)(n - i) / (n / 10);
+    float peak = 0.f;
+    for (int i = 0; i < n; ++i) peak = std::fmax(peak, std::fabs(data[i]));
+    if (peak > 0.f) for (int i = 0; i < n; ++i) data[i] *= kSfxPeak / peak;
+    Wave w{};
+    w.frameCount = (unsigned int)n;
+    w.sampleRate = kJumpRate;
+    w.sampleSize = 32;
+    w.channels = 1;
+    w.data = data;
+    return w;
+}
 // Survol de menu : copie du son de ramassage (son propre pitch, ne coupe pas le clic)
 constexpr float kHoverPitch = 1.5f;
 constexpr float kHoverVolume = 0.35f;
@@ -210,6 +259,16 @@ bool loadAssets()
     }
     for (int i = 0; i < SFX_COUNT; ++i) {
         if (!kSfxPaths[i]) continue;
+        if (i == SFX_JUMP && !FileExists(kSfxPaths[i])) {   // pas de fichier : son de saut genere
+            Wave w = makeJumpWave();
+            sfxSeconds[i] = kJumpLength;
+            sfx[i] = LoadSoundFromWave(w);
+            UnloadWave(w);
+            sfxOk[i] = IsSoundValid(sfx[i]);
+            jumpGenerated = true;
+            TraceLog(LOG_INFO, "SFX: saut genere (pas de %s)", kSfxPaths[i]);
+            continue;
+        }
         sfx[i] = loadNormalized(kSfxPaths[i], sfxSeconds[i]);
         sfxOk[i] = IsSoundValid(sfx[i]);
         if (!sfxOk[i]) {
@@ -293,10 +352,12 @@ void drawHUD(const World& w)
 void playSfx(int id)
 {
     if (id < 0 || id >= SFX_COUNT || !sfxOk[id]) return;
-    SetSoundVolume(sfx[id], settings().sfxVolume);
+    SetSoundVolume(sfx[id], settings().sfxVolume * (id == SFX_JUMP ? kJumpVolume : 1.f));
+    // Saut : hauteur legerement differente a chaque fois
+    SetSoundPitch(sfx[id], id == SFX_JUMP ? 1.f + GetRandomValue(-100, 100) / 100.f * kJumpPitchJitter : 1.f);
     PlaySound(sfx[id]);
     if (kSfxDuck[id]) duck(sfxSeconds[id]);
-    TraceLog(LOG_INFO, "SFX: %s", kSfxPaths[id]);
+    TraceLog(LOG_INFO, "SFX: %s", id == SFX_JUMP && jumpGenerated ? "saut genere" : kSfxPaths[id]);
 }
 
 void playMenuClick()
