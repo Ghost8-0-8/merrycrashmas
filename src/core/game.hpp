@@ -52,6 +52,7 @@ private:
     void deathFx(Vector3 at);
     void addShake(float amount);
     void drawScreenFx();
+    void drawOffscreenMarkers();   // fleches au bord de l'ecran vers les objectifs hors champ
     void spawnFx();
     void rollbackTrailFx();
 

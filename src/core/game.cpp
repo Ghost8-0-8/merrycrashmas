@@ -6,6 +6,7 @@
 #include "player/player.hpp"
 #include "ui/ui.hpp"
 #include "boss/boss.hpp"
+#include "rlgl.h"
 #include <algorithm>
 #include <cmath>
 
@@ -71,30 +72,133 @@ Vector3 unoccluded(const World& w, Vector3 target, Vector3 wanted)
     return wanted;
 }
 
-// Fleche qui flotte et pointe vers une cible
-void drawArrow(Vector3 at, float dir, Color c)
+// --- Reperes : ou aller ---
+const Color kGiftColor = { 255, 200, 40, 255 };
+const Color kChimneyColor = { 255, 70, 50, 255 };
+
+// Objectifs du moment : cadeaux visibles (mains vides) ou cheminees a livrer (cadeau en main)
+std::vector<const Entity*> objectives(const World& w)
 {
-    float bob = std::sin((float)GetTime() * 4.f) * 0.15f;
-    Vector3 tip = { at.x, at.y + dir * (0.6f + bob), at.z };
-    Vector3 base = { at.x, at.y + dir * (1.2f + bob), at.z };
-    DrawCylinderEx(base, tip, 0.3f, 0.f, 8, c);
-    DrawCylinderEx({ base.x, base.y + dir * 0.6f, base.z }, base, 0.1f, 0.1f, 6, c);
+    std::vector<const Entity*> v;
+    for (const Entity& e : w.entities) {
+        if (!e.visible) continue;
+        if (!w.carryingGift && e.kind == Kind::Gift) v.push_back(&e);
+        if (w.carryingGift && e.kind == Kind::Chimney && !e.used) v.push_back(&e);
+    }
+    return v;
+}
+
+float dist3(Vec3 a, Vec3 b)
+{
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+const Entity* nearestObjective(const World& w)
+{
+    const Entity* best = nullptr;
+    float bd = 1e9f;
+    for (const Entity* e : objectives(w)) {
+        float d = dist3(e->pos, w.player.pos);
+        if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+}
+
+// Point ou viser sur un objectif : dessus du cadeau, ouverture de la cheminee
+Vector3 objectiveAnchor(const Entity& e, float& dir)
+{
+    dir = e.kind == Kind::Chimney && isCeilingMounted(e) ? -1.f : 1.f;   // cheminee au plafond : par dessous
+    return { e.pos.x, e.pos.y + dir * e.size.y / 2, e.pos.z };
+}
+
+// Fleche 3D qui flotte, pulse et brille au-dessus d'une cible
+void drawArrow(Vector3 at, float dir, Color c, float phase, bool nearest)
+{
+    float t = (float)GetTime();
+    float bob = std::sin(t * 4.f + phase) * 0.15f;
+    float k = (nearest ? 1.15f : 0.85f) * (1.f + 0.08f * std::sin(t * 6.f + phase));
+    Vector3 tip = { at.x, at.y + dir * (0.55f + bob), at.z };
+    Vector3 base = { at.x, at.y + dir * (0.55f + bob + 0.6f * k), at.z };
+    Vector3 tail = { base.x, base.y + dir * 0.55f * k, base.z };
+    // Halo lumineux derriere la fleche
+    rlDrawRenderBatchActive();
+    BeginBlendMode(BLEND_ADDITIVE);
+    DrawSphereEx({ base.x, base.y - dir * 0.15f, base.z }, 0.55f * k, 8, 10, ColorAlpha(c, nearest ? 0.22f : 0.12f));
+    rlDrawRenderBatchActive();
+    EndBlendMode();
+    DrawCylinderEx(base, tip, 0.32f * k, 0.f, 12, c);
+    DrawCylinderEx(tail, base, 0.11f * k, 0.11f * k, 8, c);
+    DrawCylinderWiresEx(base, tip, 0.32f * k, 0.f, 12, ColorBrightness(c, -0.35f));
+}
+
+// Anneaux qui s'elargissent et s'effacent autour d'une cible (cote "sol" de la cible)
+void drawRings(Vector3 at, float radius, Color c, float phase)
+{
+    float t = (float)GetTime();
+    for (int i = 0; i < 2; ++i) {
+        float p = std::fmod(t * 0.8f + phase + i * 0.5f, 1.f);
+        DrawCircle3D({ at.x, at.y + 0.03f, at.z }, radius * (0.6f + 0.8f * p), { 1.f, 0.f, 0.f }, 90.f,
+                     ColorAlpha(c, 0.8f * (1.f - p)));
+    }
 }
 
 void drawMarkers(const World& w)
 {
-    for (const Entity& e : w.entities) {
-        if (!e.visible) continue;
-        if (!w.carryingGift && e.kind == Kind::Gift)
-            drawArrow({ e.pos.x, e.pos.y + e.size.y / 2, e.pos.z }, 1.f, GOLD);
-        if (w.carryingGift && e.kind == Kind::Chimney && !e.used) {
-            float dir = isCeilingMounted(e) ? -1.f : 1.f;   // cheminee au plafond : fleche en dessous
-            Vector3 top = { e.pos.x, e.pos.y + dir * e.size.y / 2, e.pos.z };
-            drawArrow(top, dir, RED);
-            // Colonne de lumiere pour reperer les cheminees de loin
-            Vector3 far = { top.x, top.y + dir * 6.f, top.z };
-            DrawCylinderEx(top, far, 0.4f, 0.4f, 8, { 255, 60, 40, 50 });
+    const Entity* nearest = nearestObjective(w);
+    for (const Entity* e : objectives(w)) {
+        float dir;
+        Vector3 top = objectiveAnchor(*e, dir);
+        float phase = e->pos.x * 1.3f + e->pos.z * 0.7f;
+        bool isNearest = e == nearest;
+        if (e->kind == Kind::Gift) {
+            drawArrow(top, 1.f, kGiftColor, phase, isNearest);
+            drawRings({ e->pos.x, e->pos.y - e->size.y / 2, e->pos.z }, 0.6f, kGiftColor, phase);
+        } else {
+            drawArrow(top, dir, kChimneyColor, phase, isNearest);
+            drawRings(top, std::max(e->size.x, e->size.z) * 0.6f, kChimneyColor, phase);
+            // Colonne de lumiere qui s'estompe vers le haut, pour reperer les cheminees de loin
+            rlDrawRenderBatchActive();
+            BeginBlendMode(BLEND_ADDITIVE);
+            for (int i = 0; i < 4; ++i) {
+                Vector3 a0 = { top.x, top.y + dir * (1.6f + i * 1.6f), top.z };
+                Vector3 a1 = { top.x, top.y + dir * (1.6f + (i + 1) * 1.6f), top.z };
+                DrawCylinderEx(a0, a1, 0.35f, 0.35f, 10, ColorAlpha(kChimneyColor, (isNearest ? 0.22f : 0.12f) * (1.f - i / 4.f)));
+            }
+            rlDrawRenderBatchActive();
+            EndBlendMode();
         }
+    }
+}
+
+// Fleche plate au sol, autour des pieds du lutin, vers l'objectif le plus proche
+void drawGuide(const World& w)
+{
+    const Entity* target = nearestObjective(w);
+    if (!target) return;
+    const Entity& p = w.player;
+    float dx = target->pos.x - p.pos.x, dz = target->pos.z - p.pos.z;
+    float d = std::sqrt(dx * dx + dz * dz);
+    if (d < 2.5f) return;   // deja tout pres : les fleches au-dessus suffisent
+    dx /= d; dz /= d;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    float scale = p.size.y / 1.2f;
+    float y = p.pos.y - up * (p.size.y / 2 - 0.04f);
+    float t = (float)GetTime();
+    float r0 = (0.75f + 0.08f * std::sin(t * 5.f)) * scale;
+    Color c = target->kind == Kind::Gift ? kGiftColor : kChimneyColor;
+    float px = -dz, pz = dx;   // perpendiculaire
+    // Trois chevrons qui s'allument l'un apres l'autre vers la cible
+    for (int i = 0; i < 3; ++i) {
+        float r = r0 + i * 0.32f * scale;
+        float a = 0.35f + 0.65f * (0.5f + 0.5f * std::sin(t * 7.f - i * 1.2f));
+        Vector3 tip = { p.pos.x + dx * (r + 0.3f * scale), y, p.pos.z + dz * (r + 0.3f * scale) };
+        Vector3 l = { p.pos.x + dx * r + px * 0.28f * scale, y, p.pos.z + dz * r + pz * 0.28f * scale };
+        Vector3 rr = { p.pos.x + dx * r - px * 0.28f * scale, y, p.pos.z + dz * r - pz * 0.28f * scale };
+        Vector3 notch = { p.pos.x + dx * (r + 0.12f * scale), y, p.pos.z + dz * (r + 0.12f * scale) };
+        Color ci = ColorAlpha(c, a);
+        // Deux faces (visible de dessus comme de dessous, gravite inversee)
+        DrawTriangle3D(tip, l, notch, ci); DrawTriangle3D(tip, notch, l, ci);
+        DrawTriangle3D(tip, notch, rr, ci); DrawTriangle3D(tip, rr, notch, ci);
     }
 }
 
@@ -850,9 +954,77 @@ void Game::drawBanner()
     DrawText(text, (w - MeasureText(text, 20)) / 2, y + 40, 20, { 255, 220, 120, alpha });
 }
 
+void Game::drawOffscreenMarkers()
+{
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    const float margin = 56.f, panelBottom = 10.f + 46.f * (glitches.size() + 1) + 40.f;
+    Vector2 center = { w * 0.5f, h * 0.5f };
+    Vector3 fwd = { camera.target.x - camera.position.x, camera.target.y - camera.position.y,
+                    camera.target.z - camera.position.z };
+    std::vector<const Entity*> targets;
+    if (world.carryingGift) targets = objectives(world);              // toutes les cheminees restantes
+    else if (const Entity* g = nearestObjective(world)) targets.push_back(g);   // le cadeau le plus proche
+    const Entity* nearest = nearestObjective(world);
+    float t = (float)GetTime();
+
+    for (const Entity* e : targets) {
+        float dir;
+        Vector3 a = objectiveAnchor(*e, dir);
+        Vector3 rel = { a.x - camera.position.x, a.y - camera.position.y, a.z - camera.position.z };
+        bool behind = rel.x * fwd.x + rel.y * fwd.y + rel.z * fwd.z < 0.f;
+        Vector2 s = GetWorldToScreen(a, camera);
+        bool onScreen = !behind && s.x > margin && s.x < w - margin && s.y > margin && s.y < h - 110.f;
+        if (onScreen) continue;   // visible : la fleche 3D suffit
+        Vector2 v = { s.x - center.x, s.y - center.y };
+        if (behind) v = { -v.x, -v.y };
+        if (v.x == 0.f && v.y == 0.f) v = { 0.f, 1.f };
+        // Ramene sur le bord de l'ecran (en evitant le panneau des bugs et la barre du bas)
+        float right = w - margin, top = margin, bottom = h - 120.f, left = margin;
+        float k = 1e9f;
+        if (v.x > 0) k = std::min(k, (right - center.x) / v.x);
+        if (v.x < 0) k = std::min(k, (left - center.x) / v.x);
+        if (v.y > 0) k = std::min(k, (bottom - center.y) / v.y);
+        if (v.y < 0) k = std::min(k, (top - center.y) / v.y);
+        Vector2 p = { center.x + v.x * k, center.y + v.y * k };
+        if (p.y < panelBottom && p.x > w - kPanelWidth - 70) p.x = w - kPanelWidth - 70.f;
+
+        float len = std::sqrt(v.x * v.x + v.y * v.y);
+        Vector2 d = { v.x / len, v.y / len }, n = { -d.y, d.x };
+        Color c = e->kind == Kind::Gift ? kGiftColor : kChimneyColor;
+        float pulse = e == nearest ? 1.f + 0.12f * std::sin(t * 6.f) : 0.85f;
+        float r = 22.f * pulse;
+        // Pastille + pointe vers la cible
+        Vector2 tip = { p.x + d.x * (r + 20.f), p.y + d.y * (r + 20.f) };
+        Vector2 b1 = { p.x + d.x * (r - 4.f) + n.x * 15.f, p.y + d.y * (r - 4.f) + n.y * 15.f };
+        Vector2 b2 = { p.x + d.x * (r - 4.f) - n.x * 15.f, p.y + d.y * (r - 4.f) - n.y * 15.f };
+        DrawCircleV(p, r + 3.f, { 0, 0, 0, 150 });
+        DrawTriangle(tip, b2, b1, c);
+        DrawTriangle(tip, b1, b2, c);
+        DrawCircleV(p, r, ColorAlpha(c, 0.9f));
+        DrawCircleV(p, r - 4.f, { 20, 20, 40, 230 });
+        // Icone : cadeau (boite + ruban) ou cheminee (conduit + fumee)
+        if (e->kind == Kind::Gift) {
+            DrawRectangle((int)p.x - 8, (int)p.y - 5, 16, 12, c);
+            DrawRectangle((int)p.x - 1, (int)p.y - 5, 3, 12, RED);
+            DrawRectangle((int)p.x - 9, (int)p.y - 9, 18, 4, c);
+        } else {
+            DrawRectangle((int)p.x - 6, (int)p.y - 4, 12, 12, c);
+            DrawRectangle((int)p.x - 8, (int)p.y - 7, 16, 4, c);
+            DrawCircle((int)p.x + 2, (int)p.y - 12, 3, { 200, 200, 210, 200 });
+        }
+        const char* txt = TextFormat("%d m", (int)std::round(dist3(e->pos, world.player.pos)));
+        // Distance du cote oppose a la pointe (ne la cache pas)
+        int tw = MeasureText(txt, 16);
+        Vector2 tp = { p.x - d.x * (r + 16.f) - tw / 2.f, p.y - d.y * (r + 14.f) - 8.f };
+        DrawText(txt, (int)tp.x + 1, (int)tp.y + 1, 16, BLACK);
+        DrawText(txt, (int)tp.x, (int)tp.y, 16, RAYWHITE);
+    }
+}
+
 void Game::drawPlayingHud(bool banner)
 {
     drawHUD(world);
+    if (state == GameState::Playing) drawOffscreenMarkers();
     int h = GetScreenHeight();
     const char* goal = world.carryingGift
         ? "Livre le cadeau dans une cheminee (fleche rouge)"
@@ -944,7 +1116,7 @@ void Game::draw()
     BeginMode3D(camera);
     drawLevel(world, camera);
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
-    if (state == GameState::Playing) drawMarkers(world);
+    if (state == GameState::Playing) { drawMarkers(world); drawGuide(world); }
     particles().draw();
     for (Glitch* g : active) g->draw(world);
     if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
