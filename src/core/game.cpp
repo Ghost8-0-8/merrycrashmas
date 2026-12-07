@@ -1678,8 +1678,9 @@ void Game::drawScreenFx()
         DrawText(txt, x + 3, y + 3, size, { 0, 0, 0, (unsigned char)(a / 2) });
         DrawText(txt, x, y, size, { 255, 220, 90, a });
     }
-    // Bug active / coupe : message central dans un cadre a sa couleur (grossit puis s'efface)
-    if (toastTime > 0.f && playing) {
+    // Bug active / coupe : message central dans un cadre a sa couleur (grossit puis s'efface).
+    // Pas pendant le crash de fin de niveau : toastTime y est fige et les bugs sont deja coupes
+    if (toastTime > 0.f && playing && completeDelay <= 0.f) {
         float age = kToastDuration - toastTime;
         float scale = age < 0.1f ? 1.3f - 3.f * age : 1.f;
         float a = std::min(1.f, toastTime / 0.3f);
