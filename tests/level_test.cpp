@@ -142,6 +142,12 @@ struct Sim {
         return false;
     }
 
+    // Message sans argument : copie telle quelle (pas de format non litteral, -Wformat-security sous gcc)
+    bool fail(const char* msg)
+    {
+        if (error.empty()) error = msg;
+        return false;
+    }
     template <typename... A> bool fail(const char* fmt, A... a)
     {
         char buf[256];
