@@ -25,9 +25,16 @@ public:
     static constexpr int kNone = -1;
 
     static constexpr int kDefaultItemH = 44, kCompactItemH = 36, kTightItemH = 34;   // px par element
-    void clear() { items.clear(); selected = 0; openTime = (float)GetTime(); selY = -1.f; hover.clear(); itemH = kDefaultItemH; }
+    void clear()
+    {
+        items.clear(); selected = 0; openTime = (float)GetTime(); selY = -1.f; hover.clear(); itemH = kDefaultItemH;
+        fresh = true;
+        confirmReady = 0;   // Entree / Espace : a relacher avant de valider (voir confirmPressed)
+    }
     // Elements plus serres (longues listes, ex. choix du niveau)
     void compact(int h = kCompactItemH) { itemH = h; }
+    // Lignes resserrees si besoin (jamais plus que kDefaultItemH) : tous les elements tiennent en height px
+    void fit(int height);
     void button(int id, const std::string& label, bool enabled = true);
     void header(const std::string& label);   // titre de section, saute par la selection
     // Zone d'un element au dernier draw (pour dessiner a cote : etoiles, cadenas...), vide avant le premier draw
@@ -51,6 +58,7 @@ public:
 
 private:
     int handleInput();              // entrees clavier / souris, appele par update()
+    bool confirmPressed();          // Entree ou Espace vient d'etre appuye (et relache depuis l'ouverture)
     void adjust(MenuItem& it, int dir);
     void moveSelection(int dir);
 
@@ -63,6 +71,7 @@ private:
     bool fresh = true;              // premier update apres clear() : pas de son de survol
     bool dragging = false;
     bool backHint = true;
+    unsigned confirmReady = 0;      // un bit par touche de validation, vue relachee depuis clear()
     // Animation : fondu a l'ouverture, cadre de selection qui glisse, bouton survole qui grossit
     float openTime = 0.f;
     float selY = -1.f;
