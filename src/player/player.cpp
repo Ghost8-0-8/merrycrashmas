@@ -6,6 +6,7 @@
 #include "rlgl.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 // --- Reglages du lutin ---
@@ -39,6 +40,10 @@ constexpr float kGiftLag = 0.035f;     // s de retard du cadeau sur le lutin
 constexpr float kAppearTime = 0.45f;   // s pour se materialiser
 constexpr float kResizeSpeed = 14.f;   // 1/s, la taille affichee suit la vraie taille
 constexpr float kDirMargin = 0.25f;    // marge avant de changer de planche de direction
+constexpr float kLean = 0.14f;         // penche max du sprite en course laterale (environ 8 deg)
+constexpr float kLandPose = 0.5f;      // m : pose de reception (jambes tendues) seulement aussi pres du sol
+constexpr float kNearCamera = 0.9f;    // m : camera plus pres du lutin -> sprite pas dessine (taille normale)
+constexpr float kFallStretch = 0.12f;  // etirement max du sprite en chute rapide
 
 // --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
 constexpr int kSheetCols = 8, kSheetRows = 4;
@@ -69,6 +74,8 @@ float shownHeight = 0.f;   // taille affichee : suit la vraie taille en douceur 
 Vector3 giftSway{}, giftSwayVel{};   // decalage du cadeau porte (inertie)
 float appear = 1.f;        // 0 -> 1 : le lutin se materialise (debut de niveau, reapparition)
 int shownDirIndex = 0;     // planche affichee (voir drawPlayer)
+float bonkSpeed = 0.f;     // vitesse de la tete contre un plafond pendant la frame (effet seulement)
+float skidCooldown = 0.f;  // s avant la prochaine poussiere de derapage
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -167,6 +174,7 @@ void moveAxis(World& w, int axis, float delta, bool canStep = false)
             // Au sol si l'obstacle est du cote de la gravite
             bool obstacleBelow = !before;
             if ((w.gravity >= 0) == obstacleBelow) grounded = true;
+            else bonkSpeed = std::fmax(bonkSpeed, p.vel.y * (w.gravity >= 0 ? 1.f : -1.f));   // tete cognee
             p.vel.y = 0;
         }
     }
@@ -240,31 +248,153 @@ bool receivesShadow(const World& w, const Entity& e)
     return e.visible || !w.texturesVisible;
 }
 
+// Surface ou le lutin se poserait en tombant (pieds a la hauteur feet)
+struct Landing {
+    float surface = 0.f;                     // hauteur de la face d'arrivee
+    float x0 = 0.f, x1 = 0.f, z0 = 0.f, z1 = 0.f;   // etendue de cette face sous le lutin (pour l'ombre)
+};
+
+// Face (cote gravite) la plus haute parmi celles qui recouvrent l'empreinte du lutin, comme la collision.
+// Faux au-dessus du vide.
+bool landingBelow(const World& w, float feet, Landing& out)
+{
+    const Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    // Empreinte des pieds (90 %) et pas seulement le centre : au bord d'une plateforme l'ombre reste
+    auto under = [&](const Entity& e) {
+        return std::fabs(p.pos.x - e.pos.x) * 2 < e.size.x + p.size.x * 0.9f
+            && std::fabs(p.pos.z - e.pos.z) * 2 < e.size.z + p.size.z * 0.9f;
+    };
+    bool found = false;
+    for (const Entity& e : w.entities) {
+        if (!receivesShadow(w, e) || !under(e)) continue;
+        float s = e.pos.y + up * e.size.y / 2;               // face tournee vers le lutin
+        if ((feet - s) * up < -kShadowTolerance) continue;   // surface pas sous les pieds
+        if (!found || (s - out.surface) * up > 0) { out.surface = s; found = true; }
+    }
+    if (!found) return false;
+    auto atSurface = [&](const Entity& e) {
+        return receivesShadow(w, e) && std::fabs(e.pos.y + up * e.size.y / 2 - out.surface) <= 0.01f;
+    };
+    // Etendue : toutes les faces a cette hauteur sous l'empreinte (deux caisses jointives = une seule surface)
+    bool first = true;
+    for (const Entity& e : w.entities) {
+        if (!atSurface(e) || !under(e)) continue;
+        float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+        float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+        out.x0 = first ? x0 : std::fmin(out.x0, x0); out.x1 = first ? x1 : std::fmax(out.x1, x1);
+        out.z0 = first ? z0 : std::fmin(out.z0, z0); out.z1 = first ? z1 : std::fmax(out.z1, z1);
+        first = false;
+    }
+    // Plus les dalles accolees dans le prolongement, a portee du disque (meme rangee en z pour l'etendue en x,
+    // meme colonne en x pour l'etendue en z) : un sol fait de plusieurs dalles n'a pas de coupure nette au
+    // raccord, et un trou voisin garde la sienne
+    const Landing core = out;
+    const float reach = kShadowRadius * p.size.y / kBaseHeight;
+    constexpr float kJoin = 0.02f;   // m : jeu entre deux dalles accolees
+    for (const Entity& e : w.entities) {
+        if (!atSurface(e) || under(e)) continue;
+        float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+        float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+        if (z0 <= p.pos.z && p.pos.z <= z1 && x0 <= core.x1 + kJoin && x1 >= core.x0 - kJoin
+            && x0 < p.pos.x + reach && x1 > p.pos.x - reach) {
+            out.x0 = std::fmin(out.x0, x0); out.x1 = std::fmax(out.x1, x1);
+        }
+        if (x0 <= p.pos.x && p.pos.x <= x1 && z0 <= core.z1 + kJoin && z1 >= core.z0 - kJoin
+            && z0 < p.pos.z + reach && z1 > p.pos.z - reach) {
+            out.z0 = std::fmin(out.z0, z0); out.z1 = std::fmax(out.z1, z1);
+        }
+    }
+    return true;
+}
+
+// Disque d'ombre a plat, plein au centre et fondu au bord (un bord net se lit comme un trou).
+// Au bord d'une plateforme, centre ramene sur la face et disque coupe au bord : demi-disque sous les pieds,
+// rien ne pend au-dessus du vide.
+void shadowDisc(Vector3 c, float r, unsigned char alpha, const Landing& l)
+{
+    constexpr int kSeg = 24;
+    const Color in = { 0, 0, 0, alpha }, out = { 0, 0, 0, 0 };
+    c = { std::clamp(c.x, l.x0, l.x1), c.y, std::clamp(c.z, l.z0, l.z1) };
+    auto at = [&](int i, float k) {
+        float a = 2.f * PI * (float)i / kSeg;
+        return Vector3{ std::clamp(c.x + std::cos(a) * r * k, l.x0, l.x1), c.y,
+                        std::clamp(c.z + std::sin(a) * r * k, l.z0, l.z1) };
+    };
+    // Les deux sens de rotation : la face cachee est eliminee (vue d'en haut ou du plafond)
+    auto tri = [](Vector3 a, Color ca, Vector3 b, Color cb, Vector3 d, Color cd) {
+        rlColor4ub(ca.r, ca.g, ca.b, ca.a); rlVertex3f(a.x, a.y, a.z);
+        rlColor4ub(cb.r, cb.g, cb.b, cb.a); rlVertex3f(b.x, b.y, b.z);
+        rlColor4ub(cd.r, cd.g, cd.b, cd.a); rlVertex3f(d.x, d.y, d.z);
+        rlColor4ub(ca.r, ca.g, ca.b, ca.a); rlVertex3f(a.x, a.y, a.z);
+        rlColor4ub(cd.r, cd.g, cd.b, cd.a); rlVertex3f(d.x, d.y, d.z);
+        rlColor4ub(cb.r, cb.g, cb.b, cb.a); rlVertex3f(b.x, b.y, b.z);
+    };
+    rlCheckRenderBatchLimit(kSeg * 18);
+    rlBegin(RL_TRIANGLES);
+    for (int i = 0; i < kSeg; ++i) {
+        tri(c, in, at(i, 0.5f), in, at(i + 1, 0.5f), in);                  // centre plein
+        tri(at(i, 0.5f), in, at(i, 1.f), out, at(i + 1, 1.f), out);        // couronne en degrade
+        tri(at(i, 0.5f), in, at(i + 1, 1.f), out, at(i + 1, 0.5f), in);
+    }
+    rlEnd();
+}
+
+// ARRAY_OUT_OF_BOUNDS actif ? Glitch de la Tache 2 reconnu a son nom : a garder en phase avec wraparound.cpp
+bool worldWraps(const World& w)
+{
+    for (const char* n : w.activeGlitches)
+        if (n && std::strcmp(n, "ARRAY_OUT_OF_BOUNDS") == 0) return true;
+    return false;
+}
+
+// Monde qui boucle, lutin au-dessus du vide : il va reapparaitre en haut de la piece (gravite inversee :
+// en bas) a la meme position x/z, sans vitesse verticale (voir wraparound.cpp). Anneau orange sur la
+// surface ou il retombera ensuite (viser le pilier du niveau 6, les chambres de l'histoire).
+void drawWrapShadow(const World& w)
+{
+    const Entity& p = w.player;
+    if (!worldWraps(w) || w.boundsMax.y <= w.boundsMin.y) return;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    float spawn = up > 0 ? w.boundsMax.y - 1.f : w.boundsMin.y + 1.f;   // centre du lutin a la reapparition
+    Landing land;
+    if (!landingBelow(w, spawn - up * p.size.y / 2, land)) return;
+    float y = land.surface + up * 0.02f;
+    if (w.texturesVisible) shadowDisc({ p.pos.x, y, p.pos.z }, kShadowRadius * p.size.y / kBaseHeight, 60, land);
+    const Color ring = { 255, 160, 0, 200 };
+    for (float k : { 1.f, 0.92f, 0.84f })
+        DrawCircle3D({ p.pos.x, y + up * 0.005f, p.pos.z }, p.size.x / 2 * k, { 1.f, 0.f, 0.f }, 90.f, ring);
+}
+
 // Ombre sous le lutin, projetee dans le sens de la gravite sur la surface ou il retomberait
 void drawShadow(const World& w)
 {
     const Entity& p = w.player;
     float up = w.gravity >= 0 ? 1.f : -1.f;
+    float scale = p.size.y / kBaseHeight;
     float feet = p.pos.y - up * p.size.y / 2;
-    bool found = false;
-    float surface = 0.f;
-    for (const Entity& e : w.entities) {
-        if (!receivesShadow(w, e)) continue;
-        if (std::fabs(p.pos.x - e.pos.x) * 2 > e.size.x || std::fabs(p.pos.z - e.pos.z) * 2 > e.size.z) continue;
-        float s = e.pos.y + up * e.size.y / 2;               // face tournee vers le lutin
-        if ((feet - s) * up < -kShadowTolerance) continue;   // surface pas sous les pieds
-        if (!found || (s - surface) * up > 0) { surface = s; found = true; }
-    }
-    if (!found) return;   // au-dessus du vide : pas d'ombre
-    float t = std::fmax(0.f, (feet - surface) * up) / kShadowMaxDist;
+    Landing land;
+    if (!landingBelow(w, feet, land)) { drawWrapShadow(w); return; }   // au-dessus du vide
+    float dist = std::fmax(0.f, (feet - land.surface) * up);
+    float t = dist / kShadowMaxDist;
     if (t >= 1.f) return;
-    float r = kShadowRadius * (p.size.y / kBaseHeight) * (1.f - 0.6f * t);
-    unsigned char alpha = (unsigned char)(160.f * (1.f - t));
-    Vector3 c = { p.pos.x, surface + up * 0.02f, p.pos.z };   // decalee pour ne pas clignoter avec la surface
-    if (w.texturesVisible)
-        DrawCylinder({ c.x, c.y - 0.005f, c.z }, r, r, 0.01f, 24, { 0, 0, 0, alpha });
-    else
-        DrawCircle3D(c, r, { 1.f, 0.f, 0.f }, 90.f, { 255, 255, 255, alpha });   // monde en fil de fer
+    float r = kShadowRadius * scale * (1.f - 0.6f * t);
+    // Jamais transparente : sur la moquette et le bois sombre elle doit rester lisible de haut
+    unsigned char alpha = (unsigned char)(90.f + 70.f * (1.f - t));
+    float y = land.surface + up * 0.02f;   // decalee pour ne pas clignoter avec la surface
+    if (w.texturesVisible) shadowDisc({ p.pos.x, y, p.pos.z }, r, alpha, land);
+    else DrawCircle3D({ p.pos.x, y, p.pos.z }, r, { 1.f, 0.f, 0.f }, 90.f, { 255, 255, 255, alpha });   // monde en fil de fer
+    if (grounded || dist <= 0.6f * scale) return;
+    // En l'air : empreinte exacte des pieds sur la surface d'arrivee (viser un rebord etroit)
+    const Color mark = { 255, 235, 180, 150 };
+    Vector3 at = { p.pos.x, y + up * 0.005f, p.pos.z };
+    DrawCircle3D(at, p.size.x / 2, { 1.f, 0.f, 0.f }, 90.f, mark);
+    DrawCircle3D(at, p.size.x / 2 * 0.9f, { 1.f, 0.f, 0.f }, 90.f, mark);
+    if (dist <= 1.5f * scale) return;
+    // Haut : pointilles des pieds a l'ombre (profondeur lisible quand la camera est derriere)
+    for (float d = 0.1f; d + 0.15f < dist; d += 0.35f)
+        DrawLine3D({ p.pos.x, feet - up * d, p.pos.z }, { p.pos.x, feet - up * (d + 0.15f), p.pos.z },
+                   { 255, 235, 180, 70 });
 }
 }
 
@@ -331,6 +461,7 @@ void resetPlayerMotion()
 
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
 bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
+float playerFacing() { return facing; }
 
 
 PlayerInput readPlayerInput(float camYaw, bool mirrored)
@@ -376,6 +507,15 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     float speed = kSpeed * std::sqrt(scale);
     float speedRatio = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z) / speed;
     animTime += moving && grounded ? dt * std::clamp(speedRatio, 0.35f, 1.f) : dt;
+    // Derapage (effet seulement) : demi-tour en pleine course, la vitesse va encore a l'oppose de la commande
+    skidCooldown = std::fmax(0.f, skidCooldown - dt);
+    float hs = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+    if (grounded && len > 0 && skidCooldown <= 0.f && hs > 3.f * std::sqrt(scale)
+        && mx * p.vel.x + mz * p.vel.z < -0.5f * hs) {
+        ev.skid = true;
+        ev.skidDir = { p.vel.x / hs, 0.f, p.vel.z / hs };
+        skidCooldown = 0.3f;
+    }
     // Inertie : on accelere vers la vitesse voulue au lieu d'y sauter d'un coup
     float rate = grounded ? (len > 0 ? kGroundAccel : kGroundDecel) : (len > 0 ? kAirAccel : kAirDecel);
     approach(p.vel, mx * speed, mz * speed, rate * dt);
@@ -400,6 +540,7 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     // Mouvement en sous-pas : meme apres un a-coup (boss : dt jusqu'a 0,1 s), pas de traversee des dalles fines
     bool wasGrounded = grounded;
     float fallSpeed = 0.f;   // vitesse de chute au moment de toucher le sol
+    bonkSpeed = 0.f;
     int steps = std::max(1, (int)std::ceil(dt / kMaxStep - 0.01f));
     float h = dt / steps;
     for (int i = 0; i < steps; ++i) {
@@ -427,6 +568,11 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
         squash = -std::fmin(0.35f, fallSpeed / 45.f);
         squashVel = 0.f;
     }
+    if (bonkSpeed > 1.5f) {   // tete cognee : le lutin s'ecrase (la collision, elle, ne change pas)
+        ev.bonk = true;
+        squash = -0.18f;
+        squashVel = 0.f;
+    }
     float hspeed = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
     // Appuis de pied cales sur l'animation de course : deux par cycle (frames 0 et 4)
     int footfall = (int)(animTime * kRunAnim.fps / (kRunAnim.frames / 2));
@@ -438,8 +584,10 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     }
     lastFootfall = footfall;
 
-    // Ressort d'ecrasement / etirement du sprite
-    squashVel += (-220.f * squash - 16.f * squashVel) * dt;
+    // Ressort d'ecrasement / etirement du sprite (dessin seulement) : en l'air il vise un etirement qui
+    // suit la vitesse verticale (allonge en chute rapide, rond au sommet du saut)
+    float stretch = grounded ? 0.f : std::clamp((std::fabs(p.vel.y) - 4.f) / 40.f, 0.f, kFallStretch);
+    squashVel += (-220.f * (squash - stretch) - 16.f * squashVel) * dt;
     squash += squashVel * dt;
     appear = std::fmin(1.f, appear + dt / kAppearTime);
     // Cadeau porte : ressort qui traine un peu derriere le lutin (balance au depart et a l'arret)
@@ -509,15 +657,31 @@ void drawPlayer(const World& w, const Camera3D& cam)
     const Entity& p = w.player;
     Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
     float up = w.gravity >= 0 ? 1.f : -1.f;
-    const Vector3 sUp = spriteUp(cam, up);
+    float scale = p.size.y / kBaseHeight;
+    // Avant et droite de l'ecran (camera roulee comprise : marche aussi camera retournee)
+    Vector3 f = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
+    Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
+    // Le lutin penche dans le sens ou il court, vu de la camera : haut du sprite decale vers la droite de l'ecran
+    static float lean = 0.f;
+    // Norme complete (pas seulement horizontale) : pendant le roulis de la camera (gravite qui s'inverse),
+    // la droite de l'ecran passe par la verticale ; le penche s'annule alors au lieu de sauter de cote
+    float rl = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z);
+    Vector3 rHat = rl > 0.f ? Vector3{ r.x / rl, 0.f, r.z / rl } : Vector3{ 0.f, 0.f, 0.f };
+    float lateral = (p.vel.x * rHat.x + p.vel.z * rHat.z) / (kSpeed * std::sqrt(scale));
+    lean += (std::clamp(lateral, -1.f, 1.f) * kLean - lean) * (1.f - std::exp(-12.f * std::fmin(GetFrameTime(), 0.1f)));
+    Vector3 sUp = spriteUp(cam, up);
+    sUp = { sUp.x + rHat.x * lean, sUp.y, sUp.z + rHat.z * lean };
+    float sl = std::sqrt(sUp.x * sUp.x + sUp.y * sUp.y + sUp.z * sUp.z);
+    sUp = { sUp.x / sl, sUp.y / sl, sUp.z / sl };
     drawShadow(w);
+    // Camera collee au lutin (piece etroite) : pas de sprite geant et flou plein ecran (ombre et cadeau restent)
+    float cx = cam.position.x - c.x, cy = cam.position.y - c.y, cz = cam.position.z - c.z;
+    bool tooClose = cx * cx + cy * cy + cz * cz < kNearCamera * kNearCamera * scale * scale;
     if (!w.texturesVisible) {
         // Glitch textures : plus de sprite, juste la boite de collision
-        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
-    } else {
+        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, { 255, 110, 110, 255 });
+    } else if (!tooClose) {
         // Planche selon la direction du lutin vue depuis la camera (marche aussi camera retournee)
-        Vector3 f = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
-        Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
         float dx = std::sin(facing), dz = std::cos(facing);
         float away = dx * f.x + dz * f.z, toRight = dx * r.x + dz * r.z;
         float m = std::sqrt(away * away + toRight * toRight);
@@ -541,6 +705,12 @@ void drawPlayer(const World& w, const Camera3D& cam)
             float t = v0 > 0 ? (v0 - p.vel.y * up) / (2.f * v0) : 0.5f;
             t = t < 0 ? 0 : t > 1 ? 1 : t;
             col = 1 + (int)(t * 5.f + 0.5f);
+            // Longue chute : pose de chute tenue, reception (jambes tendues) seulement juste avant le sol
+            if (col == 6) {
+                Landing land;
+                float feetY = c.y - up * p.size.y / 2;
+                if (!landingBelow(w, feetY, land) || (feetY - land.surface) * up > kLandPose * scale) col = 5;
+            }
         } else if (moving) {
             row = kRowRun;
             col = spriteAnimFrame(kRunAnim, animTime);
@@ -566,12 +736,24 @@ void drawPlayer(const World& w, const Camera3D& cam)
     }
 
     if (w.carryingGift) {
-        // Au-dessus de la tete, en suivant l'inclinaison du sprite
-        float above = p.size.y * (1.f + squash) + 0.35f;
+        // Au-dessus de la tete, en suivant l'inclinaison du sprite, a la taille affichee du lutin
+        // (miniature : petit cadeau, qui retrecit en douceur avec lui)
+        float h = shownHeight > 0.f ? shownHeight : p.size.y;
+        float k = h / kBaseHeight;
+        float above = h * (1.f + squash) + 0.35f * k;
+        if (grounded && moving) above += 0.05f * k * std::fabs(std::sin(animTime * kRunAnim.fps * PI / 4.f));   // rebond a chaque pas
         Vector3 feet = { c.x, c.y - up * p.size.y / 2, c.z };
         Vector3 head = { feet.x + sUp.x * above + giftSway.x, feet.y + sUp.y * above, feet.z + sUp.z * above + giftSway.z };
-        if (w.texturesVisible) drawGift(cam, carriedGift, head, sUp);
-        else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
+        if (w.texturesVisible) {
+            rlPushMatrix();
+            rlTranslatef(head.x, head.y, head.z);
+            rlScalef(k, k, k);
+            rlTranslatef(-head.x, -head.y, -head.z);
+            drawGift(cam, carriedGift, head, sUp);
+            rlPopMatrix();
+        } else {
+            DrawCubeWires({ head.x, head.y + up * 0.25f * k, head.z }, 0.5f * k, 0.5f * k, 0.5f * k, LIME);
+        }
     }
 }
 

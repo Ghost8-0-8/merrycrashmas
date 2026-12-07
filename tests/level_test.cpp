@@ -6,6 +6,7 @@
 //   cmake --build build --target level_test
 //   ./build/level_test            (Windows : build/Release/level_test.exe)   tous les scenarios
 //   ./build/level_test 9 10       seulement ces niveaux
+//   ./build/level_test -s42       autre graine (cadeaux places autrement sur la pile)
 #include "core/contract.hpp"
 #include "glitches/registry.hpp"
 #include "level/level.hpp"
@@ -32,8 +33,8 @@ void updateMusic(int, float) {}
 
 namespace {
 constexpr float kDt = 1.f / 120.f;   // pas fixe du jeu (Game::kFixedStep)
-// Surchauffe : memes reglages que game.cpp
-constexpr float kHeatPerExtraBug = 0.08f, kCoolOneBug = 0.05f, kCoolNoBug = 0.2f;
+// Surchauffe : memes reglages que game.cpp (kCrashPhaseHeat : finale, phase 2)
+constexpr float kHeatPerExtraBug = 0.08f, kCoolOneBug = 0.05f, kCoolNoBug = 0.2f, kCrashPhaseHeat = 2.f;
 
 bool blocks(const World& w, const Entity& e)
 {
@@ -54,6 +55,8 @@ struct Sim {
     std::vector<Glitch*> active;
     int level = 0;
     float heat = 0.f, t = 0.f;
+    bool crashPhase = false;   // finale : cheminees livrees, la surchauffe fait gagner
+    bool serverDown = false;   // finale terminee (serveur plante en phase 2)
     PlayerInput in;
     std::string error;
 
@@ -66,6 +69,7 @@ struct Sim {
         buildLevel(w, index);
         resetPlayerMotion();
         heat = t = 0.f;
+        crashPhase = serverDown = false;
     }
     bool isActive(const Glitch* g) const { return std::find(active.begin(), active.end(), g) != active.end(); }
 
@@ -106,6 +110,7 @@ struct Sim {
 
     bool step()
     {
+        if (serverDown) return true;   // finale gagnee : le jeu passe au crash anime
         w.timeLeft -= kDt;
         t += kDt;
         for (int i = 0; i < std::min(levelInfo(level).bugs, (int)glitches.size()); ++i) glitches[i]->tick(w, kDt);
@@ -114,12 +119,15 @@ struct Sim {
         updatePlayer(w, kDt, in);
         in.jumpPressed = in.interact = false;   // un appui = un seul pas
         int n = (int)active.size();
-        if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * kDt;
+        if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * (crashPhase ? kCrashPhaseHeat : 1.f) * kDt;
         else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * kDt;
         heat = std::clamp(heat, 0.f, 1.f);
+        if (heat >= 1.f && crashPhase) { serverDown = true; return true; }
         if (heat >= 1.f) return fail("CPU OVERHEAT");
         if (isOutOfLevel(w)) return fail("SEGMENTATION FAULT (tombe hors du niveau)");
         if (crushed || touchesHazard(w)) return fail("KERNEL PANIC (piege ou ecrase)");
+        int total = chimneyCount(w);
+        if (levelInfo(level).finale && total > 0 && chimneysDelivered(w) == total) crashPhase = true;
         if (w.timeLeft <= 0.f) return fail("chrono ecoule");
         return true;
     }
@@ -290,7 +298,8 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
                 break;
             }
             steer(s, b);
-            if (!s.step()) break;
+            // Serveur plante (finale) : le temps ne s'ecoule plus, une action qui attendrait tournerait sans fin
+            if (!s.step() || s.serverDown) break;
         }
         const Vec3& p = s.w.player.pos;
         if (verbose)
@@ -311,14 +320,14 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
         std::printf("  ECHEC niveau %d, le raccourci passe (%s)\n", index, blocked);
         return false;
     }
-    bool ok = done == total;
-    std::printf("  %s niveau %d \"%s\" : %d / %d cheminees en %.1f s (chrono %.0f s)\n", ok ? "OK   " : "ECHEC", index, info.name, done,
-                total, s.t, info.time);
+    bool ok = done == total && (!info.finale || s.serverDown);   // finale : il faut aussi faire planter le serveur
+    std::printf("  %s niveau %d \"%s\" : %d / %d cheminees%s en %.1f s (chrono %.0f s)\n", ok ? "OK   " : "ECHEC", index, info.name, done,
+                total, info.finale ? (s.serverDown ? " + serveur plante" : ", serveur debout") : "", s.t, info.time);
     return ok;
 }
 
 // ---------------------------------------------------------------------------
-// Scenarios : une solution par niveau du mode histoire
+// Scenarios : une solution par niveau (tutoriel et mode histoire)
 // ---------------------------------------------------------------------------
 std::vector<std::pair<int, Script>> scenarios();
 // Raccourcis qui doivent echouer (le scenario doit planter ou se bloquer avant la fin)
@@ -333,6 +342,7 @@ int main(int argc, char** argv)
     std::vector<int> only;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "-v") verbose = true;
+        else if (argv[i][0] == '-' && argv[i][1] == 's') SetRandomSeed((unsigned)std::atoi(argv[i] + 2));   // -s42 : autres cadeaux
         else only.push_back(std::atoi(argv[i]));
     }
     int failed = 0, ran = 0;
@@ -346,8 +356,8 @@ int main(int argc, char** argv)
         ++ran;
         failed += !run(sc.index, sc.script, verbose, sc.name);
     }
-    // Mode histoire : chaque cheminee a un indice (affiche si le joueur bloque)
-    for (int i = firstStoryLevel(); i < levelCount() && only.empty(); ++i) {
+    // Chaque cheminee a un indice (affiche si le joueur bloque), tutoriel compris
+    for (int i = 0; i < levelCount() && only.empty(); ++i) {
         World w;
         buildLevel(w, i);
         int missing = 0;
@@ -395,6 +405,34 @@ Action lasersCentered(float period)
 Action xBelow(float x) { return until("x below", [=](const Sim& s) { return s.w.player.pos.x < x; }); }
 Action xAbove(float x) { return until("x above", [=](const Sim& s) { return s.w.player.pos.x > x; }); }
 Action zBelow(float z) { return until("z below", [=](const Sim& s) { return s.w.player.pos.z < z; }); }
+Action zAbove(float z) { return until("z above", [=](const Sim& s) { return s.w.player.pos.z > z; }); }
+
+// Objet mobile (period > 0) de ce type et de cette periode ; nullptr s'il n'y en a pas
+const Entity* moving(const Sim& s, Kind kind, float period)
+{
+    for (const Entity& e : s.w.entities)
+        if (e.kind == kind && e.period == period) return &e;
+    return nullptr;
+}
+
+Action serverDown() { return until("serveur plante", [](const Sim& s) { return s.serverDown; }); }
+
+// Finale : les trois livraisons (la phase 2 commence apres)
+void finaleDeliveries(B& b)
+{
+    // C3 : corniche du pare-feu par l'escalier de rennes, presse figee (rennes + interblocage), redescente
+    b << toGift() << pick() << go(-3.f, 8.f) << bug(3);
+    b.hop(-1.2f, 8.f).hop(0.4f, 8.f).hop(2.f, 8.f).hop(3.6f, 8.f).hop(5.2f, 8.f);
+    b << go(7.f, 8.1f, 0.1f) << bug(3) << hazardUp(9.5f, 8.1f, 5.6f) << bug(8) << go(11.4f, 8.1f, 0.1f) << deliver()
+      << go(7.f, 8.1f, 0.1f) << bug(8) << go(4.f, 8.1f) << land();
+    // C2 : pile, conduit nord en miniature, le monde boucle dans le compartiment sud ; sortie par le conduit sud
+    b << toGift() << pick() << go(-6.5f, 7.6f) << go(-6.5f, 8.4f, 0.05f) << bug(7) << bug(6) << aim(-6.5f, 10.f)
+      << zBelow(0.f) << halt() << bug(6) << go(-6.3f, -8.2f, 0.1f) << deliver() << go(-6.5f, -8.6f, 0.05f) << bug(6)
+      << aim(-6.5f, -10.f) << zAbove(0.f) << halt() << bug(6) << go(-6.5f, 7.5f, 0.1f) << bug(7);
+    // C1 : coeur du serveur, par le plafond et a travers la cage (gravite + clipping)
+    b << toGift() << pick() << go(-3.f, 0.f) << bug(1) << land() << bug(2) << go(-0.3f, 0.f, 0.1f) << bug(2) << bug(1)
+      << land() << go(-0.1f, 0.f, 0.1f) << deliver();
+}
 
 std::vector<std::pair<int, Script>> scenarios()
 {
@@ -405,6 +443,179 @@ std::vector<std::pair<int, Script>> scenarios()
         toGift(), pick(), go(0.f, 4.f), aim(1.5f, 4.f), jump(), land(), aim(3.f, 4.f), jump(), land(),
         aim(6.3f, 4.f), jump(), land(), go(6.3f, 4.f), deliver(),
     } });
+
+    // Niveau 1 : gravite
+    {
+        B b;
+        // C1 : cheminee au plafond
+        b << toGift() << pick() << go(-2.f, -3.4f) << bug(1) << land() << deliver() << bug(1) << land();
+        // C3 : pilier, marcher au plafond au-dessus puis retomber dessus ; retour par le plafond
+        b << toGift() << pick() << go(2.f, -5.3f) << bug(1) << land() << go(7.6f, -5.3f, 0.1f) << bug(1) << land() << deliver()
+          << bug(1) << land() << go(-8.f, 0.f) << bug(1) << land();
+        // C2 : derriere le mur, par le plafond
+        b << toGift() << pick() << go(2.f, 0.f) << bug(1) << land() << go(7.f, 0.f) << bug(1) << land() << go(8.7f, 0.f, 0.1f)
+          << deliver();
+        all.push_back({ 1, b.s });
+    }
+
+    // Niveau 2 : + clipping
+    {
+        B b;
+        // C1 : reserve fermee, pres de la pile
+        b << toGift() << pick() << go(-3.f, -0.8f) << bug(2) << go(-3.f, -4.2f, 0.1f) << bug(2) << deliver() << bug(2)
+          << go(-3.f, -0.8f) << bug(2);
+        // C3 : bunker, par le toit en bois (escalier de caisses, puis clipping) ; sortie par le plafond
+        b << toGift() << pick() << go(3.f, 5.5f);
+        b.hop(4.5f, 5.5f).hop(5.5f, 5.5f).hop(6.5f, 5.5f).hop(8.f, 5.5f);
+        b << bug(2) << land() << bug(2) << deliver() << bug(1) << land() << bug(2) << land() << go(9.f, 2.5f) << bug(2)
+          << bug(1) << land();
+        // C2 : salle suspendue (plafond, mur, atterrir) ; sortie par le plafond
+        b << toGift() << pick() << go(9.f, -2.f) << bug(1) << land() << bug(2) << go(9.f, -4.1f, 0.1f) << bug(2) << bug(1)
+          << land() << deliver() << bug(1) << land() << bug(2) << go(9.f, -2.f) << bug(2) << bug(1) << land();
+        all.push_back({ 2, b.s });
+    }
+
+    // Niveau 3 : + rennes (le bug reste actif : les deux ponts restent en place)
+    {
+        B b;
+        auto east = [&] {
+            b << go(-4.6f, -3.f);
+            b.hop(-3.f, -3.f).hop(-1.4f, -3.f).hop(0.2f, -3.f).hop(1.8f, -3.f).hop(3.4f, -3.f).hop(6.f, -3.f);
+        };
+        auto west = [&] {
+            b << go(6.6f, 3.f);
+            b.hop(5.f, 3.f).hop(3.4f, 3.f).hop(1.8f, 3.f).hop(0.2f, 3.f).hop(-1.4f, 3.f).hop(-4.f, 3.f);
+        };
+        b << bug(3);
+        // C1 : de l'autre cote du gouffre
+        b << toGift() << pick();
+        east();
+        b << go(11.f, -3.6f, 0.1f) << deliver() << go(7.f, -1.f);
+        west();
+        // C3 : reserve fermee (clipping)
+        b << toGift() << pick();
+        east();
+        b << go(7.f, 4.5f) << go(9.f, 7.f) << bug(2) << go(10.9f, 7.f, 0.1f) << bug(2) << deliver() << bug(2) << go(9.f, 7.f)
+          << bug(2) << go(7.f, 4.5f);
+        west();
+        // C2 : pilier, par l'escalier du renne de la rive est
+        b << toGift() << pick();
+        east();
+        b << go(8.2f, -7.f, 0.1f);
+        b.hop(9.5f, -7.f).hop(9.5f, -5.4f).hop(9.5f, -3.8f).hop(9.5f, -2.2f).hop(9.5f, -0.6f).hop(9.3f, 1.6f);
+        b << deliver();
+        all.push_back({ 3, b.s });
+    }
+
+    // Niveau 4 : + textures (le banc ne voit rien : le bug compte pour la surchauffe)
+    {
+        B b;
+        auto across = [&] {
+            b << bug(4) << go(-6.5f, 0.f) << go(-1.f, 0.f) << go(-1.f, 4.f) << go(5.f, 4.f) << go(5.f, -2.f) << go(10.8f, -2.f)
+              << bug(4);
+        };
+        auto back = [&] {
+            b << bug(4) << go(9.f, -2.f) << go(5.f, -2.f) << go(5.f, 4.f) << go(-1.f, 4.f) << go(-1.f, 0.f) << go(-6.8f, 0.f)
+              << bug(4);
+        };
+        // C1 : chemin invisible au sol
+        b << toGift() << pick();
+        across();
+        b << go(11.9f, -4.f) << deliver();
+        back();
+        // C2 : chemin invisible au plafond
+        b << toGift() << pick() << go(-6.5f, -4.f) << bug(1) << land() << bug(4) << go(1.f, -4.f) << go(1.f, -5.5f, 0.1f)
+          << deliver() << go(1.f, -4.f) << go(-6.8f, -4.f) << bug(4) << bug(1) << land();
+        // C3 : corniche, escalier de rennes
+        b << toGift() << pick();
+        across();
+        b << go(12.3f, -7.2f) << bug(3);
+        b.hop(11.f, -7.2f).hop(11.f, -5.6f).hop(11.f, -4.f).hop(11.f, -2.4f).hop(11.f, -0.8f);
+        b << go(11.2f, 0.5f, 0.1f) << deliver();
+        all.push_back({ 4, b.s });
+    }
+
+    // Niveau 5 : + retour en arriere
+    {
+        B b;
+        // Sauter dans la cave, prendre un cadeau, revenir en arriere sur la rive
+        auto cave = [&] { b << go(-3.f, 4.f) << wait(2.f) << go(0.5f, 4.f, 0.4f) << toGift() << pick() << bug(5) << land(); };
+        // C1 : rive de depart
+        cave();
+        b << go(-12.f, -4.6f) << deliver();
+        // C2 : cheminee flottante, livree en plein saut
+        cave();
+        b << go(-4.f, -1.5f) << aim(1.5f, -1.5f) << xAbove(-2.4f) << jump() << xAbove(0.f) << deliver() << bug(5) << land();
+        // C3 : cheminee haute, du haut de l'escalier de rennes
+        cave();
+        b << bug(3) << go(-6.4f, -5.f);
+        b.hop(-4.8f, -5.f).hop(-3.2f, -5.f).hop(-1.6f, -5.f).hop(0.f, -5.f).hop(1.f, -5.f);
+        b << aim(6.f, -5.f) << xAbove(1.9f) << jump() << xAbove(3.5f) << deliver();
+        all.push_back({ 5, b.s });
+    }
+
+    // Niveau 6 : + monde qui boucle
+    {
+        B b;
+        // C1 : compartiment est, par l'ouverture ouest
+        b << toGift() << pick() << go(-10.f, 0.f) << bug(6) << aim(-14.f, 0.f) << xAbove(0.f) << halt() << go(11.1f, 0.f, 0.1f)
+          << deliver() << aim(14.f, 0.f) << xBelow(0.f) << halt() << land() << bug(6);
+        // C3 : compartiment sud, a travers le mur nord (clipping + boucle)
+        b << toGift() << pick() << go(-7.25f, 5.f) << go(-7.25f, 7.f, 0.05f) << bug(2) << bug(6) << aim(-7.25f, 9.5f) << zBelow(0.f)
+          << halt() << bug(2) << bug(6) << deliver() << bug(2) << bug(6) << aim(-7.25f, -9.5f) << zAbove(0.f) << halt() << bug(2)
+          << bug(6);
+        // C2 : tomber dans le gouffre, retomber du ciel sur le pilier
+        b << toGift() << pick() << go(1.f, -0.5f) << bug(6) << aim(5.f, -0.5f) << below(-2.f) << land(8.f)
+          << go(5.f, 0.f, 0.1f) << deliver();
+        all.push_back({ 6, b.s });
+    }
+
+    // Niveau 7 : + miniature
+    {
+        B b;
+        auto duct = [&](float from, float to) { b << go(from, 0.f, 0.1f) << bug(7) << go(to, 0.f, 0.1f) << bug(7); };
+        // C1 : derriere la cloison, par le conduit
+        b << toGift() << pick();
+        duct(1.f, 3.f);
+        b << go(6.9f, 4.f) << deliver();
+        duct(3.f, 1.f);
+        // C3 : coin ferme, par la fente sous le plafond (miniature + gravite)
+        b << toGift() << pick();
+        duct(1.f, 3.f);
+        b << go(4.f, -2.f, 0.1f) << bug(7) << bug(1) << land() << go(8.f, -5.5f, 0.1f) << bug(1) << land() << bug(7)
+          << go(8.6f, -5.5f, 0.1f) << deliver() << bug(7) << bug(1) << land() << go(4.f, -2.f, 0.1f) << bug(1) << land()
+          << bug(7);
+        duct(3.f, 1.f);
+        // C2 : armoire, escalier de rennes puis conduit a 4,2 m
+        b << toGift() << pick() << go(-6.6f, -4.f) << go(-6.6f, -7.3f) << go(-8.f, -7.3f) << bug(3);
+        b.hop(-8.f, -5.45f).hop(-8.f, -3.85f).hop(-8.f, -2.25f).hop(-8.f, -0.65f).hop(-8.f, 0.95f);
+        b << bug(7) << go(-8.f, 3.4f, 0.1f) << deliver();
+        all.push_back({ 7, b.s });
+    }
+
+    // Niveau 8 : + tout se fige
+    {
+        B b;
+        // C1 : couloir des presses, figer deux fois a l'aller et au retour
+        b << toGift() << pick() << go(-12.f, -5.5f) << go(-9.5f, -5.5f, 0.1f) << hazardUp(-6.75f, -5.5f, 1.5f) << bug(8)
+          << go(-4.75f, -5.5f, 0.05f) << bug(8) << hazardUp(-2.75f, -5.5f, 1.5f) << bug(8) << go(-0.1f, -5.5f, 0.1f) << deliver()
+          << go(-4.75f, -5.5f, 0.05f) << bug(8) << hazardUp(-6.75f, -5.5f, 1.5f) << bug(8) << go(-9.5f, -5.5f, 0.1f) << bug(8)
+          << go(-12.f, -5.5f);
+        // C2 : plateforme mobile vers l'ile, figer quand le laser est loin
+        auto platformX = [](const Sim& s) { const Entity* p = moving(s, Kind::Floor, 4.f); return p ? p->pos.x : 0.f; };
+        auto laserZ = [](const Sim& s) { const Entity* l = moving(s, Kind::Hazard, 3.f); return l ? l->pos.z : 0.f; };
+        b << toGift() << pick() << go(3.4f, 0.f) << until("platform west", [=](const Sim& s) { return platformX(s) < 5.1f; })
+          << go(5.f, 0.f) << halt()
+          << until("platform east, laser far", [=](const Sim& s) { return platformX(s) > 8.85f && std::fabs(laserZ(s)) > 2.f; }, 9.f)
+          << bug(8) << go(11.3f, 0.f, 0.1f) << deliver() << go(9.2f, 0.f, 0.1f) << bug(8) << halt()
+          << until("platform west", [=](const Sim& s) { return platformX(s) < 5.1f; }) << go(3.f, 0.f);
+        // C3 : ascenseur, figer en haut
+        auto liftTop = [](const Sim& s) { const Entity* l = moving(s, Kind::Floor, 3.f); return l ? l->pos.y + l->size.y / 2 : 0.f; };
+        b << toGift() << pick() << go(-8.f, 5.6f, 0.1f) << until("lift down", [=](const Sim& s) { return liftTop(s) < 0.05f; })
+          << go(-8.f, 7.f) << until("lift up", [=](const Sim& s) { return liftTop(s) > 5.95f; }) << bug(8)
+          << go(-10.3f, 7.f, 0.1f) << deliver();
+        all.push_back({ 8, b.s });
+    }
 
     // Histoire 1 : Recette
     {
@@ -487,12 +698,80 @@ std::vector<std::pair<int, Script>> scenarios()
         b << go(-4.f, 2.f) << toGift() << pick() << go(1.4f, -5.5f) << bug(1) << land() << bug(6) << bug(4) << go(9.f, -5.f) << deliver();
         all.push_back({ 12, b.s });
     }
+
+    // Finale : Ecran bleu (trois cheminees, puis faire planter le serveur)
+    {
+        B b;
+        finaleDeliveries(b);
+        // Phase 2 : trois bugs a la fois, la surchauffe fait planter le serveur
+        b << bug(2) << bug(4) << bug(8) << serverDown();
+        all.push_back({ 13, b.s });
+    }
     return all;
 }
 
 std::vector<Shortcut> shortcuts()
 {
     std::vector<Shortcut> all;
+    // --- Tutoriel : chaque nouveau bug est indispensable ---
+    {   // Niveau 1, C1 : la cheminee du plafond hors de portee d'un saut
+        B b;
+        Action leap{ "jump", [](Sim& s, Bot& bot) { s.in.jumpPressed = true; bot.jumpHold = 1.f; return true; },
+                     [](Sim&, Bot&) { return true; } };   // saut maximal, sans attendre
+        b << toGift() << pick() << go(-2.f, -3.4f) << leap << above(0.5f)
+          << until("apex", [](const Sim& s) { return s.w.player.vel.y <= 0.f; }) << deliver();
+        all.push_back({ 1, "plafond sans gravite", b.s });
+    }
+    {   // Niveau 1, C2 : le mur de 5,8 m ne se saute pas
+        B b;
+        b << toGift() << pick() << go(3.f, 0.f) << aim(8.7f, 0.f) << jump() << land() << go(8.7f, 0.f);
+        all.push_back({ 1, "mur sans gravite", b.s });
+    }
+    {   // Niveau 2, C1 : reserve sans clipping
+        B b;
+        b << toGift() << pick() << go(-3.f, -0.8f) << go(-3.f, -4.2f);
+        all.push_back({ 2, "reserve sans clipping", b.s });
+    }
+    {   // Niveau 2, C3 : du toit du bunker, la cheminee est hors de portee
+        B b;
+        b << toGift() << pick() << go(3.f, 5.5f);
+        b.hop(4.5f, 5.5f).hop(5.5f, 5.5f).hop(6.5f, 5.5f).hop(8.f, 5.5f);
+        b << go(8.6f, 5.5f, 0.1f) << deliver();
+        all.push_back({ 2, "bunker sans clipping", b.s });
+    }
+    {   // Niveau 3, C1 : gouffre sans rennes
+        B b;
+        b << toGift() << pick() << go(-7.f, 0.f) << aim(8.f, 0.f) << xAbove(-1.75f) << jump(1.f) << land();
+        all.push_back({ 3, "gouffre sans rennes", b.s });
+    }
+    {   // Niveau 5 : on ne ressort pas de la cave sans retour en arriere
+        B b;
+        b << go(0.5f, 4.f, 0.4f) << toGift() << pick() << go(-3.f, 4.f);
+        all.push_back({ 5, "cave sans retour en arriere", b.s });
+    }
+    {   // Niveau 6, C1 : le compartiment est ne s'ouvre pas cote piece, meme en clipping
+        B b;
+        b << toGift() << pick() << go(7.f, 4.f) << go(7.f, 0.f) << bug(2) << go(11.1f, 0.f);
+        all.push_back({ 6, "compartiment est sans boucle", b.s });
+    }
+    {   // Niveau 6, C2 : le gouffre sans boucle fait sortir du niveau
+        B b;
+        b << toGift() << pick() << go(1.f, -0.5f) << aim(5.f, -0.5f) << below(-2.f) << land(8.f);
+        all.push_back({ 6, "gouffre sans boucle", b.s });
+    }
+    {   // Niveau 7, C1 : conduit trop bas pour un lutin normal
+        B b;
+        b << toGift() << pick() << go(1.f, 0.f) << go(3.f, 0.f);
+        all.push_back({ 7, "conduit sans miniature", b.s });
+    }
+    {   // Niveau 8, C1 : presses trop rapides
+        B b;
+        b << toGift() << pick() << go(-12.f, -5.5f) << go(-0.1f, -5.5f);
+        all.push_back({ 8, "presses sans figer", b.s });
+    }
+    // Niveau 8, C2 (ile au laser) et C3 (ascenseur) : PAS de raccourci, ils passent sans figer.
+    // Ile : plateforme, livrer, remonter sur la plateforme avant le passage du laser (entre deux
+    // passages, 1,5 s). Ascenseur : sauter sur la corniche a son passage en haut.
     {   // Histoire 1, C2 : sauter du haut de l'escalier au bloc sans la marche invisible
         B b;
         b << toGift() << pick() << bug(3) << go(-6.4f, 0.f);
@@ -535,6 +814,34 @@ std::vector<Shortcut> shortcuts()
         b << toGift() << pick() << go(13.f, 0.f) << bug(2) << bug(6) << aim(16.f, 0.f) << xBelow(0.f) << bug(2) << bug(6)
           << go(-9.95f, 0.f, 0.05f);
         all.push_back({ 12, "pare-feu sans figer", b.s });
+    }
+    {   // Finale, C1 : le coeur par le plafond sans clipping (la cage monte jusqu'au plafond)
+        B b;
+        b << toGift() << pick() << go(-3.f, 0.f) << bug(1) << land() << go(-0.3f, 0.f, 0.1f);
+        all.push_back({ 13, "coeur sans clipping", b.s });
+    }
+    {   // Finale, C2 : le conduit nord en miniature sans le monde qui boucle (on tombe dehors)
+        B b;
+        b << toGift() << pick() << go(-6.5f, 7.6f) << go(-6.5f, 8.4f, 0.05f) << bug(7) << aim(-6.5f, 10.f) << zBelow(0.f);
+        all.push_back({ 13, "pile sans boucle", b.s });
+    }
+    {   // Finale, C3 : la corniche par le plafond, sans rennes (le linteau ferme le haut)
+        B b;
+        b << toGift() << pick() << go(5.f, 8.1f) << bug(1) << land() << go(8.f, 8.1f, 0.1f);
+        all.push_back({ 13, "corniche sans rennes", b.s });
+    }
+    {   // Finale, C3 : sous la presse sans la figer
+        B b;
+        b << toGift() << pick() << go(-3.f, 8.f) << bug(3);
+        b.hop(-1.2f, 8.f).hop(0.4f, 8.f).hop(2.f, 8.f).hop(3.6f, 8.f).hop(5.2f, 8.f);
+        b << go(7.f, 8.1f, 0.1f) << bug(3) << go(11.4f, 8.1f, 0.1f);
+        all.push_back({ 13, "pare-feu de la finale sans figer", b.s });
+    }
+    {   // Finale : tout livrer ne suffit pas, avec un seul bug le serveur tient (le niveau ne se termine pas)
+        B b;
+        finaleDeliveries(b);
+        b << bug(4) << serverDown();
+        all.push_back({ 13, "serveur debout avec un seul bug", b.s });
     }
     return all;
 }

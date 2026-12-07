@@ -9,6 +9,9 @@ struct PlayerEvents {
     bool landed = false;
     float impact = 0.f;      // vitesse de chute a l'atterrissage (m/s)
     bool footstep = false;   // un pas au sol (poussiere)
+    bool skid = false;       // demi-tour en pleine course (poussiere de derapage vers skidDir)
+    Vec3 skidDir;
+    bool bonk = false;       // tete cognee contre un plafond (etincelles)
     bool picked = false;     // cadeau ramasse a giftPos
     Vec3 giftPos;
     bool delivered = false;  // cadeau livre dans la cheminee a chimneyPos
@@ -49,3 +52,5 @@ void resetPlayerMotion();
 // Pour les invites a l'ecran : une action E est possible maintenant
 bool canPickup(const World& world);
 bool canDeliver(const World& world);
+// Direction du lutin (radians, memes axes que PlayerInput::camYaw) : recentrer la camera derriere lui
+float playerFacing();
