@@ -1388,6 +1388,57 @@ bool isCeiling(const Entity& e)
         && std::fabs(e.pos.y - e.size.y / 2 - roomH) < 0.05f;
 }
 
+// --- Lueurs : texture radiale en additif, sans ecriture de profondeur ---
+Texture2D glowTex{};
+struct Bulb { Vector3 pos; Color color; };
+std::vector<Bulb> bulbs;   // ampoules dessinees par drawCeiling, leurs halos viennent apres
+constexpr float kBulbGlow = 0.6f;          // m, halo d'une ampoule
+constexpr float kHearthGlow = 2.5f;        // m, halo du foyer
+constexpr float kHearthPool = 3.f;         // m, rayon de la flaque de lumiere au sol devant le foyer
+constexpr float kGiftGlow = 1.f;           // m, lueur doree derriere un cadeau
+
+Texture2D makeGlow()
+{
+    constexpr int size = 64;
+    Image img = GenImageColor(size, size, BLANK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            float u = (x + 0.5f) / size * 2.f - 1.f, v = (y + 0.5f) / size * 2.f - 1.f;
+            float k = std::fmax(0.f, 1.f - std::sqrt(u * u + v * v));
+            px[y * size + x] = { 255, 255, 255, (unsigned char)(255.f * k * k) };   // chute douce
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
+void beginGlow()
+{
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+}
+
+void endGlow()
+{
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+// Lueur au sol (quad horizontal), entre beginGlow et endGlow
+void glowPool(Vector3 c, float r, Color col)
+{
+    Vector3 q[4] = { { c.x - r, c.y, c.z - r }, { c.x + r, c.y, c.z - r }, { c.x + r, c.y, c.z + r }, { c.x - r, c.y, c.z + r } };
+    Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+    rlDisableBackfaceCulling();
+    texQuad(glowTex.id, q, uv, col);
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
 // Lambris sous une dalle de plafond, poutres, guirlandes lumineuses entre les poutres
 void drawCeiling(const Entity& e, float t)
 {
@@ -1429,6 +1480,7 @@ void drawCeiling(const Entity& e, float t)
                 Color c = kBulbColors[(i + r + (int)b) % 4];
                 Color lit = { (unsigned char)(c.r * tw), (unsigned char)(c.g * tw), (unsigned char)(c.b * tw), 255 };
                 DrawSphereEx({ q.x, q.y - kBulbRadius, q.z }, kBulbRadius, 5, 6, lit);
+                bulbs.push_back({ { q.x, q.y - kBulbRadius, q.z }, ColorAlpha(c, 0.6f * tw) });
             }
         }
 }
@@ -1514,6 +1566,7 @@ void drawRoof()
 
 void drawHouse(const World& w, float t)
 {
+    bulbs.clear();
     rlDisableBackfaceCulling();
     for (const Entity& e : w.entities)
         if (isCeiling(e)) drawCeiling(e, t);
@@ -1704,6 +1757,31 @@ void drawGroundShadows(const World& w, float t)
     }
     rlDrawRenderBatchActive();
     rlEnableDepthMask();
+}
+
+// Halos des ampoules du plafond, du foyer (et sa flaque de lumiere au sol), lueur doree des cadeaux
+void drawGlows(const World& w, const Camera3D& camera, float t)
+{
+    if (glowTex.id == 0) return;
+    beginGlow();
+    for (const Bulb& b : bulbs) DrawBillboard(camera, glowTex, b.pos, kBulbGlow, b.color);
+    for (const Entity& e : w.entities) {
+        if (e.kind != Kind::Gift || !e.visible) continue;
+        // Au centre du sprite, un peu en arriere : le cadeau cache le coeur de la lueur
+        Vector3 c = { e.pos.x, e.pos.y - e.size.y / 2 + giftBob(e, t) + kGiftSpriteHeight / 2, e.pos.z };
+        Vector3 d = { c.x - camera.position.x, c.y - camera.position.y, c.z - camera.position.z };
+        float n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (n > 0.f) { c.x += d.x / n * 0.15f; c.y += d.y / n * 0.15f; c.z += d.z / n * 0.15f; }
+        DrawBillboard(camera, glowTex, c, kGiftGlow, { 255, 200, 80, 120 });
+    }
+    if (hasHearth) {
+        const Vector3& f = fireplaceFeet;
+        float flicker = 0.85f + 0.1f * std::sin(t * 7.f) + 0.05f * std::sin(t * 17.f + 1.f);
+        Vector3 fire = { f.x, f.y + kFireplaceHeight * (kFireBottom + kFireHeight * 0.4f), f.z + 0.15f };
+        DrawBillboard(camera, glowTex, fire, kHearthGlow * flicker, { 255, 140, 50, (unsigned char)(150 * flicker) });
+        glowPool({ f.x, 0.008f, f.z + kHearthPool * 0.6f }, kHearthPool, { 255, 150, 60, (unsigned char)(56 * flicker) });
+    }
+    endGlow();
 }
 
 // --- Abime sous les gouffres : puits de brique qui s'enfonce dans le noir, fond "segfault" ---
@@ -1973,6 +2051,7 @@ void loadLevel()
     for (int i = 0; i < kCarpets; ++i) carpets[i] = makeCarpet(kCarpetBases[i]);
     missingTex = makeMissingTexture();
     stripes = makeStripes();
+    glowTex = makeGlow();
     wood = makeWood();
     brick = makeBrick();
     shingles = makeShingles();
@@ -1992,6 +2071,8 @@ void unloadLevel()
     missingTex = {};
     UnloadTexture(stripes);
     stripes = {};
+    UnloadTexture(glowTex);
+    glowTex = {};
     UnloadTexture(wood);
     UnloadTexture(brick);
     UnloadTexture(shingles);
@@ -2087,8 +2168,17 @@ void drawLevel(const World& w, const Camera3D& camera)
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
     drawDecor(camera, t);
+    drawGlows(w, camera, t);
     // Cheminees livrees : elles fument (chacune decalee dans le temps)
     for (size_t i = 0; i < usedChimneys.size(); ++i) drawSmoke(usedChimneys[i], w.frozen ? 0.f : t + i * 1.3f);
+}
+
+void drawGlow(const Camera3D& camera, Vector3 pos, float size, Color color)
+{
+    if (glowTex.id == 0) return;
+    beginGlow();
+    DrawBillboard(camera, glowTex, pos, size, color);
+    endGlow();
 }
 
 namespace {

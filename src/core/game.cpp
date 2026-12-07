@@ -155,7 +155,7 @@ Vector3 objectiveAnchor(const Entity& e, float& dir)
 }
 
 // Fleche 3D qui flotte, pulse et brille au-dessus d'une cible
-void drawArrow(Vector3 at, float dir, Color c, float phase, bool nearest)
+void drawArrow(const Camera3D& cam, Vector3 at, float dir, Color c, float phase, bool nearest)
 {
     float t = (float)GetTime();
     float bob = std::sin(t * 4.f + phase) * 0.15f;
@@ -166,15 +166,9 @@ void drawArrow(Vector3 at, float dir, Color c, float phase, bool nearest)
     DrawCylinderEx(base, tip, 0.32f * k, 0.f, 12, c);
     DrawCylinderEx(tail, base, 0.11f * k, 0.11f * k, 8, c);
     DrawCylinderWiresEx(base, tip, 0.32f * k, 0.f, 12, ColorBrightness(c, -0.35f));
-    // Halo lumineux autour de la pointe : transparent, n'ecrit pas la profondeur (ne cache pas la fleche)
-    rlDrawRenderBatchActive();
-    rlDisableDepthMask();
-    BeginBlendMode(BLEND_ADDITIVE);
+    // Halo lumineux autour de la pointe : additif, n'ecrit pas la profondeur (ne cache pas la fleche)
     Vector3 mid = { (base.x + tip.x) / 2, (base.y + tip.y) / 2, (base.z + tip.z) / 2 };
-    DrawSphereEx(mid, 0.45f * k, 8, 10, ColorAlpha(c, nearest ? 0.12f : 0.06f));
-    rlDrawRenderBatchActive();
-    EndBlendMode();
-    rlEnableDepthMask();
+    drawGlow(cam, mid, 1.6f * k, ColorAlpha(c, nearest ? 0.45f : 0.25f));
 }
 
 // Anneaux qui s'elargissent et s'effacent autour d'une cible (cote "sol" de la cible)
@@ -188,7 +182,7 @@ void drawRings(Vector3 at, float radius, Color c, float phase)
     }
 }
 
-void drawMarkers(const World& w)
+void drawMarkers(const World& w, const Camera3D& cam)
 {
     const Entity* nearest = nearestObjective(w);
     for (const Entity* e : objectives(w)) {
@@ -197,10 +191,10 @@ void drawMarkers(const World& w)
         float phase = e->pos.x * 1.3f + e->pos.z * 0.7f;
         bool isNearest = e == nearest;
         if (e->kind == Kind::Gift) {
-            drawArrow(top, 1.f, kGiftColor, phase, isNearest);
+            drawArrow(cam, top, 1.f, kGiftColor, phase, isNearest);
             drawRings({ e->pos.x, e->pos.y - e->size.y / 2, e->pos.z }, 0.6f, kGiftColor, phase);
         } else {
-            drawArrow(top, dir, kChimneyColor, phase, isNearest);
+            drawArrow(cam, top, dir, kChimneyColor, phase, isNearest);
             drawRings(top, std::max(e->size.x, e->size.z) * 0.6f, kChimneyColor, phase);
             // Colonne de lumiere qui s'estompe vers le haut, pour reperer les cheminees de loin
             rlDrawRenderBatchActive();
@@ -1450,7 +1444,7 @@ void Game::drawScene(const Camera3D& cam)
     BeginMode3D(cam);
     drawLevel(world, cam);
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
-    if (state == GameState::Playing) { drawMarkers(world); drawGuide(world); }
+    if (state == GameState::Playing) { drawMarkers(world, cam); drawGuide(world); }
     particles().draw();
     for (Glitch* g : active) g->draw(world);
     if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
