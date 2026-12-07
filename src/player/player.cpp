@@ -273,15 +273,37 @@ bool landingBelow(const World& w, float feet, Landing& out)
         if (!found || (s - out.surface) * up > 0) { out.surface = s; found = true; }
     }
     if (!found) return false;
+    auto atSurface = [&](const Entity& e) {
+        return receivesShadow(w, e) && std::fabs(e.pos.y + up * e.size.y / 2 - out.surface) <= 0.01f;
+    };
     // Etendue : toutes les faces a cette hauteur sous l'empreinte (deux caisses jointives = une seule surface)
     bool first = true;
     for (const Entity& e : w.entities) {
-        if (!receivesShadow(w, e) || !under(e) || std::fabs(e.pos.y + up * e.size.y / 2 - out.surface) > 0.01f) continue;
+        if (!atSurface(e) || !under(e)) continue;
         float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
         float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
         out.x0 = first ? x0 : std::fmin(out.x0, x0); out.x1 = first ? x1 : std::fmax(out.x1, x1);
         out.z0 = first ? z0 : std::fmin(out.z0, z0); out.z1 = first ? z1 : std::fmax(out.z1, z1);
         first = false;
+    }
+    // Plus les dalles accolees dans le prolongement, a portee du disque (meme rangee en z pour l'etendue en x,
+    // meme colonne en x pour l'etendue en z) : un sol fait de plusieurs dalles n'a pas de coupure nette au
+    // raccord, et un trou voisin garde la sienne
+    const Landing core = out;
+    const float reach = kShadowRadius * p.size.y / kBaseHeight;
+    constexpr float kJoin = 0.02f;   // m : jeu entre deux dalles accolees
+    for (const Entity& e : w.entities) {
+        if (!atSurface(e) || under(e)) continue;
+        float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+        float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+        if (z0 <= p.pos.z && p.pos.z <= z1 && x0 <= core.x1 + kJoin && x1 >= core.x0 - kJoin
+            && x0 < p.pos.x + reach && x1 > p.pos.x - reach) {
+            out.x0 = std::fmin(out.x0, x0); out.x1 = std::fmax(out.x1, x1);
+        }
+        if (x0 <= p.pos.x && p.pos.x <= x1 && z0 <= core.z1 + kJoin && z1 >= core.z0 - kJoin
+            && z0 < p.pos.z + reach && z1 > p.pos.z - reach) {
+            out.z0 = std::fmin(out.z0, z0); out.z1 = std::fmax(out.z1, z1);
+        }
     }
     return true;
 }
