@@ -1,6 +1,7 @@
 #include "core/game.hpp"
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
+#include "glitches/screen_glitch.hpp"
 #include "level/level.hpp"
 #include "player/player.hpp"
 #include "ui/ui.hpp"
@@ -9,6 +10,9 @@
 #include <cmath>
 
 namespace {
+// --- Transition vers le niveau suivant (gros glitch plein ecran) ---
+constexpr float kTransitionDuration = 1.5f;   // secondes ; le niveau change au pic, vers 0,5
+
 // --- Interface ---
 constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un niveau
 constexpr float kFallBannerDuration = 2.f;
@@ -510,19 +514,31 @@ void Game::handleMenu(int id)
         startLevel(0);
         openMenu(GameState::MainMenu);
         break;
-    case ID_NEXT_LEVEL:
-        if (level + 1 < levelCount()) play(level + 1);
-        else {
-            world.stability = 1.f;
-            bossStart(world);
-            state = GameState::Boss;
-            DisableCursor();
-        }
-        break;
+    case ID_NEXT_LEVEL: nextLevel(); break;
     case ID_BACK:
         if (state == GameState::Settings) saveSettings();
         openMenu(returnState);
         break;
+    }
+}
+
+void Game::nextLevel()
+{
+    if (nextLevelPending) return;
+    if (!settings().screenFx) { goToNextLevel(); return; }   // effets coupes : transition directe
+    nextLevelPending = true;
+    startScreenGlitch(kTransitionDuration);
+    playGlitchSfx(GLITCH_SFX_2, 0.7f);   // l'image decroche
+}
+
+void Game::goToNextLevel()
+{
+    if (level + 1 < levelCount()) play(level + 1);
+    else {
+        world.stability = 1.f;
+        bossStart(world);
+        state = GameState::Boss;
+        DisableCursor();
     }
 }
 
@@ -542,6 +558,15 @@ void Game::update(float dt)
         settings().fullscreen = !settings().fullscreen;
         applySettings();
         saveSettings();
+    }
+
+    // Transition vers le niveau suivant : le niveau change au pic du glitch, menu fige avant
+    updateScreenGlitch(dt);
+    if (nextLevelPending) {
+        if (!screenGlitchPeakReached()) return;
+        nextLevelPending = false;
+        goToNextLevel();
+        playGlitchSfx(GLITCH_SFX_4, 1.3f);   // le nouveau niveau se recompose
     }
 
     switch (state) {
@@ -796,6 +821,8 @@ void Game::draw()
 {
     BeginDrawing();
     const bool fx = settings().screenFx;
+    const bool transition = screenGlitchActive();   // gros glitch : toute la frame passe par l'effet
+    if (transition) beginScreenGlitch();
 
     // Camera de rendu : secousse (translation) et champ de vision elargi, sans toucher a la camera suivie
     Camera3D cam = camera;
@@ -807,7 +834,7 @@ void Game::draw()
         cam.target = { cam.target.x + o.x, cam.target.y + o.y, cam.target.z + o.z };
     }
 
-    float g = fx ? glitchAmount() : 0.f;
+    float g = fx && !transition ? glitchAmount() : 0.f;   // pas de rendu dans une texture imbrique
     if (g > 0.01f) {
         int w = GetScreenWidth(), h = GetScreenHeight();
         if (sceneTarget.id == 0 || sceneTarget.texture.width != w || sceneTarget.texture.height != h) {
@@ -836,5 +863,6 @@ void Game::draw()
     default: drawMenuScreen(); break;
     }
     if (settings().showFps) DrawFPS(10, GetScreenHeight() - 100);
+    if (transition) endScreenGlitch();
     EndDrawing();
 }
