@@ -28,6 +28,7 @@ public:
     void clear() { items.clear(); selected = 0; openTime = (float)GetTime(); selY = -1.f; hover.clear(); itemH = kDefaultItemH; }
     // Elements plus serres (longues listes, ex. choix du niveau)
     void compact(int h = kCompactItemH) { itemH = h; }
+    int size() const { return (int)items.size(); }
     void button(int id, const std::string& label, bool enabled = true);
     void header(const std::string& label);   // titre de section, saute par la selection
     // Zone d'un element au dernier draw (pour dessiner a cote : etoiles, cadenas...), vide avant le premier draw

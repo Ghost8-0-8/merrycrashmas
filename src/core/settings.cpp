@@ -53,6 +53,7 @@ void loadSettings()
         else if (!std::strcmp(key, "showFps")) s.showFps = v != 0;
         else if (!std::strcmp(key, "shakeIntensity")) s.shakeIntensity = clampf(v, 0.f, 1.f);
         else if (!std::strcmp(key, "screenFlashes")) s.screenFlashes = v != 0;
+        else if (!std::strcmp(key, "showGhost")) s.showGhost = v != 0;
         else if (!std::strcmp(key, "maxLevelReached")) s.maxLevelReached = (int)clampf(v, 0.f, 1000.f);
         else if (best >= 0) s.bestTime[best] = clampf(v, 0.f, kMaxBestTime);
         else if (stars >= 0) s.stars[stars] = (int)clampf(v, 0.f, 3.f);
@@ -61,6 +62,7 @@ void loadSettings()
 }
 
 void setSettingsReadOnly(bool ro) { readOnly = ro; }
+bool settingsReadOnly() { return readOnly; }
 
 void saveSettings()
 {
@@ -75,6 +77,7 @@ void saveSettings()
     std::fprintf(f, "masterVolume %.2f\nmusicVolume %.2f\nsfxVolume %.2f\n", s.masterVolume, s.musicVolume, s.sfxVolume);
     std::fprintf(f, "fullscreen %d\nshowFps %d\nmaxLevelReached %d\n", s.fullscreen, s.showFps, s.maxLevelReached);
     std::fprintf(f, "shakeIntensity %.2f\nscreenFlashes %d\n", s.shakeIntensity, s.screenFlashes);
+    std::fprintf(f, "showGhost %d\n", s.showGhost);
     for (int i = 0; i < Settings::kMaxSavedLevels; ++i)
         if (s.bestTime[i] > 0.f || s.stars[i] > 0) std::fprintf(f, "best%d %.2f\nstars%d %d\n", i, s.bestTime[i], i, s.stars[i]);
     std::fclose(f);

@@ -500,6 +500,7 @@ void Game::startLevel(int index)
     skipped = newRecord = timeWarned = hintShown = false;
     restartHold = 0.f;
     trail.clear();
+    ghostRec.reset();   // le fantome du record repart avec le chrono (R, Rejouer, Reessayer)
     for (float& v : panelPulse) v = 0.f;
     for (float& v : rowOpen) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
@@ -705,6 +706,8 @@ void Game::finishRun()
         sessionStars[level] = std::max(sessionStars[level], runStars);
         if (sessionBest[level] <= 0.f || playTime < sessionBest[level]) sessionBest[level] = playTime;
     }
+    const GhostRun run = ghostRec.finish(playTime);   // fantome du record (core/ghost.hpp)
+    if (newRecord) keepGhost(level, run);             // en memoire, meme en mode jury : la demo le montre
     if (juryMode || juryRun) return;   // soutenance : la sauvegarde n'est pas touchee
     Settings& st = settings();
     bool save = false;
@@ -713,7 +716,11 @@ void Game::finishRun()
         save = true;
     }
     if (slot && !skipped) {
-        if (st.bestTime[level] <= 0.f || playTime < st.bestTime[level]) { st.bestTime[level] = playTime; save = true; }
+        if (st.bestTime[level] <= 0.f || playTime < st.bestTime[level]) {
+            st.bestTime[level] = playTime;
+            save = true;
+            saveGhost(level, run);   // ghost<N>.dat (pas en mode capture)
+        }
         if (runStars > st.stars[level]) { st.stars[level] = runStars; save = true; }
     }
     if (save) saveSettings();
@@ -731,6 +738,86 @@ float Game::bestTime(int index) const
     float a = settings().bestTime[index], b = sessionBest[index];
     if (a <= 0.f) return b;
     return b > 0.f ? std::min(a, b) : a;
+}
+
+// --- Fantome du record : la meilleure partie du niveau rejouee au meme chrono (course contre son record) ---
+namespace {
+const Color kGhostColor = { 255, 215, 130, 255 };  // dore pale comme les records : distinct du bleu du retour en arriere
+constexpr float kGhostGlow = 0.75f;                // luminosite de la silhouette (melange additif)
+constexpr float kGhostNear = 0.6f, kGhostFar = 1.8f;   // m (taille normale) : plus pres du lutin, il s'estompe
+constexpr float kGhostRunSpeed = 1.f;              // m/s : au-dela, animation de course
+}
+
+void Game::recordGhost()
+{
+    const Entity& p = world.player;
+    GhostFrame f;
+    f.pos = p.pos;
+    f.facing = playerFacing();
+    f.height = p.size.y;
+    bool running = p.vel.x * p.vel.x + p.vel.z * p.vel.z > kGhostRunSpeed * kGhostRunSpeed;
+    f.flags = (unsigned char)((world.gravity < 0 ? kGhostInverted : 0) | (playerGrounded() ? 0 : kGhostAirborne)
+                              | (running ? kGhostRunning : 0));
+    ghostRec.record(playTime, f);
+}
+
+void Game::drawRecordGhost()
+{
+    // En jeu et en pause ; pas pendant le crash de fin de niveau (le record vient peut-etre de changer)
+    if ((state != GameState::Playing && state != GameState::Paused) || completeDelay > 0.f || !settings().showGhost) return;
+    const GhostRun* run = bestGhost(level);
+    if (!run) return;
+    const float t = playTime - (1.f - renderAlpha) * kFixedStep;   // meme instant que le lutin affiche (interpole)
+    const GhostSample s = ghostAt(*run, t);
+    const GhostFrame& f = s.frame;
+    // Tout pres du lutin : s'estompe (pas de bouillie de deux sprites l'un dans l'autre)
+    const Vec3& p = world.player.pos;
+    float d = std::sqrt((f.pos.x - p.x) * (f.pos.x - p.x) + (f.pos.y - p.y) * (f.pos.y - p.y)
+                        + (f.pos.z - p.z) * (f.pos.z - p.z));
+    float scale = std::max(world.player.size.y, f.height) / 1.2f;
+    float apart = std::clamp((d / scale - kGhostNear) / (kGhostFar - kGhostNear), 0.f, 1.f);
+    float a = kGhostGlow * s.fade * apart * apart * (3.f - 2.f * apart);
+    if (a < 0.02f) return;
+    GhostPose pose;
+    pose.up = (f.flags & kGhostInverted) ? -1.f : 1.f;   // a l'envers si la gravite l'etait a ce moment-la
+    pose.height = f.height;
+    pose.turned = true;
+    pose.facing = f.facing;
+    pose.running = (f.flags & kGhostRunning) != 0;
+    pose.airborne = (f.flags & kGhostAirborne) != 0;
+    pose.vy = s.vy;
+    pose.clock = t;
+    // Lumiere additive sans ecrire la profondeur (comme les apercus de glitch) : cachee par les murs
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ADDITIVE);
+    drawPlayerGhost(world, f.pos, ColorAlpha(kGhostColor, a), pose);
+    EndBlendMode();
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
+
+void Game::drawGhostHud(int x, int y)
+{
+    // Sous les etoiles : temps du fantome (pale une fois que le chrono l'a depasse)
+    if (!settings().showGhost) return;
+    const GhostRun* run = bestGhost(level);
+    if (!run) return;
+    const Color c = playTime <= run->time ? kGhostColor : kStarOff;
+    DrawRectangle(x - 4, y - 2, 232, 24, { 0, 0, 0, 110 });
+    // Petit fantome : tete ronde, bas ondule, deux yeux
+    const float gx = x + 9.f, gy = y + 8.f;
+    DrawCircleV({ gx, gy }, 7.f, c);
+    DrawRectangleV({ gx - 7.f, gy }, { 14.f, 7.f }, c);
+    for (int i = 0; i < 3; ++i) DrawCircleV({ gx - 4.7f + i * 4.7f, gy + 7.f }, 2.4f, c);
+    DrawCircleV({ gx - 2.6f, gy - 1.f }, 1.6f, { 20, 20, 30, 255 });
+    DrawCircleV({ gx + 2.6f, gy - 1.f }, 1.6f, { 20, 20, 30, 255 });
+    DrawText(TextFormat("Fantome : %s", formatTime(run->time).c_str()), x + 26, y, 18, c);
+}
+
+void Game::saveGhostRun(const std::string& path) const
+{
+    saveGhostFile(path.c_str(), level, ghostRec.finish(playTime));
 }
 
 void Game::toast(const char* text, Color c)
@@ -1228,6 +1315,7 @@ void Game::stepPlaying(float dt)
     }
     trail.push_back({ playTime, after });
     while (!trail.empty() && playTime - trail.front().first > kTrailSeconds) trail.pop_front();
+    recordGhost();
 
     // Gravite qui s'inverse : le champ de vision s'ouvre d'un coup puis revient
     float gravitySign = world.gravity >= 0 ? 1.f : -1.f;
@@ -1321,7 +1409,10 @@ void Game::openMenu(GameState s)
         menu.toggle("Afficher les FPS", &st.showFps);
         menu.slider("Secousses", &st.shakeIntensity, 0.f, 1.f, 0.1f);
         menu.toggle("Flashs et clignotements", &st.screenFlashes);
+        menu.toggle("Fantome du record", &st.showGhost);
         menu.button(ID_BACK, "Retour");
+        // Lignes resserrees si la liste depasse l'ecran (menu dessine a h / 2 - 210, aide du bas comprise)
+        menu.compact(std::min(Menu::kDefaultItemH, (GetScreenHeight() / 2 + 210 - 40) / menu.size()));
         break;
     case GameState::Controls:
         menu.button(ID_BACK, "Retour");
@@ -2140,6 +2231,7 @@ void Game::drawRunHud()
              timeOk ? RAYWHITE : off);
     drawStar({ (float)x + 9.f, (float)y + 33.f }, 9.f, crashOk ? kStarGold : kStarOff, crashOk);
     DrawText(crashOk ? "Sans plantage" : TextFormat("Plantages : %d", crashes), x + 26, y + 24, 20, crashOk ? RAYWHITE : off);
+    drawGhostHud(x, y + 50);   // fantome du record, s'il y en a un
 
     // R maintenu : barre qui se remplit avant de recommencer
     if (restartHold > 0.f) {
@@ -2273,6 +2365,7 @@ void Game::drawScene(const Camera3D& cam)
     BeginMode3D(cam);
     drawLevel(world, cam);
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
+    drawRecordGhost();   // course contre le record (en jeu et en pause)
     if (state == GameState::Playing) { drawMarkers(world, cam); drawGuide(world); }
     particles().draw();
     for (Glitch* g : active) g->draw(world);
