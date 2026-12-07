@@ -532,8 +532,9 @@ void Game::updateCamera(float dt, Vec3 p)
     camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
     camPitch = std::clamp(camPitch, -0.2f, 1.2f);
 
-    // Camera rapprochee quand le lutin est miniature
+    // Camera rapprochee quand le lutin est miniature ; marge aux murs a la meme echelle (conduits de 50 cm)
     float scale = std::clamp(world.player.size.y / 1.2f, 0.3f, 1.f);
+    float margin = kCamMargin * scale;
     // Recul pendant une grande chute (on voit ou on va tomber)
     float fall = -world.player.vel.y * (world.gravity >= 0 ? 1.f : -1.f);
     float wantZoom = std::clamp((fall - 8.f) / 15.f, 0.f, 1.f) * kFallZoomMax;
@@ -544,15 +545,53 @@ void Game::updateCamera(float dt, Vec3 p)
     float wantedY = p.y + camUp * kCamTargetHeight * scale;
     camTargetY += (wantedY - camTargetY) * (1.f - std::exp(-kCamHeightSmoothing * dt));
     if (snap || std::fabs(wantedY - camTargetY) > 4.f) camTargetY = wantedY;   // teleportation : pas de long travelling
-    Vector3 target = { p.x, camTargetY, p.z };
+    // Cible hors des solides : dans un conduit (dalle juste au-dessus) ou au debut de la bascule de
+    // gravite (cible sous le sol), elle redescend vers le centre du lutin
+    // (un peu sous la limite : les rayons de la camera ne doivent pas partir au ras de la dalle)
+    Vector3 target = unoccluded(world, toV(p), { p.x, camTargetY, p.z }, margin);
+    if (std::fabs(target.y - camTargetY) > 1e-4f) {
+        float back = std::min(0.5f * margin, std::fabs(target.y - p.y));
+        target.y += target.y > p.y ? -back : back;
+    }
+    bool targetFree = !insideSolid(world, target, margin);   // faux : lutin dans un mur (clipping)
 
-    // Distance libre derriere le lutin : rapprochement rapide, eloignement doux
-    float dirX = -std::sin(camYaw) * std::cos(camPitch), dirY = camUp * std::sin(camPitch),
-          dirZ = -std::cos(camYaw) * std::cos(camPitch);
-    Vector3 full = { target.x + dirX * dist, target.y + dirY * dist, target.z + dirZ * dist };
-    Vector3 free = unoccluded(world, target, full);
-    float freeDist = std::sqrt((free.x - target.x) * (free.x - target.x) + (free.y - target.y) * (free.y - target.y)
-                               + (free.z - target.z) * (free.z - target.z));
+    // Distance libre derriere la cible pour un tangage donne
+    auto dirAt = [&](float pitch) {
+        return Vector3{ -std::sin(camYaw) * std::cos(pitch), camUp * std::sin(pitch), -std::cos(camYaw) * std::cos(pitch) };
+    };
+    auto freeAt = [&](float pitch) {
+        Vector3 d = dirAt(pitch);
+        Vector3 f = unoccluded(world, target, { target.x + d.x * dist, target.y + d.y * dist, target.z + d.z * dist }, margin);
+        return std::sqrt((f.x - target.x) * (f.x - target.x) + (f.y - target.y) * (f.y - target.y)
+                         + (f.z - target.z) * (f.z - target.z));
+    };
+    // Vue bouchee au tangage du joueur : on essaie a plat (enfilade d'un conduit, sol pendant la bascule),
+    // plus bas, ou par-dessus (piece fermee). Il faut liberer 30 cm de plus ; le choix precedent est garde
+    // s'il reste bon (pas de va-et-vient).
+    float want = 0.f, base = targetFree ? freeAt(camPitch) : dist;
+    if (base < 0.6f * dist) {
+        float best = base + 0.3f;
+        for (float c : { camPitch + autoPitchWant, 0.f, camPitch - 0.35f, camPitch + 0.5f }) {
+            c = std::clamp(c, -0.25f, 1.3f);
+            bool kept = autoPitchWant != 0.f && std::fabs(c - camPitch - autoPitchWant) < 1e-3f;
+            float f = freeAt(c) + (kept ? 0.2f : 0.f);
+            if (f > best) { best = f; want = c - camPitch; }
+        }
+    }
+    autoPitchWant = want;
+    autoPitch += (want - autoPitch) * (snap ? 1.f : 1.f - std::exp(-kAutoPitchRate * dt));
+
+    // Distance libre derriere le lutin : rapprochement rapide, eloignement doux.
+    // Lutin dans un mur (clipping) : la distance reste ce qu'elle etait, au lieu de tomber a 0
+    float freeDist = targetFree ? freeAt(camPitch + autoPitch) : (camDist > 0.f ? camDist : dist);
+    if (targetFree && autoPitch != want) {
+        // Le tangage en transition est plus bouche que le bon (entree dans un conduit, bascule) : on
+        // passe tout de suite au bon, le lissage de la position adoucit le changement
+        float f = freeAt(camPitch + want);
+        if (f > freeDist + 0.3f) { autoPitch = want; freeDist = f; }
+    }
+    Vector3 dir = dirAt(camPitch + autoPitch);
+    float dirX = dir.x, dirY = dir.y, dirZ = dir.z;
     if (camDist <= 0.f || snap) camDist = freeDist;
     float rate = freeDist < camDist ? kCamPullIn : kCamEaseOut;
     camDist += (freeDist - camDist) * (1.f - std::exp(-rate * dt));
@@ -562,6 +601,8 @@ void Game::updateCamera(float dt, Vec3 p)
     camera.position.x += (wanted.x - camera.position.x) * k;
     camera.position.y += (wanted.y - camera.position.y) * k;
     camera.position.z += (wanted.z - camera.position.z) * k;
+    // Le retard du lissage ne doit pas faire passer la camera dans l'arete d'un pilier
+    if (targetFree && insideSolid(world, camera.position, 0.5f * margin)) camera.position = wanted;
     camera.target = target;
     // Roulis : le haut de la camera tourne autour de l'axe de visee (jamais nul)
     float sr = std::sin(camRoll);
