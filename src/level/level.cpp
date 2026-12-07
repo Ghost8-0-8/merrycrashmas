@@ -1004,10 +1004,14 @@ namespace {
 bool cutFace[4] = {};               // faces interieures masquees pour cette image : x-, x+, z-, z+
 constexpr float kCutDecor = 0.3f;   // m : decor plaque a moins de cette distance d'une face masquee, cache
 
-void updateCutAway(Vector3 cam)
+// Aussi quand le lutin est passe de l'autre cote du mur (clipping vers le vide) : la camera, restee
+// dans la piece, le voit tomber au lieu de fixer le mur
+void updateCutAway(Vector3 cam, Vec3 pl)
 {
-    cutFace[0] = cam.x < roomMin.x; cutFace[1] = cam.x > roomMax.x;
-    cutFace[2] = cam.z < roomMin.z; cutFace[3] = cam.z > roomMax.z;
+    cutFace[0] = cam.x < roomMin.x || pl.x < roomMin.x - kThick;
+    cutFace[1] = cam.x > roomMax.x || pl.x > roomMax.x + kThick;
+    cutFace[2] = cam.z < roomMin.z || pl.z < roomMin.z - kThick;
+    cutFace[3] = cam.z > roomMax.z || pl.z > roomMax.z + kThick;
 }
 
 // Mur exterieur entre la camera et la piece
@@ -1686,7 +1690,7 @@ void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 void drawLevel(const World& w, const Camera3D& camera)
 {
     std::vector<Vector3> usedChimneys;
-    updateCutAway(camera.position);
+    updateCutAway(camera.position, w.player.pos);
     for (const Entity& e : w.entities) {
         if (cutAway(w, e)) continue;   // vue en coupe : mur exterieur entre la camera et la piece
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
