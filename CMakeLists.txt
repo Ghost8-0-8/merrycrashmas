@@ -46,6 +46,8 @@ target_link_libraries(merry_crash_mass PRIVATE raylib)
 
 if(MSVC)
     target_compile_options(merry_crash_mass PRIVATE /W4 /utf-8 /permissive-)
+    # fopen / fscanf (settings.cpp) sont standards : pas d'avertissement C4996 propre a MSVC
+    target_compile_definitions(merry_crash_mass PRIVATE _CRT_SECURE_NO_WARNINGS)
     # Pas de console en Release, en gardant main() comme point d'entree
     target_link_options(merry_crash_mass PRIVATE
         $<$<NOT:$<CONFIG:Debug>>:/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup>)

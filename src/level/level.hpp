@@ -30,7 +30,8 @@ int chimneysDelivered(const World& world);
 bool isCeilingMounted(const Entity& chimney);
 
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
-void updateMovers(World& world, float dt);
+// Renvoie true si le lutin est ecrase (pousse contre un solide sans aucune place libre).
+bool updateMovers(World& world, float dt);
 // Le lutin touche-t-il un piege ?
 bool touchesHazard(const World& world);
 
