@@ -68,6 +68,7 @@ constexpr float kHitStop = 0.07f;             // s de pause a chaque livraison
 constexpr float kCompleteDelay = 1.1f;        // s de crash anime avant l'ecran bleu
 constexpr float kTrailSeconds = 3.6f;
 constexpr float kHintDelay = 60.f;            // s sans livraison avant l'indice (mode histoire)
+constexpr float kTutorialHintDelay = 25.f;    // ... dans le tutoriel (chronos plus courts)
 constexpr float kTensionTime = 10.f;          // s restantes : le chrono s'affole
 constexpr float kNewBugBlink = 6.f;           // s de clignotement du bug tout juste debloque
 constexpr float kFixedStep = 1.f / 120.f;     // pas de physique
@@ -86,6 +87,9 @@ const char* levelLabel(int index, bool upper = false)
     if (index < firstStoryLevel()) return TextFormat(upper ? "NIVEAU %d" : "Niveau %d", index);
     return TextFormat(upper ? "HISTOIRE %d" : "Histoire %d", index - firstStoryLevel() + 1);
 }
+
+// Delai avant l'indice : court dans le tutoriel, plus long dans le mode histoire
+float hintDelay(int index) { return index < firstStoryLevel() ? kTutorialHintDelay : kHintDelay; }
 
 bool insideSolid(const World& w, Vector3 pt)
 {
@@ -1377,7 +1381,7 @@ void Game::drawPlayingHud(bool banner)
     // Indice apres un long moment sans livraison (masque quand une action E est proposee)
     const char* hint = state == GameState::Playing ? currentHint() : nullptr;
     if (hint && !canPickup(world) && !canDeliver(world)) {
-        unsigned char a = (unsigned char)(255 * std::min(1.f, (stuckTime - kHintDelay) / 1.5f));   // fondu
+        unsigned char a = (unsigned char)(255 * std::min(1.f, (stuckTime - hintDelay(level)) / 1.5f));   // fondu
         int size = MeasureText(hint, 20) < GetScreenWidth() - 40 ? 20 : 16;
         DrawRectangle(0, h - 128, GetScreenWidth(), 54, { 0, 0, 0, (unsigned char)(a * 0.55f) });
         drawCentered("INDICE", h - 124, 16, { 255, 200, 0, a });
@@ -1389,7 +1393,7 @@ void Game::drawPlayingHud(bool banner)
 
 const char* Game::currentHint() const
 {
-    if (stuckTime < kHintDelay) return nullptr;
+    if (stuckTime < hintDelay(level)) return nullptr;
     const char* best = nullptr;
     float bestD = 1e9f;
     const Vec3& p = world.player.pos;
