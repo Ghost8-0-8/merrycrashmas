@@ -1,5 +1,6 @@
 #include "core/game.hpp"
 #include "core/particles.hpp"
+#include "core/platform.hpp"
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "glitches/screen_glitch.hpp"
@@ -1508,7 +1509,7 @@ void Game::update(float dt)
             // Un nom cliquable ouvre le GitHub de l'auteur
             int a = creditUnderMouse(GetScreenHeight() / 2 - 170);
             SetMouseCursor(a >= 0 ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
-            if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) OpenURL(kAuthors[a].url);
+            if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) openLink(kAuthors[a].url);
         }
         int id = menu.update();
         if (menu.hovered()) playMenuHover();

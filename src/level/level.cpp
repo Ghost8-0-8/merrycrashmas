@@ -1052,7 +1052,10 @@ float levelPar(int index)
     // Temps objectif (etoile du chrono) : 3 a 4 fois le temps du banc de test, a recaler en jouant
     static const float kPar[] = { 25.f, 30.f, 35.f, 45.f, 60.f, 50.f, 55.f, 60.f, 70.f, 80.f, 90.f, 90.f, 105.f, 90.f };
     const int n = (int)(sizeof(kPar) / sizeof(kPar[0]));
-    return index >= 0 && index < n ? kPar[index] : kLevels[index].time * 0.5f;
+    if (index >= 0 && index < n) return kPar[index];
+    // Niveau sans temps objectif : la moitie du temps imparti (hors bornes : valeur neutre, pas de lecture hors tableau)
+    if (index >= 0 && index < levelCount()) return kLevels[index].time * 0.5f;
+    return 60.f;
 }
 
 void buildLevel(World& w, int index)

@@ -81,6 +81,21 @@ int main()
     unsigned flags = FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT;
     if (cap.on) flags |= FLAG_WINDOW_UNFOCUSED;
     SetConfigFlags(flags);
+#if defined(__linux__)
+    // Sans session graphique (console, SSH), raylib 5.5 continue apres l'echec de GLFW et plante dans
+    // InitWindow : on quitte avant avec un message clair. Le GLFW de raylib est en X11 seul par defaut
+    // (DISPLAY obligatoire, XWayland sous Wayland) ; WAYLAND_DISPLAY suffit si build -DGLFW_BUILD_WAYLAND=ON
+    const char* x11 = std::getenv("DISPLAY");
+    bool display = x11 && *x11;
+#if defined(MCM_GLFW_WAYLAND)
+    const char* wayland = std::getenv("WAYLAND_DISPLAY");
+    display = display || (wayland && *wayland);
+#endif
+    if (!display) {
+        TraceLog(LOG_ERROR, "Aucun affichage (DISPLAY vide) : lancer le jeu depuis une session graphique");
+        return 1;
+    }
+#endif
     InitWindow(1280, 720, "Merry Crash Mass");
     InitAudioDevice();
     SetTargetFPS(60);
@@ -93,7 +108,10 @@ int main()
         if (!cap.flashes) settings().screenFlashes = false;
     }
     applySettings();
-    loadAssets();
+    // Sans peripherique audio (ni PulseAudio / PipeWire, ni ALSA), raylib charge les musiques sans tampon
+    // et SeekMusicStream plante : on ne charge alors aucun son, le jeu tourne muet
+    if (IsAudioDeviceReady()) loadAssets();
+    else TraceLog(LOG_WARNING, "AUDIO: aucun peripherique audio, jeu sans son");
     loadPlayer();
     loadLevel();
     loadScreenGlitch();
