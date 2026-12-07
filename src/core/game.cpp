@@ -889,7 +889,7 @@ void Game::handleMenu(int id)
 void Game::nextLevel()
 {
     if (nextLevelPending) return;
-    if (!settings().screenFx) { goToNextLevel(); return; }   // effets coupes : transition directe
+    if (!settings().screenFlashes) { goToNextLevel(); return; }   // flashs coupes (photosensibilite) : transition directe
     nextLevelPending = true;
     startScreenGlitch(kTransitionDuration);
     playGlitchSfx(GLITCH_SFX_2, 0.7f);   // l'image decroche
@@ -1312,6 +1312,8 @@ void Game::drawGlitchedScene(float g)
 void Game::draw()
 {
     BeginDrawing();
+    const bool transition = screenGlitchActive();   // gros glitch : toute la frame passe par l'effet
+    if (transition) beginScreenGlitch();
 
     // Affichage entre deux pas de physique : positions interpolees, remises en place apres le dessin
     bool lerp = state == GameState::Playing || state == GameState::Paused;
@@ -1333,7 +1335,7 @@ void Game::draw()
     cam.fovy = camera.fovy + fxFov;
 
     // Parasites a l'ecran (desactivables : photosensibilite)
-    float g = settings().screenFlashes ? glitchAmount() : 0.f;
+    float g = settings().screenFlashes && !transition ? glitchAmount() : 0.f;   // pas de rendu dans une texture imbrique
     if (g > 0.01f) {
         int w = GetScreenWidth(), h = GetScreenHeight();
         if (sceneTarget.id == 0 || sceneTarget.texture.width != w || sceneTarget.texture.height != h) {
