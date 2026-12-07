@@ -863,14 +863,14 @@ Texture2D makeWood()
 // Boite habillee de bois. Coordonnees de texture en metres monde : les planches restent
 // horizontales et alignees d'un mur a l'autre. Les faces sont un peu assombries selon leur
 // orientation pour garder du relief sans eclairage.
-void drawWoodBox(const Entity& e)
+void drawWoodBox(const Entity& e, float tint = 1.f)
 {
     float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     float y0 = e.pos.y - e.size.y / 2, y1 = e.pos.y + e.size.y / 2;
     float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
     const float t = kWoodTile;
     auto v = [&](float u, float w, float x, float y, float z) { rlTexCoord2f(u / t, w / t); rlVertex3f(x, y, z); };
-    auto shade = [](unsigned char s) { rlColor4ub(s, s, s, 255); };
+    auto shade = [&](unsigned char s) { unsigned char k = (unsigned char)(s * tint); rlColor4ub(k, k, k, 255); };
 
     rlDisableBackfaceCulling();
     rlSetTexture(wood.id);
@@ -944,6 +944,215 @@ void drawFireplace(float t)
     drawSpriteQuad(fireSheet, spriteAnimFrame(kFireAnim, t), 0, fire, kFireplaceHeight * kFireHeight, right);
     drawSparks({ fire.x, fire.y + 0.15f, fire.z }, t);
     drawSmoke({ f.x, f.y + kFireplaceHeight - 0.1f, f.z - kFireplaceDepth / 2 }, t);
+}
+
+// ---------------------------------------------------------------------------
+// Toit de maison de Noel : plafond lambrisse avec poutres et guirlandes lumineuses,
+// charpente a deux pentes au-dessus (visible par les trous du plafond), tuiles et neige.
+// Purement decoratif : aucune collision.
+// ---------------------------------------------------------------------------
+constexpr float kCeilingShade = 0.78f;     // lambris du plafond, un peu dans l'ombre
+constexpr float kBeamSpacing = 3.f;        // m entre deux poutres
+constexpr float kBeamWidth = 0.28f;
+constexpr float kBeamDrop = 0.14f;         // m sous le plafond
+constexpr float kBeamShade = 0.55f;
+constexpr float kLightStep = 0.5f;         // m entre deux ampoules
+constexpr float kLightSag = 0.3f;          // m de creux au milieu d'une guirlande
+constexpr float kBulbRadius = 0.06f;
+constexpr float kRoofPitch = 0.6f;         // hauteur du faitage / demi-profondeur de la piece
+constexpr float kRoofOverhang = kThick + 0.6f;   // debord depuis l'interieur : murs (1 m) + 60 cm
+constexpr float kRoofThickness = 0.25f;
+constexpr float kRafterSpacing = 2.f;
+constexpr float kShingleTile = 2.f;        // m couverts par le motif de tuiles (8 rangs)
+constexpr float kSnowRidge = 0.45f;        // m de neige de chaque cote du faitage
+constexpr float kSnowEave = 0.35f;         // m de neige au bord du toit
+const Color kBulbColors[] = { { 255, 70, 60, 255 }, { 255, 200, 70, 255 }, { 90, 220, 110, 255 }, { 90, 150, 255, 255 } };
+const Color kSnow = { 238, 244, 255, 255 };
+const Color kLightWire = { 30, 60, 30, 255 };
+Texture2D shingles{};
+
+// Tuiles rouges en ecailles, rangs decales, bas arrondi (texture raccordable)
+Texture2D makeShingles()
+{
+    constexpr int size = 256, rowH = size / 8, tileW = 32;
+    Image img = GenImageColor(size, size, BLACK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < size; ++y) {
+        int row = y / rowH, ty = y % rowH;
+        int offset = (row % 2) * tileW / 2;
+        for (int x = 0; x < size; ++x) {
+            int tx = (x + offset) % tileW, tile = ((x + offset) / tileW) % (size / tileW);
+            float c = (tx - tileW / 2.f) / (tileW / 2.f);
+            float edge = rowH - 7.f * (1.f - c * c);         // bas arrondi de la tuile
+            float k = (carpetNoise(tile * 13 + row * 7, row) - 0.5f) * 30.f   // teinte par tuile
+                    + (carpetNoise(x, y) - 0.5f) * 12.f                       // grain
+                    - ty * 0.9f;                                              // ombre vers le bas
+            if (ty >= edge || tx == 0) k -= 70.f;            // joint / recouvrement
+            else if (ty < 2) k += 18.f;                      // haut eclaire
+            auto ch = [&](float b) { float m = b + k; return (unsigned char)(m < 0 ? 0 : m > 255 ? 255 : m); };
+            px[y * size + x] = { ch(158), ch(42), ch(38), 255 };
+        }
+    }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+// Quad texture (rlgl), coordonnees de texture par sommet ; culling deja coupe par l'appelant
+void texQuad(unsigned int texId, const Vector3 p[4], const Vector2 uv[4], Color c)
+{
+    rlSetTexture(texId);
+    rlBegin(RL_QUADS);
+    rlColor4ub(c.r, c.g, c.b, c.a);
+    for (int i = 0; i < 4; ++i) { rlTexCoord2f(uv[i].x, uv[i].y); rlVertex3f(p[i].x, p[i].y, p[i].z); }
+    rlEnd();
+}
+
+Color gray(float k) { unsigned char v = (unsigned char)(255 * (k > 1 ? 1 : k)); return { v, v, v, 255 }; }
+
+// Dalle de plafond : le dessous est a la hauteur de la piece
+bool isCeiling(const Entity& e)
+{
+    return e.kind == Kind::Floor && e.visible && e.size.y <= 1.f
+        && std::fabs(e.pos.y - e.size.y / 2 - roomH) < 0.05f;
+}
+
+// Lambris sous une dalle de plafond, poutres, guirlandes lumineuses entre les poutres
+void drawCeiling(const Entity& e, float t)
+{
+    float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    float y = e.pos.y - e.size.y / 2 - 0.004f;
+    const float wt = kWoodTile;
+    Vector3 p[4] = { { x0, y, z0 }, { x1, y, z0 }, { x1, y, z1 }, { x0, y, z1 } };
+    Vector2 uv[4] = { { x0 / wt, z0 / wt }, { x1 / wt, z0 / wt }, { x1 / wt, z1 / wt }, { x0 / wt, z1 / wt } };
+    texQuad(wood.id, p, uv, gray(kCeilingShade));
+
+    // Poutres alignees sur une grille monde (continues d'une dalle a l'autre)
+    std::vector<float> beams;
+    for (float x = std::ceil((x0 + 0.3f) / kBeamSpacing) * kBeamSpacing; x < x1 - 0.3f; x += kBeamSpacing) {
+        beams.push_back(x);
+        Entity beam;
+        beam.pos = { x, y - kBeamDrop / 2, (z0 + z1) / 2 };
+        beam.size = { kBeamWidth, kBeamDrop, z1 - z0 };
+        drawWoodBox(beam, kBeamShade);
+    }
+    rlDisableBackfaceCulling();   // drawWoodBox l'a reactive
+
+    // Guirlandes en chainette entre deux poutres voisines, deux rangs par dalle
+    float top = y - kBeamDrop;
+    for (size_t b = 0; b + 1 < beams.size(); ++b)
+        for (int r = 0; r < 2; ++r) {
+            float z = z0 + (z1 - z0) * (r == 0 ? 0.3f : 0.7f);
+            float xa = beams[b], xb = beams[b + 1];
+            int n = (int)((xb - xa) / kLightStep + 0.5f);
+            Vector3 prev = { xa, top, z };
+            for (int i = 1; i <= n; ++i) {
+                float s = (float)i / n;
+                Vector3 q = { xa + (xb - xa) * s, top - kLightSag * 4.f * s * (1.f - s), z };
+                DrawLine3D(prev, q, kLightWire);
+                prev = q;
+                if (i == n) break;
+                int seed = (int)(xa * 7.f) * 131 + r * 17 + i;
+                float tw = 0.55f + 0.45f * std::sin(t * 3.f + hash01(seed) * 6.28f);
+                Color c = kBulbColors[(i + r + (int)b) % 4];
+                Color lit = { (unsigned char)(c.r * tw), (unsigned char)(c.g * tw), (unsigned char)(c.b * tw), 255 };
+                DrawSphereEx({ q.x, q.y - kBulbRadius, q.z }, kBulbRadius, 5, 6, lit);
+            }
+        }
+}
+
+// Charpente a deux pentes (faitage selon x) au-dessus de la piece, pignons, tuiles et neige
+void drawRoof()
+{
+    const float hx = roomHX, hz = roomHZ, base = roomH + kThick;
+    const float ridge = base + hz * kRoofPitch;
+    const float slope = std::sqrt(hz * hz + (ridge - base) * (ridge - base));   // longueur d'une pente
+    const float wt = kWoodTile, st = kShingleTile;
+    const unsigned int white = rlGetTextureIdDefault();
+
+    for (float side : { -1.f, 1.f }) {
+        // Dessous en bois (vu de la piece par les trous du plafond)
+        Vector3 in[4] = { { -hx, base, side * hz }, { hx, base, side * hz }, { hx, ridge, 0.f }, { -hx, ridge, 0.f } };
+        Vector2 inUv[4] = { { -hx / wt, slope / wt }, { hx / wt, slope / wt }, { hx / wt, 0.f }, { -hx / wt, 0.f } };
+        texQuad(wood.id, in, inUv, gray(0.62f));
+        // Chevrons sombres sous la pente
+        for (float x = std::ceil(-hx / kRafterSpacing) * kRafterSpacing; x <= hx; x += kRafterSpacing) {
+            float a = x - 0.1f, b = x + 0.1f, d = 0.06f;
+            Vector3 r[4] = { { a, base - d, side * hz }, { b, base - d, side * hz }, { b, ridge - d, 0.f }, { a, ridge - d, 0.f } };
+            Vector2 ruv[4] = { { a / wt, slope / wt }, { b / wt, slope / wt }, { b / wt, 0.f }, { a / wt, 0.f } };
+            texQuad(wood.id, r, ruv, gray(0.4f));
+        }
+        // Dessus en tuiles, avec debord
+        float ez = side * (hz + kRoofOverhang), ey = base - kRoofOverhang * kRoofPitch + kRoofThickness;
+        float rx = hx + kRoofOverhang, len = slope + kRoofOverhang * std::sqrt(1 + kRoofPitch * kRoofPitch);
+        Vector3 out[4] = { { -rx, ey, ez }, { rx, ey, ez }, { rx, ridge + kRoofThickness, 0.f }, { -rx, ridge + kRoofThickness, 0.f } };
+        Vector2 outUv[4] = { { -rx / st, len / st }, { rx / st, len / st }, { rx / st, 0.f }, { -rx / st, 0.f } };
+        texQuad(shingles.id, out, outUv, WHITE);
+        // Neige le long du faitage et du bord, un peu au-dessus des tuiles
+        auto along = [&](float f) {   // point de la pente exterieure, f = 0 au faitage, 1 au bord
+            return Vector2{ ez * f, ridge + kRoofThickness + (ey - ridge - kRoofThickness) * f };
+        };
+        Vector2 uv0[4] = {};
+        for (float f0 : { 0.f, 1.f - kSnowEave / len }) {
+            float f1 = f0 == 0.f ? kSnowRidge / len : 1.f;
+            Vector2 a = along(f0), b = along(f1);
+            Vector3 snow[4] = { { -rx, a.y + 0.03f, a.x }, { rx, a.y + 0.03f, a.x }, { rx, b.y + 0.03f, b.x }, { -rx, b.y + 0.03f, b.x } };
+            texQuad(white, snow, uv0, kSnow);
+        }
+        Vector3 lip[4] = { { -rx, ey + 0.03f, ez }, { rx, ey + 0.03f, ez }, { rx, ey - 0.14f, ez }, { -rx, ey - 0.14f, ez } };
+        texQuad(white, lip, uv0, kSnow);
+
+        // Facade sous le toit, sur la face exterieure du mur : ferme les combles
+        const float ow = hz + kThick;                    // face exterieure du mur (|z|)
+        const float wy = along(ow / (hz + kRoofOverhang)).y - 0.02f;   // hauteur du toit au-dessus
+        Vector3 face[4] = { { -hx - kThick, roomH, side * ow }, { hx + kThick, roomH, side * ow },
+                            { hx + kThick, wy, side * ow }, { -hx - kThick, wy, side * ow } };
+        Vector2 faceUv[4] = { { -hx / wt, -roomH / wt }, { hx / wt, -roomH / wt }, { hx / wt, -wy / wt }, { -hx / wt, -wy / wt } };
+        texQuad(wood.id, face, faceUv, gray(0.9f));
+        // Sous-face du debord, en bois
+        Vector3 soffit[4] = { { -rx, wy, side * ow }, { rx, wy, side * ow }, { rx, ey - 0.02f, ez }, { -rx, ey - 0.02f, ez } };
+        Vector2 soffitUv[4] = { { -rx / wt, 0.f }, { rx / wt, 0.f }, { rx / wt, 1.f / wt }, { -rx / wt, 1.f / wt } };
+        texQuad(wood.id, soffit, soffitUv, gray(0.55f));
+        // Cote interieur (vu par les trous du plafond), juste devant la tranche de la dalle
+        float iz = side * (hz - 0.005f);
+        Vector3 knee[4] = { { -hx, roomH, iz }, { hx, roomH, iz }, { hx, base, iz }, { -hx, base, iz } };
+        Vector2 kneeUv[4] = { { -hx / wt, -roomH / wt }, { hx / wt, -roomH / wt }, { hx / wt, -base / wt }, { -hx / wt, -base / wt } };
+        texQuad(wood.id, knee, kneeUv, gray(0.9f));
+    }
+    // Pignons en bois aux deux bouts, sur la face exterieure des murs, jusque sous les tuiles
+    {
+        const float ow = hz + kThick, ridgeTop = ridge + kRoofThickness;
+        const float eyOut = base - kRoofOverhang * kRoofPitch + kRoofThickness;
+        const float wy = ridgeTop + (eyOut - ridgeTop) * ow / (hz + kRoofOverhang) - 0.02f;
+        for (float x : { -hx - kThick, hx + kThick }) {
+            Vector3 band[4] = { { x, roomH, -ow }, { x, roomH, ow }, { x, wy, ow }, { x, wy, -ow } };
+            Vector2 bandUv[4] = { { -ow / wt, -roomH / wt }, { ow / wt, -roomH / wt }, { ow / wt, -wy / wt }, { -ow / wt, -wy / wt } };
+            texQuad(wood.id, band, bandUv, gray(0.85f));
+            Vector3 tri[4] = { { x, wy, -ow }, { x, wy, ow }, { x, ridgeTop - 0.02f, 0.f }, { x, ridgeTop - 0.02f, 0.f } };
+            Vector2 triUv[4] = { { -ow / wt, -wy / wt }, { ow / wt, -wy / wt }, { 0.f, -ridgeTop / wt }, { 0.f, -ridgeTop / wt } };
+            texQuad(wood.id, tri, triUv, gray(0.85f));
+        }
+    }
+    // Poutre faitiere
+    Entity beam;
+    beam.pos = { 0.f, ridge - 0.15f, 0.f };
+    beam.size = { 2 * hx, 0.3f, 0.3f };
+    drawWoodBox(beam, kBeamShade);
+}
+
+void drawHouse(const World& w, float t)
+{
+    rlDisableBackfaceCulling();
+    for (const Entity& e : w.entities)
+        if (isCeiling(e)) drawCeiling(e, t);
+    drawRoof();   // finit par drawWoodBox, qui reactive le culling
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
 }
 
 void drawDecor(const Camera3D& camera, float t)
@@ -1032,6 +1241,7 @@ void loadLevel()
         garlandSheets[i] = loadSpriteAtlas(kGarlandPaths[i], kGarlandRegions[i], kGlowAlphaCut);
     carpet = makeCarpet();
     wood = makeWood();
+    shingles = makeShingles();
 }
 
 void unloadLevel()
@@ -1045,8 +1255,10 @@ void unloadLevel()
     for (SpriteSheet& g : garlandSheets) unloadSpriteSheet(g);
     UnloadTexture(carpet);
     UnloadTexture(wood);
+    UnloadTexture(shingles);
     carpet = {};
     wood = {};
+    shingles = {};
 }
 
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
@@ -1105,6 +1317,7 @@ void drawLevel(const World& w, const Camera3D& camera)
 
     if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
     float t = (float)GetTime();
+    drawHouse(w, t);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
     drawDecor(camera, t);
