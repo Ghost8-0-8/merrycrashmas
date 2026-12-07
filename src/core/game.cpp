@@ -373,6 +373,7 @@ void Game::play(int index)
         && (state == GameState::Playing || state == GameState::Paused || state == GameState::Defeat);
     startLevel(index);
     if (!restart && !captureMode) introCam = 1.f + kIntroHold / kIntroBlend;
+    updateCamera(0.f, world.player.pos);   // camera en place des cette image (dessinee avant la prochaine mise a jour)
     resume();
 }
 
@@ -540,13 +541,14 @@ void Game::updateCamera(float dt, Vec3 p)
     float up = camUp >= 0 ? 1.f : -1.f;
 
     const Settings& st = settings();
-    Vector2 md = captureMode ? Vector2{ 0.f, 0.f } : GetMouseDelta();
+    const bool input = !captureMode && dt > 0.f;   // dt = 0 : mise en place au lancement (play), souris du menu ignoree
+    Vector2 md = input ? GetMouseDelta() : Vector2{ 0.f, 0.f };
     float sens = kMouseSensitivity * st.mouseSensitivity;
     camYaw -= md.x * sens * up;
     camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
     camPitch = std::clamp(camPitch, -0.2f, 1.2f);
     // Molette : zoom. Clic droit (ou molette enfoncee) : la camera passe derriere le lutin
-    if (!captureMode) {
+    if (input) {
         camZoom = std::clamp(camZoom - GetMouseWheelMove() * 0.1f, kCamZoomMin, kCamZoomMax);
         if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) recenter = kRecenterTime;
     }
@@ -1726,6 +1728,7 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.hasPos) { world.player.pos = c.pos; resetPlayerMotion(); savePrevPositions(); }
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
+        camSnap = true;   // position, cap ou tangage imposes : camera reposee net a la prochaine image
         if (!c.banner) bannerTime = 0.f;
         if (c.intro) introCam = 1.f + kIntroHold / kIntroBlend;
         if (c.complete)
