@@ -3,6 +3,7 @@
 #include "level/level.hpp"
 #include "utils/spritesheet.hpp"
 #include "raylib.h"
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -22,6 +23,7 @@ constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
 constexpr float kEps = 0.001f;
 constexpr float kStep = 0.3f;          // petite marche franchie sans sauter (bord d'une plateforme mobile)
+constexpr float kMaxStep = 1.f / 120.f;   // s, pas de simulation max du lutin (anti-traversee)
 constexpr float kMaxUnstick = 1.2f;    // m, sortie directe par une face ; au-dela, recherche autour (3 m max)
 
 // --- Ombre (repere d'atterrissage) ---
@@ -102,11 +104,15 @@ bool stepUp(World& w)
 void moveAxis(World& w, int axis, float delta, bool canStep = false)
 {
     Entity& p = w.player;
+    const Entity prev = p;   // position avant ce pas
     float* pp = axis == 0 ? &p.pos.x : axis == 1 ? &p.pos.y : &p.pos.z;
     *pp += delta;
     if (canStep && stepUp(w)) return;
     for (const Entity& e : w.entities) {
         if (!blocks(w, e) || !overlaps(p, e)) continue;
+        // Deja dedans avant ce pas (pousse ou teleporte) : on le laisse en sortir en marchant
+        // au lieu de le teleporter de l'autre cote d'un mur de 28 m
+        if (overlaps(prev, e)) continue;
         float ep = axis == 0 ? e.pos.x : axis == 1 ? e.pos.y : e.pos.z;
         float half = ((axis == 0 ? e.size.x + p.size.x : axis == 1 ? e.size.y + p.size.y : e.size.z + p.size.z)) / 2;
         bool before = *pp < ep;
@@ -263,6 +269,14 @@ bool unstickPlayer(World& w)
     return false;
 }
 
+void resetPlayerMotion()
+{
+    grounded = false;
+    airTime = kCoyoteTime;   // pas de saut "coyote" en plein air apres une teleportation
+    jumping = false;
+    jumpBuffer = 0.f;
+}
+
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
 bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
 
@@ -312,19 +326,26 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
         playSfx(SFX_JUMP);
     }
     jumpTime += dt;
-    if (p.vel.y * up <= 0.f) jumping = false;
-    // Espace relache en montee : la gravite s'alourdit, le saut est plus court
-    bool shortJump = jumping && jumpTime > kMinJumpTime && !IsKeyDown(KEY_SPACE);
-    float g = w.gravity * (shortJump ? kJumpReleaseGravity : 1.f);
-    p.vel.y -= g * dt;
-    if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
-    if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
+    bool spaceHeld = IsKeyDown(KEY_SPACE);
 
-    bool wasGrounded = grounded;
-    grounded = false;
-    moveAxis(w, 0, p.vel.x * dt, wasGrounded);
-    moveAxis(w, 2, p.vel.z * dt, wasGrounded);
-    moveAxis(w, 1, p.vel.y * dt);
+    // Mouvement en sous-pas : meme apres un a-coup (dt jusqu'a 0,1 s), pas de traversee des dalles fines
+    int steps = std::max(1, (int)std::ceil(dt / kMaxStep - 0.01f));
+    float h = dt / steps;
+    for (int i = 0; i < steps; ++i) {
+        if (p.vel.y * up <= 0.f) jumping = false;
+        // Espace relache en montee : la gravite s'alourdit, le saut est plus court
+        bool shortJump = jumping && jumpTime > kMinJumpTime && !spaceHeld;
+        float g = w.gravity * (shortJump ? kJumpReleaseGravity : 1.f);
+        p.vel.y -= g * h;
+        if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
+        if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
+
+        bool wasGrounded = grounded;
+        grounded = false;
+        moveAxis(w, 0, p.vel.x * h, wasGrounded);
+        moveAxis(w, 2, p.vel.z * h, wasGrounded);
+        moveAxis(w, 1, p.vel.y * h);
+    }
 
     if (IsKeyPressed(KEY_E)) interact(w);
 }

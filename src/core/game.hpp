@@ -25,6 +25,7 @@ private:
     void stopAllGlitches();
     void toggleGlitch(size_t glitchIndex);
     void showBanner(const char* title, const char* text);   // bandeau court (chute, bug refuse)
+    void updateHeat(float dt);     // surchauffe du serveur : le cout des bugs cumules
     bool isActive(const Glitch* g) const;
     int bugsAvailable() const;
     void updatePlaying(float dt);
@@ -52,6 +53,7 @@ private:
 
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
+    float heat = 0.f;   // 0 a 1 : charge du serveur, 1 = surchauffe (tous les bugs coupes, retour au depart)
 
     // Bandeau d'information (debut de niveau, chute...)
     std::string bannerTitle;

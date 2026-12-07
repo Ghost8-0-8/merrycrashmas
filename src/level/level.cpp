@@ -1,4 +1,5 @@
 #include "level/level.hpp"
+#include "player/player.hpp"
 #include "raylib.h"
 #include "rlgl.h"
 #include "utils/spritesheet.hpp"
@@ -362,9 +363,15 @@ void level7(World& w)
     const float hx = 12.f, hz = 8.f, h = 8.f;
     begin(w, { -10.f, 0.6f, -1.f }, { { -10.f, 0, -4.f }, { -11.f, 0, -3.f }, { -9.f, 0, -3.f } });
     setRoom(hx, hz, h);
-    floorRect(E, -hx, hx, -hz, hz);
+    // Sol avec une trappe (x -9,75..-9, z 2,25..3) au fond de l'armoire serveur : on peut abandonner
+    // l'armoire en sautant dedans (retour au depart) au lieu d'y rester bloque
+    floorRect(E, -hx, hx, -hz, 2.25f);
+    floorRect(E, -hx, hx, 3.f, hz);
+    floorRect(E, -hx, -9.75f, 2.25f, 3.f);
+    floorRect(E, -9.f, hx, 2.25f, 3.f);
     ceilingRect(E, h, -hx, hx, -hz, hz);
-    add(E, Kind::Wall, -hx - kThick, -hx, 0, h, -hz, hz);
+    // Mur ouest indestructible : sinon noclip + monde qui boucle menent droit dans la partie est
+    add(E, Kind::Floor, -hx - kThick, -hx, 0, h, -hz, hz);
     add(E, Kind::Wall, -hx, 1.75f, 0, h, -hz - kThick, -hz);
     add(E, Kind::Wall, -hx, 1.75f, 0, h, hz, hz + kThick);
     add(E, Kind::Floor, hx, hx + kThick, 0, h, -hz, hz);
@@ -559,6 +566,7 @@ void buildLevel(World& w, int index)
     w.player = Entity{};
     w.player.pos = spawn;
     w.player.size = { 0.6f, 1.2f, 0.6f };
+    resetPlayerMotion();
     w.carryingGift = false;
     w.timeLeft = kLevels[index].time;
 }
@@ -567,6 +575,7 @@ void respawnPlayer(World& w)
 {
     w.player.pos = spawn;
     w.player.vel = {};
+    resetPlayerMotion();
     if (w.carryingGift) {
         w.carryingGift = false;
         spawnGiftAtPile(w);
@@ -799,10 +808,11 @@ bool standsOn(const World& w, const Entity& e)
 }
 }
 
-void updateMovers(World& w, float dt)
+bool updateMovers(World& w, float dt)
 {
-    if (w.frozen) return;   // THREAD_DEADLOCK
+    if (w.frozen) return false;   // THREAD_DEADLOCK
     moverTime += dt;
+    bool crushed = false;
     for (Entity& e : w.entities) {
         if (e.period <= 0.f) continue;
         float t = 0.5f - 0.5f * std::cos(2.f * PI * (moverTime / e.period + e.phase));
@@ -810,18 +820,31 @@ void updateMovers(World& w, float dt)
         Vec3 d = { next.x - e.pos.x, next.y - e.pos.y, next.z - e.pos.z };
         bool carry = e.solid && standsOn(w, e);
         e.pos = next;
+        Entity& p = w.player;
+        Vec3 before = p.pos;
         if (carry) {
             // Plateforme : emporte le lutin pose dessus
-            w.player.pos.x += d.x; w.player.pos.y += d.y; w.player.pos.z += d.z;
-        } else if (e.solid && overlapBox(w.player, e)) {
-            // Bloc qui pousse le lutin sur le cote : on le sort par l'axe le plus court
-            Entity& p = w.player;
+            p.pos.x += d.x; p.pos.y += d.y; p.pos.z += d.z;
+        } else if (e.solid && overlapBox(p, e)) {
+            // Bloc qui percute le lutin : on le sort par l'axe le plus court (dessus si la
+            // plateforme monte sous lui, dessous ou sur le cote sinon)
             float px = (p.size.x + e.size.x) / 2 - std::fabs(p.pos.x - e.pos.x);
+            float py = (p.size.y + e.size.y) / 2 - std::fabs(p.pos.y - e.pos.y) + 0.001f;
             float pz = (p.size.z + e.size.z) / 2 - std::fabs(p.pos.z - e.pos.z);
-            if (px < pz) p.pos.x += (p.pos.x < e.pos.x ? -px : px);
+            if (py <= px && py <= pz) p.pos.y += (p.pos.y < e.pos.y ? -py : py);
+            else if (px < pz) p.pos.x += (p.pos.x < e.pos.x ? -px : px);
             else p.pos.z += (p.pos.z < e.pos.z ? -pz : pz);
+        } else {
+            continue;
+        }
+        // Jamais pousse ou emporte dans un autre solide (mur exterieur, sol) : on cherche une place
+        // libre, sinon il est ecrase
+        if (playerStuck(w)) {
+            p.pos = before;
+            if (!unstickPlayer(w)) crushed = true;
         }
     }
+    return crushed;
 }
 
 bool touchesHazard(const World& w)

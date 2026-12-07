@@ -14,6 +14,12 @@ constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un 
 constexpr float kFallBannerDuration = 2.f;
 constexpr int kPanelWidth = 330;              // panneau des bugs, a droite
 
+// --- Surchauffe du serveur : un bug seul est gratuit, chaque bug en plus fait chauffer ---
+constexpr float kHeatPerExtraBug = 0.08f;     // par seconde et par bug actif au-dela du premier (2 bugs : 12,5 s)
+constexpr float kCoolOneBug = 0.05f;          // par seconde avec un seul bug actif
+constexpr float kCoolNoBug = 0.2f;            // par seconde sans aucun bug actif
+constexpr float kHeatWarning = 0.75f;         // la jauge clignote au-dela
+
 // --- Camera troisieme personne ---
 constexpr float kCamDistance = 7.f;
 constexpr float kCamTargetHeight = 1.f;
@@ -111,6 +117,7 @@ void Game::startLevel(int index)
     stopAllGlitches();
     glitches = makeGlitches();   // etat interne des glitchs remis a zero (historique du rollback...)
     level = index;
+    heat = 0.f;
     world = World{};
     world.stability = (float)index / levelCount();
     buildLevel(world, index);
@@ -152,12 +159,23 @@ bool Game::isActive(const Glitch* g) const
 
 void Game::toggleGlitch(size_t index)
 {
-    if ((int)index >= bugsAvailable()) return;   // bug pas encore debloque
+    if (index >= glitches.size()) return;
     Glitch* g = glitches[index].get();
+    // Bug pas encore debloque (un bug deja actif reste coupable, ex. apres avoir quitte le debug F6)
+    if ((int)index >= bugsAvailable() && !isActive(g)) return;
     if (g->instant()) {
+        Entity saved = world.player;
+        bool wasStuck = playerStuck(world);
         g->start(world);
         g->stop(world);
-        unstickPlayer(world);
+        if (!wasStuck && playerStuck(world) && !unstickPlayer(world)) {
+            // Aucune place libre a l'arrivee (ex. retour en arriere dans un conduit, lutin regrandi) : annule
+            world.player = saved;
+            showBanner("OUT OF MEMORY", TextFormat("Pas assez de place a l'arrivee pour %s", g->name()));
+            playSfx(SFX_CRASH);
+            return;
+        }
+        resetPlayerMotion();
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH instant : %s", g->name());
         return;
@@ -195,6 +213,22 @@ void Game::toggleGlitch(size_t index)
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
     }
+}
+
+void Game::updateHeat(float dt)
+{
+    int n = (int)active.size();   // les bugs instantanes (retour en arriere) ne restent pas actifs
+    if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * dt;
+    else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * dt;
+    heat = std::clamp(heat, 0.f, 1.f);
+    if (heat < 1.f) return;
+    // Surchauffe : le serveur coupe tous les bugs et renvoie le lutin au depart
+    stopAllGlitches();
+    respawnPlayer(world);
+    heat = 0.f;
+    playSfx(SFX_CRASH);
+    showBanner("CPU OVERHEAT", "Trop de bugs en meme temps : tout est coupe, retour au depart");
+    TraceLog(LOG_INFO, "GLITCH surchauffe : tous les bugs coupes");
 }
 
 void Game::showBanner(const char* title, const char* text)
@@ -268,18 +302,19 @@ void Game::updatePlaying(float dt)
     if (bannerTime > 0.f) bannerTime -= dt;
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
-    updateMovers(world, dt);
+    bool crushed = updateMovers(world, dt);
     updatePlayer(world, dt, camYaw, camUp < 0);
     updateCamera(dt);
+    updateHeat(dt);
 
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
         playSfx(SFX_CRASH);
         showBanner("SEGMENTATION FAULT", "Tombe hors du niveau : retour au depart");
-    } else if (touchesHazard(world)) {
+    } else if (crushed || touchesHazard(world)) {
         respawnPlayer(world);
         playSfx(SFX_CRASH);
-        showBanner("KERNEL PANIC", "Ecrase par un piege : retour au depart");
+        showBanner("KERNEL PANIC", "Ecrase par un piege ou une plateforme : retour au depart");
     }
 
     int total = chimneyCount(world), done = chimneysDelivered(world);
@@ -440,7 +475,9 @@ void Game::update(float dt)
 
     default: {
         // Tous les menus
-        bool background = state == GameState::MainMenu || returnState == GameState::MainMenu;
+        // Camera qui tourne : menu principal et ses sous-menus seulement (returnState peut etre ancien)
+        bool sub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+        bool background = state == GameState::MainMenu || (sub && returnState == GameState::MainMenu);
         if (state != GameState::Paused && background) orbitCamera(dt);
         int id = menu.update();
         if (menu.changed()) applySettings();
@@ -551,7 +588,8 @@ void Game::drawGlitchPanel()
 {
     const int x = GetScreenWidth() - kPanelWidth - 10, y0 = 10;
     const int rowH = 46;
-    int h = 46 + rowH * (int)glitches.size() + 26;
+    const int gaugeH = 34;   // jauge de surchauffe sous la liste
+    int h = 46 + rowH * (int)glitches.size() + gaugeH + 26;
     DrawRectangle(x, y0, kPanelWidth, h, { 0, 0, 30, 170 });
     DrawRectangleLines(x, y0, kPanelWidth, h, { 80, 140, 255, 200 });
     DrawText("BUGS DEBLOQUES", x + 12, y0 + 10, 20, SKYBLUE);
@@ -573,6 +611,17 @@ void Game::drawGlitchPanel()
         const char* tag = g->instant() ? "INSTANT" : on ? "ON" : "OFF";
         DrawText(tag, x + kPanelWidth - 12 - MeasureText(tag, 14), y + 2, 14, g->instant() ? GOLD : on ? c : DARKGRAY);
     }
+    // Jauge de surchauffe : verte, orange, puis rouge qui clignote avant la coupure
+    int gy = y0 + 42 + rowH * (int)glitches.size();
+    bool warn = heat >= kHeatWarning;
+    bool blink = warn && std::fmod((float)GetTime(), 0.4f) < 0.2f;
+    Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
+    int n = (int)active.size();
+    DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
+    const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
+    DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
+    DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
+    DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
     DrawText(available > 0 ? TextFormat("Touches 1-%d : activer / couper", (int)glitches.size()) : "Aucun bug... pour l'instant",
              x + 12, y0 + h - 22, 14, GRAY);
 }

@@ -18,6 +18,9 @@ bool playerStuck(const World& world);
 // d'abord par la face la plus proche (on prefere remonter dessus), sinon position libre la plus proche (3 m max).
 // Renvoie false s'il n'y a aucune place libre : le lutin n'est pas deplace.
 bool unstickPlayer(World& world);
+// Oublie l'etat du saut (au sol, coyote time, appui memorise) : a appeler apres une teleportation
+// (nouveau niveau, retour au depart, retour en arriere).
+void resetPlayerMotion();
 // Pour les invites a l'ecran : une action E est possible maintenant
 bool canPickup(const World& world);
 bool canDeliver(const World& world);
