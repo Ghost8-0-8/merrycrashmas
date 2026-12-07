@@ -289,7 +289,8 @@ const Color kStarOff = { 120, 130, 160, 255 };
 // "1:12.4" (minutes, secondes, dixiemes), ou "1:12"
 std::string formatTime(float s, bool tenths = true)
 {
-    int d = (int)(std::max(0.f, s) * 10.f + (tenths ? 0.5f : 0.f));   // sans dixiemes : tronque, comme un chrono
+    // Sans dixiemes : tronque, comme un chrono ; borne (nan -> 0) pour ne jamais deborder d'un int
+    int d = (int)(std::min(std::max(0.f, s), 1e6f) * 10.f + (tenths ? 0.5f : 0.f));
     if (!tenths) return TextFormat("%d:%02d", d / 600, d / 10 % 60);
     return TextFormat("%d:%02d.%d", d / 600, d / 10 % 60, d % 10);
 }
