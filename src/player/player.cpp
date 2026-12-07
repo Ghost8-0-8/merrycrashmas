@@ -80,6 +80,7 @@ bool stepUp(World& w)
         if (r <= 0.f || r > kStep * p.size.y / kBaseHeight) return false;
         rise = std::fmax(rise, r);
     }
+    if (rise <= 0.f) return false;   // rien a franchir : deplacement normal
     p.pos.y += up * (rise + kEps);
     for (const Entity& e : w.entities)
         if (blocks(w, e) && overlaps(p, e)) { p.pos.y -= up * (rise + kEps); return false; }
