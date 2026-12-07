@@ -678,7 +678,7 @@ void drawPlayer(const World& w, const Camera3D& cam)
     bool tooClose = cx * cx + cy * cy + cz * cz < kNearCamera * kNearCamera * scale * scale;
     if (!w.texturesVisible) {
         // Glitch textures : plus de sprite, juste la boite de collision
-        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
+        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, { 255, 110, 110, 255 });
     } else if (!tooClose) {
         // Planche selon la direction du lutin vue depuis la camera (marche aussi camera retournee)
         float dx = std::sin(facing), dz = std::cos(facing);

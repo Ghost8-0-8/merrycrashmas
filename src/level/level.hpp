@@ -47,3 +47,5 @@ void drawLevel(const World& world, const Camera3D& camera);
 // Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.
 // up : { 0, -1, 0 } pour un cadeau porte la tete en bas (gravite inversee).
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up = { 0.f, 1.f, 0.f });
+// Lueur : halo additif face a la camera (taille en metres), sans ecriture de profondeur. Dans BeginMode3D.
+void drawGlow(const Camera3D& camera, Vector3 pos, float size, Color color);
