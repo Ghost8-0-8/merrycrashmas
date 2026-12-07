@@ -1026,6 +1026,44 @@ bool isCeilingMounted(const Entity& c)
     return c.pos.y + c.size.y / 2 >= kLevels[current].height - 0.01f;
 }
 
+bool isOuterShell(const World& w, const Entity& e)
+{
+    constexpr float eps = 0.01f;
+    return e.pos.x + e.size.x / 2 <= w.boundsMin.x + eps || e.pos.x - e.size.x / 2 >= w.boundsMax.x - eps
+        || e.pos.z + e.size.z / 2 <= w.boundsMin.z + eps || e.pos.z - e.size.z / 2 >= w.boundsMax.z - eps;
+}
+
+namespace {
+// --- Vue en coupe : la camera recule derriere un mur exterieur, qui n'est alors pas dessine ---
+bool cutFace[4] = {};               // faces interieures masquees pour cette image : x-, x+, z-, z+
+constexpr float kCutDecor = 0.3f;   // m : decor plaque a moins de cette distance d'une face masquee, cache
+
+// Aussi quand le lutin est passe de l'autre cote du mur (clipping vers le vide) : la camera, restee
+// dans la piece, le voit tomber au lieu de fixer le mur
+void updateCutAway(Vector3 cam, Vec3 pl)
+{
+    cutFace[0] = cam.x < roomMin.x || pl.x < roomMin.x - kThick;
+    cutFace[1] = cam.x > roomMax.x || pl.x > roomMax.x + kThick;
+    cutFace[2] = cam.z < roomMin.z || pl.z < roomMin.z - kThick;
+    cutFace[3] = cam.z > roomMax.z || pl.z > roomMax.z + kThick;
+}
+
+// Mur exterieur entre la camera et la piece
+bool cutAway(const World& w, const Entity& e)
+{
+    return isOuterShell(w, e)
+        && ((cutFace[0] && e.pos.x < roomMin.x) || (cutFace[1] && e.pos.x > roomMax.x)
+            || (cutFace[2] && e.pos.z < roomMin.z) || (cutFace[3] && e.pos.z > roomMax.z));
+}
+
+// Decor contre une face masquee : il flotterait dans le vide
+bool nearCutFace(Vector3 p)
+{
+    return (cutFace[0] && p.x < roomMin.x + kCutDecor) || (cutFace[1] && p.x > roomMax.x - kCutDecor)
+        || (cutFace[2] && p.z < roomMin.z + kCutDecor) || (cutFace[3] && p.z > roomMax.z - kCutDecor);
+}
+}
+
 namespace {
 Color colorOf(Kind k)
 {
@@ -1340,6 +1378,7 @@ void drawFireplace(float t)
 {
     Vector3 right = rightOf(FACE_POS_Z);
     const Vector3& f = fireplaceFeet;
+    if (nearCutFace({ f.x, f.y, f.z - kFireplaceDepth })) return;   // vue en coupe : mur du fond masque
     drawSpriteQuad(decorSheet, D_FIREPLACE, 0, { f.x, f.y, f.z + 0.01f }, kFireplaceHeight, right);
     // Flammes animees par-dessus celles du dessin
     Vector3 fire = { f.x, f.y + kFireplaceHeight * kFireBottom, f.z + 0.03f };
@@ -1613,6 +1652,7 @@ void drawHouse(const World& w, float t)
 void drawDecor(const Camera3D& camera, float t)
 {
     for (const Decor& d : decors) {
+        if (nearCutFace(d.feet)) continue;   // vue en coupe
         Color tint = WHITE;
         if (d.twinkle) {
             float k = 1.f - kTreeTwinkle * (0.5f + 0.5f * std::sin(t * kTreeTwinkleSpeed));
@@ -1640,6 +1680,7 @@ void drawWindows(float t)
     float width = kWindowHeight * aspect(windowSheet, 0);
     for (size_t wi = 0; wi < windows.size(); ++wi) {
         const Window& win = windows[wi];
+        if (nearCutFace(win.feet)) continue;   // vue en coupe
         Vector3 r = rightOf(win.facing), n = normalOf(win.facing);
         float x0 = (kPaneX0 - 0.5f) * width, x1 = (kPaneX1 - 0.5f) * width;
         float y0 = kPaneY0 * kWindowHeight, y1 = kPaneY1 * kWindowHeight;
@@ -2139,7 +2180,9 @@ void drawLevel(const World& w, const Camera3D& camera)
 {
     std::vector<Vector3> usedChimneys;
     const float t = (float)GetTime();
+    updateCutAway(camera.position, w.player.pos);
     for (const Entity& e : w.entities) {
+        if (cutAway(w, e)) continue;   // vue en coupe : mur exterieur entre la camera et la piece
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
         if (!w.texturesVisible) {

@@ -63,7 +63,7 @@ constexpr float kCamDistance = 7.f;
 constexpr float kCamTargetHeight = 1.f;
 constexpr float kMouseSensitivity = 0.003f;
 constexpr float kCamSmoothing = 10.f;
-constexpr float kCamMargin = 0.3f;            // distance minimale camera / mur
+constexpr float kCamMargin = 0.25f;           // distance minimale camera / mur, a taille normale (lutin : 0,3)
 constexpr float kCamHeightSmoothing = 8.f;    // la camera suit les sauts avec un peu de retard
 
 // --- Effets ---
@@ -86,6 +86,13 @@ constexpr float kSnapDistance = 1.5f;         // au-dela (teleportation), pas d'
 constexpr float kCamPullIn = 25.f;            // un mur passe devant : la camera se rapproche vite
 constexpr float kCamEaseOut = 3.f;            // ... et revient doucement
 constexpr float kFallZoomMax = 1.5f;          // m de recul en chute rapide
+constexpr float kCamMaxSpeed = 40.f;          // m/s : au-dela, le lutin a ete teleporte (camera posee net)
+constexpr float kAutoPitchRate = 6.f;         // 1/s, tangage automatique qui degage la vue
+constexpr float kCamZoomMin = 0.6f, kCamZoomMax = 1.6f;   // molette (x distance)
+constexpr float kRecenterTime = 0.3f;         // s pour passer derriere le lutin (clic droit)
+constexpr float kIntroHold = 0.4f;            // s de plan d'ensemble au debut d'un niveau...
+constexpr float kIntroBlend = 1.1f;           // ... puis s de retour vers le lutin
+constexpr float kIntroSkip = 0.35f;           // s de retour quand le joueur bouge
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
@@ -99,30 +106,46 @@ const char* levelLabel(int index, bool upper = false)
 // Delai avant l'indice : court dans le tutoriel, plus long dans le mode histoire
 float hintDelay(int index) { return index < firstStoryLevel() ? kTutorialHintDelay : kHintDelay; }
 
-bool insideSolid(const World& w, Vector3 pt)
+// La camera bute-t-elle en pt ? Pas sur les corps invisibles (cheminees, chemins caches) : la
+// camera ne doit pas les trahir. Ni sur les murs exterieurs : vue en coupe, elle recule dehors et le
+// mur n'est pas dessine (cutAway, level.cpp). Dehors, elle reste sous le plafond (pas dans le toit).
+bool insideSolid(const World& w, Vector3 pt, float margin = kCamMargin)
 {
+    bool outside = pt.x < w.boundsMin.x || pt.x > w.boundsMax.x || pt.z < w.boundsMin.z || pt.z > w.boundsMax.z;
+    if (outside && pt.y > w.boundsMax.y - margin) return true;
     for (const Entity& e : w.entities) {
-        if (!e.solid || e.kind == Kind::Reindeer) continue;
-        if (std::fabs(pt.x - e.pos.x) < e.size.x / 2 + kCamMargin
-            && std::fabs(pt.y - e.pos.y) < e.size.y / 2 + kCamMargin
-            && std::fabs(pt.z - e.pos.z) < e.size.z / 2 + kCamMargin)
+        if (!e.solid || !e.visible || e.kind == Kind::Reindeer) continue;
+        if (std::fabs(pt.x - e.pos.x) < e.size.x / 2 + margin
+            && std::fabs(pt.y - e.pos.y) < e.size.y / 2 + margin
+            && std::fabs(pt.z - e.pos.z) < e.size.z / 2 + margin
+            && !isOuterShell(w, e))
             return true;
     }
     return false;
 }
 
 // Rapproche la camera du lutin si un mur se trouve entre les deux
-Vector3 unoccluded(const World& w, Vector3 target, Vector3 wanted)
+Vector3 unoccluded(const World& w, Vector3 target, Vector3 wanted, float margin = kCamMargin)
 {
     constexpr int kSteps = 40;
-    Vector3 last = target;
+    auto at = [&](float t) {
+        return Vector3{ target.x + (wanted.x - target.x) * t, target.y + (wanted.y - target.y) * t,
+                        target.z + (wanted.z - target.z) * t };
+    };
+    float lo = 0.f;
     for (int i = 1; i <= kSteps; ++i) {
         float t = (float)i / kSteps;
-        Vector3 pt = { target.x + (wanted.x - target.x) * t,
-                       target.y + (wanted.y - target.y) * t,
-                       target.z + (wanted.z - target.z) * t };
-        if (insideSolid(w, pt)) return last;
-        last = pt;
+        if (insideSolid(w, at(t), margin)) {
+            // Le bord est entre lo et t : affine (distance continue, pas d'a-coups de 17 cm)
+            float hi = t;
+            for (int k = 0; k < 6; ++k) {
+                float m = (lo + hi) / 2;
+                if (insideSolid(w, at(m), margin)) hi = m;
+                else lo = m;
+            }
+            return at(lo);
+        }
+        lo = t;
     }
     return wanted;
 }
@@ -405,8 +428,10 @@ void Game::startLevel(int index)
     pendingInput = PlayerInput{};
     camDist = kCamDistance;
     fallZoom = 0.f;
+    camSnap = true;   // camera posee a sa place des la premiere image (plus de travelling depuis dehors)
+    autoPitch = autoPitchWant = camDip = camDipVel = recenter = introCam = 0.f;
+    introSkip = introBlend = false;
     savePrevPositions();
-    camera.position = { world.player.pos.x - kCamDistance, world.player.pos.y + 4.f, world.player.pos.z };
     if (index > settings().maxLevelReached) {
         settings().maxLevelReached = index;
         saveSettings();
@@ -415,7 +440,12 @@ void Game::startLevel(int index)
 
 void Game::play(int index)
 {
+    // Plan d'ensemble quand on arrive dans un niveau, pas quand on le recommence (R, Reessayer)
+    bool restart = index == level
+        && (state == GameState::Playing || state == GameState::Paused || state == GameState::Defeat);
     startLevel(index);
+    if (!restart && !captureMode) introCam = 1.f + kIntroHold / kIntroBlend;
+    updateCamera(0.f, world.player.pos);   // camera en place des cette image (dessinee avant la prochaine mise a jour)
     resume();
 }
 
@@ -586,6 +616,16 @@ float Game::glitchAmount() const
 
 void Game::updateCamera(float dt, Vec3 p)
 {
+    // Image precedente melangee au plan d'ensemble : le suivi repart de la vraie camera de suivi
+    if (introBlend) { camera.position = followPos; camera.target = followTarget; introBlend = false; }
+    // Debut de niveau ou teleportation (retour au depart, monde qui boucle, retour en arriere) :
+    // camera posee net a sa place, sans travelling a travers les murs
+    float jx = p.x - camFocus.x, jy = p.y - camFocus.y, jz = p.z - camFocus.z;
+    float jump = kSnapDistance + kCamMaxSpeed * dt;
+    bool snap = camSnap || jx * jx + jy * jy + jz * jz > jump * jump;
+    camFocus = p;
+    camSnap = false;
+
     // Camera retournee quand la gravite est inversee
     float targetRoll = world.gravity >= 0 ? 0.f : PI;
     camRoll += (targetRoll - camRoll) * (1.f - std::exp(-6.f * dt));
@@ -593,55 +633,142 @@ void Game::updateCamera(float dt, Vec3 p)
     float up = camUp >= 0 ? 1.f : -1.f;
 
     const Settings& st = settings();
-    Vector2 md = captureMode ? Vector2{ 0.f, 0.f } : GetMouseDelta();
+    const bool input = !captureMode && dt > 0.f;   // dt = 0 : mise en place au lancement (play), souris du menu ignoree
+    Vector2 md = input ? GetMouseDelta() : Vector2{ 0.f, 0.f };
     float sens = kMouseSensitivity * st.mouseSensitivity;
     camYaw -= md.x * sens * up;
     camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
     camPitch = std::clamp(camPitch, -0.2f, 1.2f);
+    // Molette : zoom. Clic droit (ou molette enfoncee) : la camera passe derriere le lutin
+    if (input) {
+        camZoom = std::clamp(camZoom - GetMouseWheelMove() * 0.1f, kCamZoomMin, kCamZoomMax);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) recenter = kRecenterTime;
+    }
+    if (recenter > 0.f) {
+        recenter -= dt;
+        camYaw += std::remainder(playerFacing() - camYaw, 2.f * PI) * (1.f - std::exp(-12.f * dt));
+    }
 
-    // Camera rapprochee quand le lutin est miniature
+    // Camera rapprochee quand le lutin est miniature ; marge aux murs a la meme echelle (conduits de 50 cm)
     float scale = std::clamp(world.player.size.y / 1.2f, 0.3f, 1.f);
+    float margin = kCamMargin * scale;
     // Recul pendant une grande chute (on voit ou on va tomber)
     float fall = -world.player.vel.y * (world.gravity >= 0 ? 1.f : -1.f);
     float wantZoom = std::clamp((fall - 8.f) / 15.f, 0.f, 1.f) * kFallZoomMax;
     fallZoom += (wantZoom - fallZoom) * (1.f - std::exp(-1.5f * dt));
-    float dist = kCamDistance * std::max(scale, 0.4f) + fallZoom * scale;
+    if (snap) fallZoom = wantZoom;
+    float dist = kCamDistance * camZoom * std::max(scale, 0.4f) + fallZoom * scale;
+    if (completeDelay > 0.f) dist *= 0.7f;   // plan de victoire : la camera tourne au plus pres
 
     float wantedY = p.y + camUp * kCamTargetHeight * scale;
     camTargetY += (wantedY - camTargetY) * (1.f - std::exp(-kCamHeightSmoothing * dt));
-    if (std::fabs(wantedY - camTargetY) > 4.f) camTargetY = wantedY;   // teleportation : pas de long travelling
-    Vector3 target = { p.x, camTargetY, p.z };
+    if (snap || std::fabs(wantedY - camTargetY) > 4.f) camTargetY = wantedY;   // teleportation : pas de long travelling
+    // Cible hors des solides : dans un conduit (dalle juste au-dessus) ou au debut de la bascule de
+    // gravite (cible sous le sol), elle redescend vers le centre du lutin
+    // (un peu sous la limite : les rayons de la camera ne doivent pas partir au ras de la dalle)
+    Vector3 target = unoccluded(world, toV(p), { p.x, camTargetY, p.z }, margin);
+    if (std::fabs(target.y - camTargetY) > 1e-4f) {
+        float back = std::min(0.5f * margin, std::fabs(target.y - p.y));
+        target.y += target.y > p.y ? -back : back;
+    }
+    bool targetFree = !insideSolid(world, target, margin);   // faux : lutin dans un mur (clipping)
 
-    // Distance libre derriere le lutin : rapprochement rapide, eloignement doux
-    float dirX = -std::sin(camYaw) * std::cos(camPitch), dirY = camUp * std::sin(camPitch),
-          dirZ = -std::cos(camYaw) * std::cos(camPitch);
-    Vector3 full = { target.x + dirX * dist, target.y + dirY * dist, target.z + dirZ * dist };
-    Vector3 free = unoccluded(world, target, full);
-    float freeDist = std::sqrt((free.x - target.x) * (free.x - target.x) + (free.y - target.y) * (free.y - target.y)
-                               + (free.z - target.z) * (free.z - target.z));
-    if (camDist <= 0.f) camDist = freeDist;
+    // Distance libre derriere la cible pour un tangage donne
+    auto dirAt = [&](float pitch) {
+        return Vector3{ -std::sin(camYaw) * std::cos(pitch), camUp * std::sin(pitch), -std::cos(camYaw) * std::cos(pitch) };
+    };
+    auto freeAt = [&](float pitch) {
+        Vector3 d = dirAt(pitch);
+        Vector3 f = unoccluded(world, target, { target.x + d.x * dist, target.y + d.y * dist, target.z + d.z * dist }, margin);
+        return std::sqrt((f.x - target.x) * (f.x - target.x) + (f.y - target.y) * (f.y - target.y)
+                         + (f.z - target.z) * (f.z - target.z));
+    };
+    // Vue bouchee au tangage du joueur : on essaie a plat (enfilade d'un conduit, sol pendant la bascule),
+    // plus bas, ou par-dessus (piece fermee). Il faut liberer 30 cm de plus ; le choix precedent est garde
+    // s'il reste bon (pas de va-et-vient).
+    float want = 0.f, base = targetFree ? freeAt(camPitch) : dist;
+    if (base < 0.6f * dist) {
+        float best = base + 0.3f;
+        for (float c : { camPitch + autoPitchWant, 0.f, camPitch - 0.35f, camPitch + 0.5f }) {
+            c = std::clamp(c, -0.25f, 1.3f);
+            bool kept = autoPitchWant != 0.f && std::fabs(c - camPitch - autoPitchWant) < 1e-3f;
+            float f = freeAt(c) + (kept ? 0.2f : 0.f);
+            if (f > best) { best = f; want = c - camPitch; }
+        }
+    }
+    autoPitchWant = want;
+    autoPitch += (want - autoPitch) * (snap ? 1.f : 1.f - std::exp(-kAutoPitchRate * dt));
+
+    // Distance libre derriere le lutin : rapprochement rapide, eloignement doux.
+    // Lutin dans un mur (clipping) : la distance reste ce qu'elle etait, au lieu de tomber a 0
+    float freeDist = targetFree ? freeAt(camPitch + autoPitch) : (camDist > 0.f ? camDist : dist);
+    if (targetFree && autoPitch != want) {
+        // Le tangage en transition est plus bouche que le bon (entree dans un conduit, bascule) : on
+        // passe tout de suite au bon, le lissage de la position adoucit le changement
+        float f = freeAt(camPitch + want);
+        if (f > freeDist + 0.3f) { autoPitch = want; freeDist = f; }
+    }
+    Vector3 dir = dirAt(camPitch + autoPitch);
+    float dirX = dir.x, dirY = dir.y, dirZ = dir.z;
+    if (camDist <= 0.f || snap) camDist = freeDist;
     float rate = freeDist < camDist ? kCamPullIn : kCamEaseOut;
     camDist += (freeDist - camDist) * (1.f - std::exp(-rate * dt));
     camDist = std::min(camDist, freeDist + 0.05f);   // jamais derriere le mur
     Vector3 wanted = { target.x + dirX * camDist, target.y + dirY * camDist, target.z + dirZ * camDist };
-    float k = 1.f - std::exp(-kCamSmoothing * dt);
+    float k = snap ? 1.f : 1.f - std::exp(-kCamSmoothing * dt);
     camera.position.x += (wanted.x - camera.position.x) * k;
     camera.position.y += (wanted.y - camera.position.y) * k;
     camera.position.z += (wanted.z - camera.position.z) * k;
+    // Le retard du lissage ne doit pas faire passer la camera dans l'arete d'un pilier, ni laisser un mur
+    // entre elle et le lutin (sortie d'un conduit : sinon travelling a travers la cloison)
+    if (targetFree) camera.position = unoccluded(world, target, camera.position, 0.5f * margin);
     camera.target = target;
     // Roulis : le haut de la camera tourne autour de l'axe de visee (jamais nul)
     float sr = std::sin(camRoll);
     camera.up = { -std::cos(camYaw) * sr, camUp, std::sin(camYaw) * sr };
 
-    // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2
+    // Plongeon a l'atterrissage : ressort amorti (applique a la camera de rendu, dans draw)
+    camDipVel += (-120.f * camDip - 14.f * camDipVel) * dt;
+    camDip += camDipVel * dt;
+    if (snap) camDip = camDipVel = 0.f;
+
+    // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2. L'image tremble surtout en rotation
+    // (la cible bouge, la camera tres peu) : collee a un mur, elle ne passe pas au travers
     shake = std::max(0.f, shake - kShakeDecay * dt);
     if (shake > 0.f) {
         float t = (float)GetTime() * 25.f, a = shake * shake * kShakeAmplitude * settings().shakeIntensity;
+        a *= std::min(1.f, camDist / 3.f);   // camera proche : meme rotation, pas plus
         Vector3 off = { a * (std::sin(t) + 0.5f * std::sin(t * 2.3f + 1.f)) / 1.5f,
                         a * (std::sin(t * 1.3f + 2.f) + 0.5f * std::sin(t * 3.1f)) / 1.5f,
                         a * (std::sin(t * 0.9f + 4.f) + 0.5f * std::sin(t * 2.7f + 3.f)) / 1.5f };
-        camera.position = { camera.position.x + off.x, camera.position.y + off.y, camera.position.z + off.z };
-        camera.target = { camera.target.x + off.x * 0.5f, camera.target.y + off.y * 0.5f, camera.target.z + off.z * 0.5f };
+        camera.position = { camera.position.x + off.x * 0.15f, camera.position.y + off.y * 0.15f,
+                            camera.position.z + off.z * 0.15f };
+        camera.target = { camera.target.x + off.x * 0.65f, camera.target.y + off.y * 0.65f, camera.target.z + off.z * 0.65f };
+    }
+
+    // Plan d'ensemble du debut de niveau : toute la piece (cheminees et fleches) vue de dehors, cote
+    // depart (vue en coupe), puis glissement vers la camera de suivi. Le jeu tourne normalement.
+    if (introCam > 0.f) {
+        introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
+        float s = std::min(introCam, 1.f), b = s * s * (3.f - 2.f * s);
+        Vector3 lo = toV(world.boundsMin), hi = toV(world.boundsMax);
+        float h = hi.y - lo.y;
+        Vector3 look = { 0.5f * (lo.x + hi.x), lo.y + 0.3f * h, 0.5f * (lo.z + hi.z) };
+        Vector3 pose = { lo.x - 4.f, lo.y + 0.85f * h, look.z };
+        Vector3 seen = unoccluded(world, look, pose, 0.3f);
+        // Dehors bouche par une cloison (histoire 4) : pas de plan d'ensemble, le glissement vers le lutin
+        // traverserait les murs et les lasers
+        if (std::fabs(seen.x - pose.x) + std::fabs(seen.y - pose.y) + std::fabs(seen.z - pose.z) > 0.1f) {
+            introCam = 0.f;
+            return;
+        }
+        followPos = camera.position;
+        followTarget = camera.target;
+        introBlend = true;
+        camera.position = { followPos.x + (pose.x - followPos.x) * b, followPos.y + (pose.y - followPos.y) * b,
+                            followPos.z + (pose.z - followPos.z) * b };
+        camera.target = { followTarget.x + (look.x - followTarget.x) * b, followTarget.y + (look.y - followTarget.y) * b,
+                          followTarget.z + (look.z - followTarget.z) * b };
     }
 }
 
@@ -727,6 +854,7 @@ void Game::playerFx(const PlayerEvents& ev)
         float k = std::min(1.f, ev.impact / 20.f);
         dustRing(8 + (int)(8 * k), (2.5f + 4.f * k) * scale, 5.f, 0.45f);
         if (ev.impact > 9.f) addShake(std::min(0.5f, (ev.impact - 9.f) / 30.f));
+        if (ev.impact > 5.f) camDipVel -= up * std::min(3.f, ev.impact * 0.2f) * settings().shakeIntensity;   // plongeon
     }
     if (ev.footstep) {
         dust.count = 2; dust.speed = 1.2f * scale; dust.spread = 0.6f; dust.life = 0.35f;
@@ -793,6 +921,8 @@ void Game::updatePlaying(float dt)
         // Crash anime de fin de niveau : ralenti, puis ecran bleu
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
+        camYaw += 2.4f * dt;   // plan de victoire : la camera tourne autour du lutin (temps reel)
+        if (introCam > 0.f) { introSkip = true; introCam = std::min(introCam, 1.f); }   // F5 pendant le plan d'ensemble
         updateCamera(dt * 0.35f, world.player.pos);
         float crash = 1.f - std::max(0.f, completeDelay) / kCompleteDelay;   // le crash s'aggrave
         fxGlitch = std::max(fxGlitch, 0.3f + 0.7f * crash);
@@ -806,8 +936,9 @@ void Game::updatePlaying(float dt)
     if (IsKeyPressed(KEY_R)) { play(level); return; }
 
     // Bugs debloques : actives / coupes a volonte
+    bool bugKey = false;
     for (int k = 0; k < 9; ++k)
-        if (IsKeyPressed(KEY_ONE + k)) toggleGlitch(k);
+        if (IsKeyPressed(KEY_ONE + k)) { toggleGlitch(k); bugKey = true; }
 
     // Touches de debug moteur
     if (IsKeyPressed(KEY_F5))   // termine le niveau
@@ -819,6 +950,16 @@ void Game::updatePlaying(float dt)
     in.jumpPressed = in.jumpPressed || pendingInput.jumpPressed;
     in.interact = in.interact || pendingInput.interact;
     pendingInput = in;
+    // Plan d'ensemble : toute commande ramene vite la camera au lutin (souris ignoree a la premiere
+    // image, le curseur vient d'etre capture)
+    if (introCam > 0.f && !introSkip) {
+        Vector2 md = captureMode ? Vector2{ 0.f, 0.f } : GetMouseDelta();
+        bool mouse = introCam < 1.f + (kIntroHold - 0.1f) / kIntroBlend && md.x * md.x + md.y * md.y > 4.f;
+        if (mouse || bugKey || in.fwd != 0.f || in.side != 0.f || in.jumpPressed || in.interact) {
+            introSkip = true;
+            introCam = std::min(introCam, 1.f);
+        }
+    }
     if (bannerTime > 0.f) bannerTime -= dt;
 
     // Micro-pause apres une livraison : le monde s'arrete un instant (les touches restent lues)
@@ -1187,10 +1328,11 @@ void Game::drawControlsText(int y)
         "Espace : sauter",                "E : ramasser / livrer",
         "1 - 8 : activer / couper un bug","R : recommencer le niveau",
         "Echap / P : pause",              "F11 : plein ecran",
+        "Molette : zoom",                 "Clic droit : camera derriere",
     };
     int x0 = GetScreenWidth() / 2 - 300;
-    for (int i = 0; i < 8; ++i)
-        DrawText(lines[i], x0 + (i % 2) * 330, y + 176 + (i / 2) * 30, 20, SKYBLUE);
+    for (int i = 0; i < (int)(sizeof(lines) / sizeof(lines[0])); ++i)
+        DrawText(lines[i], x0 + (i % 2) * 330, y + 168 + (i / 2) * 30, 20, SKYBLUE);
 }
 
 int Game::creditUnderMouse(int y) const
@@ -1805,6 +1947,8 @@ void Game::draw()
     // Camera de rendu : champ de vision elargi (gravite qui s'inverse). La secousse est deja dans camera.
     Camera3D cam = camera;
     cam.fovy = camera.fovy + fxFov;
+    cam.position.y += camDip;          // plongeon a l'atterrissage
+    cam.target.y += camDip * 0.7f;
 
     // Parasites a l'ecran (desactivables : photosensibilite)
     float g = settings().screenFlashes && !transition ? glitchAmount() : 0.f;   // pas de rendu dans une texture imbrique
@@ -1877,6 +2021,10 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.hasPos) { world.player.pos = c.pos; resetPlayerMotion(); savePrevPositions(); }
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
+        camSnap = true;   // position, cap ou tangage imposes : camera reposee net a la prochaine image
+        if (c.intro) introCam = 1.f + kIntroHold / kIntroBlend;
+        if (c.complete)
+            for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
         // Menu par-dessus un niveau (pause) : camera placee d'abord, sinon elle n'a jamais ete mise a jour (image noire)
         if (c.menu)
             for (int i = 0; i < 120; ++i) updateCamera(1.f / 60.f, world.player.pos);
