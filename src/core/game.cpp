@@ -1011,8 +1011,9 @@ void Game::openMenu(GameState s)
     case GameState::LevelSelect:
         // Deux sections (en-tetes non selectionnables) ; cadenas, etoiles et record dessines par drawMenuScreen.
         // levelSelectRow() doit suivre cet ordre.
-        // Niveaux + 2 en-tetes + Retour : doit tenir en 720 px (aide en bas comprise), lignes resserrees si besoin
-        menu.compact(std::min(Menu::kTightItemH, (GetScreenHeight() / 2 + 190) / (levelCount() + 3)));
+        // Niveaux + 2 en-tetes + Retour : doit tenir en 720 px, ligne d'aide comprise et au-dessus du
+        // bandeau "MODE JURY" (h - 28), lignes resserrees si besoin
+        menu.compact(std::min(Menu::kTightItemH, (GetScreenHeight() / 2 + 170) / (levelCount() + 3)));
         menu.header("TUTORIEL");
         for (int i = 0; i < levelCount(); ++i) {
             if (i == firstStoryLevel()) menu.header("MODE HISTOIRE");
