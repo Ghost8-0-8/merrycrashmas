@@ -103,6 +103,7 @@ private:
     void spawnFx();
     // Indice de la cheminee non livree la plus proche, si le joueur bloque (force : tout de suite)
     const char* currentHint(bool force = false) const;
+    bool hintBarShown() const;   // barre d'indice en bas de l'ecran (pas quand une action E est proposee)
     void rollbackTrailFx();
 
     World world;
