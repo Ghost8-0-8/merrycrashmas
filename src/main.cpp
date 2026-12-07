@@ -1,6 +1,8 @@
 #include "raylib.h"
 #include "core/game.hpp"
 #include "ui/ui.hpp"
+#include "player/player.hpp"
+#include "level/level.hpp"
 #include "core/settings.hpp"
 
 int main()
@@ -18,6 +20,8 @@ int main()
     loadSettings();
     applySettings();
     loadAssets();
+    loadPlayer();
+    loadLevel();
 
     {
         Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
@@ -27,6 +31,8 @@ int main()
         }
     }
 
+    unloadLevel();
+    unloadPlayer();
     saveSettings();
     unloadAssets();
     CloseAudioDevice();
