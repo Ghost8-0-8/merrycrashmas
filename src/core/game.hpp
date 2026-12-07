@@ -116,6 +116,7 @@ private:
     float captureFwd = 0.f, captureSide = 0.f;
     std::string shotPath;        // capture demandee pour la prochaine image
     bool juryMode = false;       // F9 (soutenance) : tous les niveaux ouverts, F5 passe le niveau ; non sauvegarde
+    bool juryRun = false;        // niveau ouvert en mode jury : toujours non sauvegarde si F9 est coupe en cours de route
     int lastUnlocked() const;    // dernier niveau jouable (progression, ou tous en mode jury)
     bool quitRequested = false;
     bool nextLevelPending = false;   // transition en cours : le niveau change au pic du glitch

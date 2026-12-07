@@ -513,7 +513,11 @@ void Game::startLevel(int index)
     autoPitch = autoPitchWant = camDip = camDipVel = recenter = introCam = 0.f;
     introSkip = introBlend = false;
     savePrevPositions();
-    if (index > settings().maxLevelReached && !juryMode) {   // mode jury : la sauvegarde n'est pas touchee
+    // Mode jury : la sauvegarde n'est pas touchee, meme si F9 est coupe pendant le niveau (R, Reessayer et
+    // Niveau suivant gardent la marque tant qu'on reste au-dela de la progression sauvegardee)
+    if (juryMode) juryRun = true;
+    else if (index <= settings().maxLevelReached) juryRun = false;
+    if (index > settings().maxLevelReached && !juryRun) {
         settings().maxLevelReached = index;
         saveSettings();
     }
@@ -701,7 +705,7 @@ void Game::finishRun()
         sessionStars[level] = std::max(sessionStars[level], runStars);
         if (sessionBest[level] <= 0.f || playTime < sessionBest[level]) sessionBest[level] = playTime;
     }
-    if (juryMode) return;   // soutenance : la sauvegarde n'est pas touchee
+    if (juryMode || juryRun) return;   // soutenance : la sauvegarde n'est pas touchee
     Settings& st = settings();
     bool save = false;
     if (level + 1 < levelCount() && level + 1 > st.maxLevelReached) {
