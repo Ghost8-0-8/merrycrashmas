@@ -77,6 +77,7 @@ private:
     int panelHeight() const;       // hauteur du panneau des bugs en px (0 : pas de panneau)
     void drawBanner();
     void drawPlayingHud(bool banner = true);
+    void drawHeatGauge();          // surchauffe au-dessus du lutin : la ou le joueur regarde
 
     // Effets (particules, secousses, flash) : rendent le jeu plus vivant
     void playerFx(const PlayerEvents& ev);
@@ -118,6 +119,15 @@ private:
     std::string bannerTitle;
     std::string bannerText;
     float bannerTime = 0.f;
+    float bannerDuration = 1.f;         // pour l'entree en glissement
+    Color bannerColor = { 0, 0, 120, 255 };   // bleu : intro du niveau ; rouge : plantage
+
+    // Message central quand on active / coupe un bug (ou touche verrouillee)
+    void toast(const char* text, Color c);
+    int playCenterX() const;            // centre de la zone de jeu (a gauche du panneau des bugs)
+    std::string toastText;
+    Color toastColor = WHITE;
+    float toastTime = 0.f;
 
     Camera3D camera{};
     float camYaw = 0.f;
