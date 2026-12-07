@@ -462,6 +462,7 @@ void resetPlayerMotion()
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
 bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
 float playerFacing() { return facing; }
+void setPlayerFacing(float yaw) { facing = yaw; }
 
 
 PlayerInput readPlayerInput(float camYaw, bool mirrored)

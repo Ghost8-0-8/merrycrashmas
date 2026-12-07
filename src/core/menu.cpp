@@ -15,6 +15,28 @@ bool pressedAny(std::initializer_list<int> keys)
     for (int k : keys) if (IsKeyPressed(k) || IsKeyPressedRepeat(k)) return true;
     return false;
 }
+
+constexpr int kConfirmKeys[] = { KEY_ENTER, KEY_KP_ENTER, KEY_SPACE };
+}
+
+void Menu::fit(int height)
+{
+    itemH = std::min(kDefaultItemH, height / std::max(1, (int)items.size()));
+}
+
+bool Menu::confirmPressed()
+{
+    // Espace tenu ou appuye pour sauter au moment ou le menu s'ouvre (fin de niveau, defaite...) : ne valide
+    // pas le premier bouton. Une touche ne compte qu'apres avoir ete vue relachee depuis clear() (le premier
+    // update apres l'ouverture ne valide donc jamais), et pas pendant le fondu d'ouverture
+    const bool opening = (float)GetTime() - openTime < kOpenTime;
+    bool pressed = false;
+    for (int i = 0; i < (int)(sizeof(kConfirmKeys) / sizeof(kConfirmKeys[0])); ++i) {
+        const unsigned bit = 1u << i;
+        if (!IsKeyDown(kConfirmKeys[i])) confirmReady |= bit;
+        else if ((confirmReady & bit) && !opening && IsKeyPressed(kConfirmKeys[i])) pressed = true;
+    }
+    return pressed;
 }
 
 void Menu::button(int id, const std::string& label, bool enabled)
@@ -105,7 +127,7 @@ int Menu::handleInput()
         if (pressedAny({ KEY_RIGHT, KEY_D })) adjust(cur, 1);
         if (pressedAny({ KEY_LEFT, KEY_A })) adjust(cur, -1);
     }
-    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_SPACE)) {
+    if (confirmPressed()) {
         if (cur.type == MenuItem::Type::Button) return cur.enabled ? cur.id : kNone;
         if (cur.type == MenuItem::Type::Toggle) adjust(cur, 1);
     }
