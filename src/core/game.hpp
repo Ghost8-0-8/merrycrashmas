@@ -7,7 +7,7 @@
 #include <string>
 
 enum class GameState {
-    MainMenu, LevelSelect, Settings, Controls,   // menus (scene du niveau en fond)
+    MainMenu, LevelSelect, Settings, Controls, Credits,   // menus (scene du niveau en fond)
     Playing, Paused, LevelComplete, Boss, Victory, Defeat,
 };
 
@@ -54,6 +54,8 @@ private:
     void drawOverlay(Color bg);
     void drawLevelCompleteText(int y);
     void drawControlsText(int y);
+    void drawCredits(int y);
+    int creditUnderMouse(int y) const;   // auteur survole a l'ecran des credits, ou -1
     void drawGlitchPanel();
     void drawBanner();
     void drawPlayingHud(bool banner = true);
@@ -70,6 +72,7 @@ private:
 
     World world;
     GameState state = GameState::MainMenu;
+    double creditsOpenTime = 0.0;   // pour l'apparition des noms
     GameState returnState = GameState::MainMenu;   // ou revenir depuis Parametres / Commandes / Niveaux
     Menu menu;
     int level = 0;
