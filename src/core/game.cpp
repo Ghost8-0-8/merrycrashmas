@@ -800,6 +800,7 @@ void Game::updatePlaying(float dt)
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
         camYaw += 2.4f * dt;   // plan de victoire : la camera tourne autour du lutin (temps reel)
+        if (introCam > 0.f) { introSkip = true; introCam = std::min(introCam, 1.f); }   // F5 pendant le plan d'ensemble
         updateCamera(dt * 0.35f, world.player.pos);
         float crash = 1.f - std::max(0.f, completeDelay) / kCompleteDelay;   // le crash s'aggrave
         fxGlitch = std::max(fxGlitch, 0.3f + 0.7f * crash);
