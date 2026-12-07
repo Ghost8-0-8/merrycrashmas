@@ -120,15 +120,18 @@ void drawArrow(Vector3 at, float dir, Color c, float phase, bool nearest)
     Vector3 tip = { at.x, at.y + dir * (0.55f + bob), at.z };
     Vector3 base = { at.x, at.y + dir * (0.55f + bob + 0.6f * k), at.z };
     Vector3 tail = { base.x, base.y + dir * 0.55f * k, base.z };
-    // Halo lumineux derriere la fleche
-    rlDrawRenderBatchActive();
-    BeginBlendMode(BLEND_ADDITIVE);
-    DrawSphereEx({ base.x, base.y - dir * 0.15f, base.z }, 0.55f * k, 8, 10, ColorAlpha(c, nearest ? 0.22f : 0.12f));
-    rlDrawRenderBatchActive();
-    EndBlendMode();
     DrawCylinderEx(base, tip, 0.32f * k, 0.f, 12, c);
     DrawCylinderEx(tail, base, 0.11f * k, 0.11f * k, 8, c);
     DrawCylinderWiresEx(base, tip, 0.32f * k, 0.f, 12, ColorBrightness(c, -0.35f));
+    // Halo lumineux autour de la pointe : transparent, n'ecrit pas la profondeur (ne cache pas la fleche)
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ADDITIVE);
+    Vector3 mid = { (base.x + tip.x) / 2, (base.y + tip.y) / 2, (base.z + tip.z) / 2 };
+    DrawSphereEx(mid, 0.45f * k, 8, 10, ColorAlpha(c, nearest ? 0.12f : 0.06f));
+    rlDrawRenderBatchActive();
+    EndBlendMode();
+    rlEnableDepthMask();
 }
 
 // Anneaux qui s'elargissent et s'effacent autour d'une cible (cote "sol" de la cible)
@@ -158,6 +161,7 @@ void drawMarkers(const World& w)
             drawRings(top, std::max(e->size.x, e->size.z) * 0.6f, kChimneyColor, phase);
             // Colonne de lumiere qui s'estompe vers le haut, pour reperer les cheminees de loin
             rlDrawRenderBatchActive();
+            rlDisableDepthMask();
             BeginBlendMode(BLEND_ADDITIVE);
             for (int i = 0; i < 4; ++i) {
                 Vector3 a0 = { top.x, top.y + dir * (1.6f + i * 1.6f), top.z };
@@ -166,6 +170,7 @@ void drawMarkers(const World& w)
             }
             rlDrawRenderBatchActive();
             EndBlendMode();
+            rlEnableDepthMask();
         }
     }
 }
