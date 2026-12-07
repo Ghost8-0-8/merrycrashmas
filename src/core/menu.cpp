@@ -26,6 +26,21 @@ void Menu::button(int id, const std::string& label, bool enabled)
     items.push_back(it);
 }
 
+void Menu::header(const std::string& label)
+{
+    MenuItem it;
+    it.label = label;
+    it.type = MenuItem::Type::Header;
+    it.enabled = false;   // jamais selectionne (fleches et souris le sautent)
+    items.push_back(it);
+}
+
+float Menu::openFade() const
+{
+    float open = std::clamp(((float)GetTime() - openTime) / kOpenTime, 0.f, 1.f);
+    return 1.f - (1.f - open) * (1.f - open);
+}
+
 void Menu::slider(const std::string& label, float* value, float min, float max, float step, const char* format, float scale)
 {
     MenuItem it;
@@ -144,7 +159,7 @@ void Menu::draw(int y)
         hover[i] += ((i == selected ? 1.f : 0.f) - hover[i]) * (1.f - std::exp(-kSlideSpeed * dt));
         Rectangle r = { (float)x, (float)(y + i * itemH), (float)kItemW, (float)(itemH - 6) };
         rects.push_back(r);
-        DrawRectangleRec(r, fade({ 0, 0, 0, 140 }));
+        if (items[i].type != MenuItem::Type::Header) DrawRectangleRec(r, fade({ 0, 0, 0, 140 }));
     }
     if (!items.empty()) {
         float grow = kHoverGrow * hover[selected];
@@ -160,6 +175,12 @@ void Menu::draw(int y)
         Color fg = fade(!it.enabled ? Color{ 110, 110, 120, 255 } : sel ? WHITE : Color{ 220, 220, 230, 255 });
 
         int ty = (int)r.y + ((int)r.height - kFont) / 2;
+        if (it.type == MenuItem::Type::Header) {   // titre de section : dore, aligne a gauche, souligne
+            int hy = (int)r.y + (int)r.height - 22;
+            DrawText(it.label.c_str(), x + 4, hy, 20, fade(GOLD));
+            DrawRectangle(x + 4, hy + 21, kItemW - 8, 2, fade({ 255, 203, 0, 120 }));
+            continue;
+        }
         if (it.type == MenuItem::Type::Button) {
             DrawText(it.label.c_str(), x + (kItemW - MeasureText(it.label.c_str(), kFont)) / 2, ty, kFont, fg);
             continue;
