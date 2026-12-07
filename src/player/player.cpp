@@ -240,31 +240,105 @@ bool receivesShadow(const World& w, const Entity& e)
     return e.visible || !w.texturesVisible;
 }
 
+// Surface ou le lutin se poserait en tombant (pieds a la hauteur feet)
+struct Landing {
+    float surface = 0.f;                     // hauteur de la face d'arrivee
+    float x0 = 0.f, x1 = 0.f, z0 = 0.f, z1 = 0.f;   // etendue de cette face sous le lutin (pour l'ombre)
+};
+
+// Face (cote gravite) la plus haute parmi celles qui recouvrent l'empreinte du lutin, comme la collision.
+// Faux au-dessus du vide.
+bool landingBelow(const World& w, float feet, Landing& out)
+{
+    const Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    // Empreinte des pieds (90 %) et pas seulement le centre : au bord d'une plateforme l'ombre reste
+    auto under = [&](const Entity& e) {
+        return std::fabs(p.pos.x - e.pos.x) * 2 < e.size.x + p.size.x * 0.9f
+            && std::fabs(p.pos.z - e.pos.z) * 2 < e.size.z + p.size.z * 0.9f;
+    };
+    bool found = false;
+    for (const Entity& e : w.entities) {
+        if (!receivesShadow(w, e) || !under(e)) continue;
+        float s = e.pos.y + up * e.size.y / 2;               // face tournee vers le lutin
+        if ((feet - s) * up < -kShadowTolerance) continue;   // surface pas sous les pieds
+        if (!found || (s - out.surface) * up > 0) { out.surface = s; found = true; }
+    }
+    if (!found) return false;
+    // Etendue : toutes les faces a cette hauteur sous l'empreinte (deux caisses jointives = une seule surface)
+    bool first = true;
+    for (const Entity& e : w.entities) {
+        if (!receivesShadow(w, e) || !under(e) || std::fabs(e.pos.y + up * e.size.y / 2 - out.surface) > 0.01f) continue;
+        float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+        float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+        out.x0 = first ? x0 : std::fmin(out.x0, x0); out.x1 = first ? x1 : std::fmax(out.x1, x1);
+        out.z0 = first ? z0 : std::fmin(out.z0, z0); out.z1 = first ? z1 : std::fmax(out.z1, z1);
+        first = false;
+    }
+    return true;
+}
+
+// Disque d'ombre a plat, plein au centre et fondu au bord (un bord net se lit comme un trou).
+// Au bord d'une plateforme, centre ramene sur la face et disque coupe au bord : demi-disque sous les pieds,
+// rien ne pend au-dessus du vide.
+void shadowDisc(Vector3 c, float r, unsigned char alpha, const Landing& l)
+{
+    constexpr int kSeg = 24;
+    const Color in = { 0, 0, 0, alpha }, out = { 0, 0, 0, 0 };
+    c = { std::clamp(c.x, l.x0, l.x1), c.y, std::clamp(c.z, l.z0, l.z1) };
+    auto at = [&](int i, float k) {
+        float a = 2.f * PI * (float)i / kSeg;
+        return Vector3{ std::clamp(c.x + std::cos(a) * r * k, l.x0, l.x1), c.y,
+                        std::clamp(c.z + std::sin(a) * r * k, l.z0, l.z1) };
+    };
+    // Les deux sens de rotation : la face cachee est eliminee (vue d'en haut ou du plafond)
+    auto tri = [](Vector3 a, Color ca, Vector3 b, Color cb, Vector3 d, Color cd) {
+        rlColor4ub(ca.r, ca.g, ca.b, ca.a); rlVertex3f(a.x, a.y, a.z);
+        rlColor4ub(cb.r, cb.g, cb.b, cb.a); rlVertex3f(b.x, b.y, b.z);
+        rlColor4ub(cd.r, cd.g, cd.b, cd.a); rlVertex3f(d.x, d.y, d.z);
+        rlColor4ub(ca.r, ca.g, ca.b, ca.a); rlVertex3f(a.x, a.y, a.z);
+        rlColor4ub(cd.r, cd.g, cd.b, cd.a); rlVertex3f(d.x, d.y, d.z);
+        rlColor4ub(cb.r, cb.g, cb.b, cb.a); rlVertex3f(b.x, b.y, b.z);
+    };
+    rlCheckRenderBatchLimit(kSeg * 18);
+    rlBegin(RL_TRIANGLES);
+    for (int i = 0; i < kSeg; ++i) {
+        tri(c, in, at(i, 0.5f), in, at(i + 1, 0.5f), in);                  // centre plein
+        tri(at(i, 0.5f), in, at(i, 1.f), out, at(i + 1, 1.f), out);        // couronne en degrade
+        tri(at(i, 0.5f), in, at(i + 1, 1.f), out, at(i + 1, 0.5f), in);
+    }
+    rlEnd();
+}
+
 // Ombre sous le lutin, projetee dans le sens de la gravite sur la surface ou il retomberait
 void drawShadow(const World& w)
 {
     const Entity& p = w.player;
     float up = w.gravity >= 0 ? 1.f : -1.f;
+    float scale = p.size.y / kBaseHeight;
     float feet = p.pos.y - up * p.size.y / 2;
-    bool found = false;
-    float surface = 0.f;
-    for (const Entity& e : w.entities) {
-        if (!receivesShadow(w, e)) continue;
-        if (std::fabs(p.pos.x - e.pos.x) * 2 > e.size.x || std::fabs(p.pos.z - e.pos.z) * 2 > e.size.z) continue;
-        float s = e.pos.y + up * e.size.y / 2;               // face tournee vers le lutin
-        if ((feet - s) * up < -kShadowTolerance) continue;   // surface pas sous les pieds
-        if (!found || (s - surface) * up > 0) { surface = s; found = true; }
-    }
-    if (!found) return;   // au-dessus du vide : pas d'ombre
-    float t = std::fmax(0.f, (feet - surface) * up) / kShadowMaxDist;
+    Landing land;
+    if (!landingBelow(w, feet, land)) return;   // au-dessus du vide : pas d'ombre
+    float dist = std::fmax(0.f, (feet - land.surface) * up);
+    float t = dist / kShadowMaxDist;
     if (t >= 1.f) return;
-    float r = kShadowRadius * (p.size.y / kBaseHeight) * (1.f - 0.6f * t);
-    unsigned char alpha = (unsigned char)(160.f * (1.f - t));
-    Vector3 c = { p.pos.x, surface + up * 0.02f, p.pos.z };   // decalee pour ne pas clignoter avec la surface
-    if (w.texturesVisible)
-        DrawCylinder({ c.x, c.y - 0.005f, c.z }, r, r, 0.01f, 24, { 0, 0, 0, alpha });
-    else
-        DrawCircle3D(c, r, { 1.f, 0.f, 0.f }, 90.f, { 255, 255, 255, alpha });   // monde en fil de fer
+    float r = kShadowRadius * scale * (1.f - 0.6f * t);
+    // Jamais transparente : sur la moquette et le bois sombre elle doit rester lisible de haut
+    unsigned char alpha = (unsigned char)(90.f + 70.f * (1.f - t));
+    float y = land.surface + up * 0.02f;   // decalee pour ne pas clignoter avec la surface
+    if (w.texturesVisible) shadowDisc({ p.pos.x, y, p.pos.z }, r, alpha, land);
+    else DrawCircle3D({ p.pos.x, y, p.pos.z }, r, { 1.f, 0.f, 0.f }, 90.f, { 255, 255, 255, alpha });   // monde en fil de fer
+    if (grounded || dist <= 0.6f * scale) return;
+    // En l'air : empreinte exacte des pieds sur la surface d'arrivee (viser un rebord etroit)
+    const Color mark = { 255, 235, 180, 150 };
+    Vector3 at = { p.pos.x, y + up * 0.005f, p.pos.z };
+    DrawCircle3D(at, p.size.x / 2, { 1.f, 0.f, 0.f }, 90.f, mark);
+    DrawCircle3D(at, p.size.x / 2 * 0.9f, { 1.f, 0.f, 0.f }, 90.f, mark);
+    if (dist <= 1.5f * scale) return;
+    // Haut : pointilles des pieds a l'ombre (profondeur lisible quand la camera est derriere)
+    for (float d = 0.1f; d + 0.15f < dist; d += 0.35f)
+        DrawLine3D({ p.pos.x, feet - up * d, p.pos.z }, { p.pos.x, feet - up * (d + 0.15f), p.pos.z },
+                   { 255, 235, 180, 70 });
 }
 }
 
