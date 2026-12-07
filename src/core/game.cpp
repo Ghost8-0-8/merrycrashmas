@@ -74,6 +74,13 @@ constexpr float kFallZoomMax = 1.5f;          // m de recul en chute rapide
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
+// "Niveau 3" dans le tutoriel, "Histoire 2" ensuite (majuscules pour les titres)
+const char* levelLabel(int index, bool upper = false)
+{
+    if (index < firstStoryLevel()) return TextFormat(upper ? "NIVEAU %d" : "Niveau %d", index);
+    return TextFormat(upper ? "HISTOIRE %d" : "Histoire %d", index - firstStoryLevel() + 1);
+}
+
 bool insideSolid(const World& w, Vector3 pt)
 {
     for (const Entity& e : w.entities) {
@@ -288,7 +295,7 @@ void Game::startLevel(int index)
     shake = flash = popupTime = 0.f;
     camTargetY = world.player.pos.y + kCamTargetHeight;
     spawnFx();
-    bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
+    bannerTitle = TextFormat("%s : %s", levelLabel(index, true), levelInfo(index).name);
     bannerText = levelInfo(index).intro;
     bannerTime = kIntroBannerDuration;
     camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
@@ -297,7 +304,8 @@ void Game::startLevel(int index)
     hitStop = completeDelay = playTime = 0.f;
     trail.clear();
     for (float& v : panelPulse) v = 0.f;
-    newBugTime = levelInfo(index).bugs > 0 ? kNewBugBlink : 0.f;
+    // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
+    newBugTime = index > 0 && levelInfo(index).bugs > levelInfo(index - 1).bugs ? kNewBugBlink : 0.f;
     accumulator = 0.f;
     renderAlpha = 1.f;
     pendingInput = PlayerInput{};
@@ -790,7 +798,7 @@ void Game::openMenu(GameState s)
     switch (s) {
     case GameState::MainMenu: {
         int cont = std::min(st.maxLevelReached, levelCount() - 1);
-        menu.button(ID_CONTINUE, TextFormat("Continuer  (niveau %d)", cont), cont > 0);
+        menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)), cont > 0);
         menu.button(ID_NEW_GAME, "Nouvelle partie");
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
         menu.button(ID_SETTINGS, "Parametres");
@@ -799,10 +807,11 @@ void Game::openMenu(GameState s)
         break;
     }
     case GameState::LevelSelect:
+        menu.compact();   // tutoriel + mode histoire : la liste doit tenir en 720 px
         for (int i = 0; i < levelCount(); ++i)
             menu.button(ID_LEVEL_0 + i,
-                        i <= st.maxLevelReached ? TextFormat("%d - %s", i, levelInfo(i).name)
-                                                : TextFormat("%d - ???  (verrouille)", i),
+                        i <= st.maxLevelReached ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
+                                                : TextFormat("%s - ???  (verrouille)", levelLabel(i)),
                         i <= st.maxLevelReached);
         menu.button(ID_BACK, "Retour");
         break;
@@ -964,7 +973,7 @@ void Game::drawControlsText(int y)
 void Game::drawLevelCompleteText(int y)
 {
     bool last = level + 1 >= levelCount();
-    drawCentered(TextFormat("NIVEAU %d TERMINE", level), y, 56, RAYWHITE);
+    drawCentered(TextFormat("%s TERMINE", levelLabel(level, true)), y, 56, RAYWHITE);
     if (last) {
         drawCentered("Le serveur central ne repond plus...", y + 90, 26, LIGHTGRAY);
         drawCentered("Un ecran bleu geant bloque la tournee du Pere Noel.", y + 126, 26, LIGHTGRAY);
@@ -972,6 +981,16 @@ void Game::drawLevelCompleteText(int y)
     }
     int unlocked = levelInfo(level + 1).bugs - 1;   // bug debloque pour le niveau suivant
     drawCentered("*** STOP 0x0000002A : SANTA_SERVER_EXCEPTION ***", y + 80, 22, LIGHTGRAY);
+    if (levelInfo(level + 1).bugs <= levelInfo(level).bugs) {
+        // Pas de nouveau bug : entree dans le mode histoire, ou test suivant
+        bool entering = level + 1 == firstStoryLevel();
+        drawCentered(entering ? "MODE HISTOIRE DEBLOQUE" : "TEST SUIVANT", y + 124, 28, GOLD);
+        drawCentered(TextFormat("%s : %s", levelLabel(level + 1), levelInfo(level + 1).name), y + 162, 36, RAYWHITE);
+        drawCentered(entering ? "Fini le tutoriel : tous les bugs a la fois, chaque cheminee en demande plusieurs."
+                              : levelInfo(level + 1).intro,
+                     y + 206, 24, SKYBLUE);
+        return;
+    }
     if (unlocked >= 0 && unlocked < (int)glitches.size()) {
         const Glitch* g = glitches[unlocked].get();
         drawCentered("NOUVEAU BUG DEBLOQUE", y + 124, 28, GOLD);
@@ -993,8 +1012,8 @@ void Game::drawMenuScreen()
         break;
     case GameState::LevelSelect:
         drawOverlay({ 10, 20, 40, 200 });
-        drawCentered("CHOISIR UN NIVEAU", h / 2 - 250, 48, RAYWHITE);
-        menu.draw(h / 2 - 170);
+        drawCentered("CHOISIR UN NIVEAU", h / 2 - 300, 48, RAYWHITE);
+        menu.draw(h / 2 - 235);
         break;
     case GameState::Settings:
         drawOverlay({ 10, 20, 40, 200 });
@@ -1010,7 +1029,7 @@ void Game::drawMenuScreen()
     case GameState::Paused:
         drawOverlay({ 0, 0, 0, 160 });
         drawCentered("PAUSE", h / 2 - 260, 56, RAYWHITE);
-        drawCentered(TextFormat("Niveau %d : %s", level, levelInfo(level).name), h / 2 - 190, 22, GOLD);
+        drawCentered(TextFormat("%s : %s", levelLabel(level), levelInfo(level).name), h / 2 - 190, 22, GOLD);
         menu.draw(h / 2 - 140);
         break;
     case GameState::LevelComplete:
@@ -1182,8 +1201,8 @@ void Game::drawPlayingHud(bool banner)
         : "Ramasse un cadeau (fleche jaune)";
     DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
     drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
-    drawCentered(TextFormat("Niveau %d / %d  -  Cheminees : %d / %d  -  Echap : pause", level, levelCount() - 1,
-                            chimneysDelivered(world), chimneyCount(world)), h - 30, 20, RAYWHITE);
+    drawCentered(TextFormat("%s  -  Cheminees : %d / %d  -  Echap : pause", levelLabel(level), chimneysDelivered(world),
+                            chimneyCount(world)), h - 30, 20, RAYWHITE);
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
     drawGlitchPanel();
