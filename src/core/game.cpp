@@ -501,7 +501,7 @@ void Game::updateCamera(float dt, Vec3 p)
     float up = camUp >= 0 ? 1.f : -1.f;
 
     const Settings& st = settings();
-    Vector2 md = GetMouseDelta();
+    Vector2 md = captureMode ? Vector2{ 0.f, 0.f } : GetMouseDelta();
     float sens = kMouseSensitivity * st.mouseSensitivity;
     camYaw -= md.x * sens * up;
     camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
@@ -693,6 +693,7 @@ void Game::updatePlaying(float dt)
     if (IsKeyPressed(KEY_F6)) debugAllBugs = !debugAllBugs;
     // Commandes lues une fois par image ; les appuis attendent le prochain pas de physique
     PlayerInput in = readPlayerInput(camYaw, camUp < 0);
+    if (captureMode) { in.fwd = captureFwd; in.side = captureSide; }
     in.jumpPressed = in.jumpPressed || pendingInput.jumpPressed;
     in.interact = in.interact || pendingInput.interact;
     pendingInput = in;
@@ -1560,5 +1561,39 @@ void Game::draw()
         DrawText(t, GetScreenWidth() - MeasureText(t, 18) - 12, GetScreenHeight() - 28, 18, { 255, 200, 0, 200 });
     }
     if (transition) endScreenGlitch();
+    if (!shotPath.empty()) {   // mode capture : l'image qu'on vient de dessiner
+        rlDrawRenderBatchActive();   // le HUD 2D est encore dans le lot de dessin
+        Image img = LoadImageFromScreen();
+        // Sans FLAG_WINDOW_HIGHDPI, l'image lue fait la taille ecran x echelle Windows : l'image utile est en bas a gauche
+        int rw = GetRenderWidth(), rh = GetRenderHeight();
+        if (img.width > rw || img.height > rh) ImageCrop(&img, { 0.f, (float)(img.height - rh), (float)rw, (float)rh });
+        ExportImage(img, shotPath.c_str());
+        UnloadImage(img);
+        shotPath.clear();
+    }
     EndDrawing();
+}
+
+void Game::captureStart(const CaptureSetup& c)
+{
+    captureMode = true;
+    captureFwd = c.fwd;
+    captureSide = c.side;
+    if (c.level >= 0) {
+        play(std::min(c.level, levelCount() - 1));
+        for (int k : c.bugs) toggleGlitch((size_t)(k - 1));
+        if (c.hasPos) { world.player.pos = c.pos; resetPlayerMotion(); savePrevPositions(); }
+        if (c.yaw > -999.f) camYaw = c.yaw;
+        if (c.pitch > -999.f) camPitch = c.pitch;
+        if (!c.banner) bannerTime = 0.f;
+    }
+    if (c.menu) {
+        std::string m = c.menu;
+        GameState s = m == "levels" ? GameState::LevelSelect : m == "pause" ? GameState::Paused
+                    : m == "complete" ? GameState::LevelComplete : m == "credits" ? GameState::Credits
+                    : m == "controls" ? GameState::Controls : m == "settings" ? GameState::Settings
+                    : GameState::MainMenu;
+        openMenu(s);
+    }
+    EnableCursor();
 }

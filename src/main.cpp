@@ -5,6 +5,62 @@
 #include "level/level.hpp"
 #include "core/settings.hpp"
 #include "glitches/screen_glitch.hpp"
+#include <cstdlib>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+// Mode capture (outil de dev) : MCM_CAPTURE="level=9 t=1,3 out=C:/tmp/shot bugs=1,4 pos=x,y,z yaw=1.57
+// pitch=0.4 move=1,0 banner=0 menu=pause". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
+// image PNG par instant t (out_1.png, out_2.png...), puis quitte. Son coupe, sauvegarde intacte,
+// fenetre sans focus (aucune touche ni souris du joueur n'y arrive).
+struct Capture {
+    bool on = false;
+    Game::CaptureSetup setup;
+    std::vector<float> times;
+    std::string out = "capture";
+    std::string menu;
+};
+
+std::vector<float> floats(const std::string& s)
+{
+    std::vector<float> v;
+    std::stringstream ss(s);
+    std::string item;
+    while (std::getline(ss, item, ',')) v.push_back(std::strtof(item.c_str(), nullptr));
+    return v;
+}
+
+Capture readCapture()
+{
+    Capture c;
+    const char* env = std::getenv("MCM_CAPTURE");
+    if (!env || !*env) return c;
+    c.on = true;
+    std::stringstream ss(env);
+    std::string tok;
+    while (ss >> tok) {
+        size_t eq = tok.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = tok.substr(0, eq), v = tok.substr(eq + 1);
+        std::vector<float> f = floats(v);
+        if (k == "level") c.setup.level = std::atoi(v.c_str());
+        else if (k == "t") c.times = f;
+        else if (k == "out") c.out = v;
+        else if (k == "bugs") for (float x : f) c.setup.bugs.push_back((int)x);
+        else if (k == "pos" && f.size() == 3) { c.setup.hasPos = true; c.setup.pos = { f[0], f[1], f[2] }; }
+        else if (k == "yaw" && !f.empty()) c.setup.yaw = f[0];
+        else if (k == "pitch" && !f.empty()) c.setup.pitch = f[0];
+        else if (k == "move" && f.size() == 2) { c.setup.fwd = f[0]; c.setup.side = f[1]; }
+        else if (k == "banner") c.setup.banner = v != "0";
+        else if (k == "menu") c.menu = v;
+    }
+    if (c.times.empty()) c.times.push_back(1.f);
+    if (c.out.size() > 4 && c.out.substr(c.out.size() - 4) == ".png") c.out.resize(c.out.size() - 4);
+    return c;
+}
+}   // namespace
 
 int main()
 {
@@ -13,12 +69,20 @@ int main()
     if (!DirectoryExists("assets"))
         ChangeDirectory(GetApplicationDirectory());
 
-    SetConfigFlags(FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    Capture cap = readCapture();
+    unsigned flags = FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT;
+    if (cap.on) flags |= FLAG_WINDOW_UNFOCUSED;
+    SetConfigFlags(flags);
     InitWindow(1280, 720, "Merry Crash Mass");
     InitAudioDevice();
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);   // Echap ouvre le menu pause au lieu de quitter
     loadSettings();
+    if (cap.on) {   // capture : ni son, ni plein ecran, ni ecriture de settings.cfg
+        setSettingsReadOnly(true);
+        settings().fullscreen = false;
+        settings().masterVolume = 0.f;
+    }
     applySettings();
     loadAssets();
     loadPlayer();
@@ -27,7 +91,25 @@ int main()
 
     {
         Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
-        while (!WindowShouldClose() && !game.shouldQuit()) {
+        if (cap.on) {
+            if (!cap.menu.empty()) cap.setup.menu = cap.menu.c_str();
+            game.captureStart(cap.setup);
+            const float dt = 1.f / 60.f;
+            float t = 0.f;
+            size_t next = 0;
+            while (!WindowShouldClose() && next < cap.times.size()) {
+                game.update(dt);
+                t += dt;
+                if (t + 1e-4f >= cap.times[next]) {
+                    std::string path = cap.times.size() == 1 ? cap.out + ".png"
+                                                             : cap.out + "_" + std::to_string(next + 1) + ".png";
+                    game.screenshot(path);
+                    ++next;
+                }
+                game.draw();
+            }
+        }
+        while (!cap.on && !WindowShouldClose() && !game.shouldQuit()) {
             game.update(GetFrameTime());
             game.draw();
         }
