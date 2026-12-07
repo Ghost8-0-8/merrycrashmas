@@ -36,6 +36,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 8 Interblocage | 8 Tout se fige | couloir de presses, île balayée par un laser, ascenseur : figer le temps au bon moment |
 
 - Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 8) ; un panneau à droite montre lesquels sont actifs.
+- Surchauffe : un bug seul est gratuit, mais chaque bug cumulé fait chauffer le serveur (jauge « charge serveur »). À 100 %, tous les bugs sont coupés et on repart du départ : on jongle entre les bugs au lieu de tout laisser allumé.
 - Tomber dans un trou ou toucher un piège (presse, laser) ramène au départ du niveau. Chrono écoulé : on recommence le niveau.
 - La jauge de stabilité suit la progression sur l'ensemble des niveaux.
 - Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide), menu pause, paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS).

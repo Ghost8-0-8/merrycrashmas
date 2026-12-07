@@ -24,10 +24,19 @@ struct SpriteSheet {
 // area : partie de l'image a decouper ({} = toute l'image).
 SpriteSheet loadSpriteSheet(const char* path, int cols, int rows, float alphaCut = 0.5f,
                             Rectangle area = {});
+// Detourage d'un fond sombre reste opaque (halo cuit dans l'image) : en partant du bord de
+// chaque zone, on retire les pixels sombres non verts et la lueur orangee qui les prolonge.
+// Le feuillage, les decorations et les objets clairs arretent le remplissage.
+struct BackdropKey {
+    int darkMax = 80;           // fond = canal le plus fort sous ce seuil...
+    float greenRatio = 1.15f;   // ...sauf si vert > rouge * greenRatio (feuillage dans l'ombre)
+    float keepBottom = 0.12f;   // bas de la zone laisse intact (tronc, socle : l'alpha suffit)
+};
+
 // Planche libre (decors de tailles differentes, etiquettes a ignorer...) : une zone
 // approximative par sprite, resserree automatiquement sur son contenu. Frames : (i, 0).
 SpriteSheet loadSpriteAtlas(const char* path, const std::vector<Rectangle>& regions,
-                            float alphaCut = 0.5f);
+                            float alphaCut = 0.5f, const BackdropKey* backdrop = nullptr);
 void unloadSpriteSheet(SpriteSheet& sheet);
 
 // Rectangle source d'une frame dans sheet.texture (pour DrawTextureRec en 2D)

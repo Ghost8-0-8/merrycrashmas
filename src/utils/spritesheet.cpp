@@ -1,6 +1,7 @@
 #include "utils/spritesheet.hpp"
 #include "rlgl.h"
 #include <cmath>
+#include <deque>
 
 namespace {
 // --- Detection des frames ---
@@ -128,6 +129,48 @@ Rectangle trim(const Pixels& p, Rectangle area)
     return { (float)x0, (float)y0, (float)(x1 - x0), (float)(y1 - y0) };
 }
 
+// Retire le fond sombre opaque d'une zone (voir BackdropKey), par remplissage depuis ses bords
+void removeBackdrop(Image& img, Rectangle area, const BackdropKey& key)
+{
+    Color* px = (Color*)img.data;   // image en R8G8B8A8 (loadSource)
+    int x0 = (int)area.x, y0 = (int)area.y;
+    int x1 = (int)(area.x + area.width), y1 = (int)(area.y + area.height);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > img.width) x1 = img.width;
+    if (y1 > img.height) y1 = img.height;
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0) return;
+    int keepFrom = y1 - (int)(key.keepBottom * h);
+
+    auto isBackdrop = [&](int x, int y) {
+        const Color& c = px[y * img.width + x];
+        if (c.a == 0) return true;
+        if (y >= keepFrom) return false;
+        int v = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
+        if (v < key.darkMax && c.g < c.r * key.greenRatio) return true;                       // fond sombre
+        return c.r > c.g && c.g > c.b && c.g < 0.8f * c.r && v < 140 && c.b < 0.45f * c.r;   // lueur orangee
+    };
+
+    std::vector<unsigned char> seen(w * h, 0);
+    std::deque<int> todo;
+    for (int x = 0; x < w; ++x) { todo.push_back(x); todo.push_back((h - 1) * w + x); }
+    for (int y = 0; y < h; ++y) { todo.push_back(y * w); todo.push_back(y * w + w - 1); }
+    while (!todo.empty()) {
+        int k = todo.front();
+        todo.pop_front();
+        if (seen[k]) continue;
+        int x = k % w, y = k / w;
+        if (!isBackdrop(x0 + x, y0 + y)) continue;
+        seen[k] = 1;
+        px[(y0 + y) * img.width + x0 + x] = BLANK;
+        if (x > 0) todo.push_back(k - 1);
+        if (x < w - 1) todo.push_back(k + 1);
+        if (y > 0) todo.push_back(k - w);
+        if (y < h - 1) todo.push_back(k + w);
+    }
+}
+
 // Charge l'image (ou un damier magenta), nettoie l'alpha et donne acces aux pixels
 Image loadSource(const char* path, float alphaCut, bool& ok)
 {
@@ -244,13 +287,16 @@ SpriteSheet loadSpriteSheet(const char* path, int cols, int rows, float alphaCut
     return s;
 }
 
-SpriteSheet loadSpriteAtlas(const char* path, const std::vector<Rectangle>& regions, float alphaCut)
+SpriteSheet loadSpriteAtlas(const char* path, const std::vector<Rectangle>& regions, float alphaCut,
+                            const BackdropKey* backdrop)
 {
     SpriteSheet s;
     s.cols = regions.empty() ? 1 : (int)regions.size();
     s.rows = 1;
 
     Image src = loadSource(path, alphaCut, s.ok);
+    if (s.ok && backdrop)
+        for (const Rectangle& r : regions) removeBackdrop(src, r, *backdrop);
     Color* px = LoadImageColors(src);
     Pixels p = { px, src.width, src.height };
     std::vector<Rectangle> found;

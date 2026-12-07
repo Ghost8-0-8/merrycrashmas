@@ -16,6 +16,36 @@ constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un 
 constexpr float kFallBannerDuration = 2.f;
 constexpr int kPanelWidth = 330;              // panneau des bugs, a droite
 
+// --- Surchauffe du serveur : un bug seul est gratuit, chaque bug en plus fait chauffer ---
+constexpr float kHeatPerExtraBug = 0.08f;     // par seconde et par bug actif au-dela du premier (2 bugs : 12,5 s)
+constexpr float kCoolOneBug = 0.05f;          // par seconde avec un seul bug actif
+constexpr float kCoolNoBug = 0.2f;            // par seconde sans aucun bug actif
+constexpr float kHeatWarning = 0.75f;         // la jauge clignote au-dela
+
+// --- Retours visuels ---
+constexpr float kGlitchDecay = 2.5f;          // par seconde, parasites d'un evenement
+constexpr float kFlashDecay = 3.f;            // par seconde, opacite du flash
+constexpr float kFovKick = 14.f;              // degres en plus quand la gravite s'inverse
+constexpr float kFovDecay = 5.f;              // 1/s
+constexpr float kGlitchRate = 10.f;           // motifs de parasites par seconde (bas : pas de clignotement agressif)
+constexpr float kGlitchMaxShift = 80.f;       // px, decalage max d'une bande d'ecran
+constexpr float kHeatGlitchStart = 0.5f;      // la surchauffe brouille l'ecran au-dela
+const Color kCrashColor = { 255, 40, 40, 255 };
+// Une couleur par bug (dans l'ordre du registre) pour le flash d'activation
+const Color kBugColors[] = {
+    { 80, 200, 255, 255 }, { 255, 80, 200, 255 }, { 120, 255, 120, 255 }, { 255, 220, 80, 255 },
+    { 160, 120, 255, 255 }, { 255, 140, 60, 255 }, { 80, 255, 220, 255 }, { 255, 110, 110, 255 },
+};
+Color bugColor(size_t i) { return kBugColors[i % (sizeof(kBugColors) / sizeof(kBugColors[0]))]; }
+
+// Pseudo-aleatoire stable (0..1) : un motif de parasites tient 1/kGlitchRate s
+float hash01(int i)
+{
+    unsigned h = (unsigned)i * 2654435761u;
+    h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+    return (h & 0xFFFF) / 65535.f;
+}
+
 // --- Camera troisieme personne ---
 constexpr float kCamDistance = 7.f;
 constexpr float kCamTargetHeight = 1.f;
@@ -229,7 +259,11 @@ Game::Game()
     openMenu(GameState::MainMenu);
 }
 
-Game::~Game() { stopAllGlitches(); }
+Game::~Game()
+{
+    stopAllGlitches();
+    if (sceneTarget.id != 0) UnloadRenderTexture(sceneTarget);
+}
 
 int Game::bugsAvailable() const
 {
@@ -242,13 +276,16 @@ void Game::startLevel(int index)
     stopAllGlitches();
     glitches = makeGlitches();   // etat interne des glitchs remis a zero (historique du rollback...)
     level = index;
+    heat = 0.f;
+    fxGlitch = fxFov = 0.f;
+    lastGravitySign = 1.f;
     world = World{};
     world.stability = (float)index / levelCount();
     buildLevel(world, index);
     resetPlayerMotion();
     particles().clear();
     particles().setSnow(toV(world.boundsMin), toV(world.boundsMax), kSnowFlakes);
-    shake = flash = glitchTime = popupTime = 0.f;
+    shake = flash = popupTime = 0.f;
     camTargetY = world.player.pos.y + kCamTargetHeight;
     spawnFx();
     bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
@@ -300,39 +337,127 @@ bool Game::isActive(const Glitch* g) const
 
 void Game::toggleGlitch(size_t index)
 {
-    if ((int)index >= bugsAvailable()) return;   // bug pas encore debloque
+    if (index >= glitches.size()) return;
     Glitch* g = glitches[index].get();
     if (index < sizeof(panelPulse) / sizeof(panelPulse[0])) panelPulse[index] = 1.f;
     if ((int)index == levelInfo(level).bugs - 1) newBugTime = 0.f;   // essaye : plus besoin de clignoter
+    // Bug pas encore debloque (un bug deja actif reste coupable, ex. apres avoir quitte le debug F6)
+    if ((int)index >= bugsAvailable() && !isActive(g)) return;
     if (g->instant()) {
+        Entity saved = world.player;
         Vector3 from = toV(world.player.pos);
+        bool wasStuck = playerStuck(world);
         g->start(world);
         g->stop(world);
-        unstickPlayer(world);
+        if (!wasStuck && playerStuck(world) && !unstickPlayer(world)) {
+            // Aucune place libre a l'arrivee (ex. retour en arriere dans un conduit, lutin regrandi) : annule
+            world.player = saved;
+            showBanner("OUT OF MEMORY", TextFormat("Pas assez de place a l'arrivee pour %s", g->name()));
+            playSfx(SFX_CRASH);
+            return;
+        }
+        resetPlayerMotion();
         rollbackTrailFx();
         glitchFx(from, { 120, 200, 255, 255 }, { 40, 80, 255, 255 });
         glitchFx(toV(world.player.pos), { 120, 200, 255, 255 }, { 255, 255, 255, 255 });
+        feedback(0.1f, 0.45f, bugColor(index), 0.3f);
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH instant : %s", g->name());
         return;
     }
     auto it = std::find(active.begin(), active.end(), g);
+    bool wasStuck = playerStuck(world);
     if (it != active.end()) {
         g->stop(world);
-        unstickPlayer(world);
+        if (playerStuck(world)) {
+            if (!wasStuck) {
+                // Couper ce bug coincerait le lutin dans un solide (clipping dans un mur, lutin qui
+                // regrandit sous un conduit) : refuse, il faut d'abord se degager
+                g->start(world);
+                showBanner("ACCESS DENIED", TextFormat("%s ne se coupe pas ici : sors d'abord", g->name()));
+                playSfx(SFX_CRASH);
+                return;
+            }
+            unstickPlayer(world);   // deja coince avant : on le sort
+        }
         glitchFx(toV(world.player.pos), { 120, 120, 140, 255 }, { 200, 200, 220, 255 });
         active.erase(it);
+        feedback(0.06f, 0.2f, bugColor(index), 0.1f);
         auto& names = world.activeGlitches;
         names.erase(std::find(names.begin(), names.end(), g->name()));
         TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
     } else {
         g->start(world);
+        // Un solide est apparu sur le lutin (copie de renne) : on le pose dessus ou a cote
+        if (!wasStuck && playerStuck(world) && !unstickPlayer(world)) {
+            g->stop(world);
+            showBanner("OUT OF MEMORY", TextFormat("Pas assez de place ici pour %s", g->name()));
+            playSfx(SFX_CRASH);
+            return;
+        }
         glitchFx(toV(world.player.pos), { 0, 255, 255, 255 }, { 255, 0, 255, 255 });
         active.push_back(g);
         world.activeGlitches.push_back(g->name());
+        feedback(0.12f, 0.35f, bugColor(index), 0.25f);
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
     }
+}
+
+void Game::updateHeat(float dt)
+{
+    int n = (int)active.size();   // les bugs instantanes (retour en arriere) ne restent pas actifs
+    if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * dt;
+    else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * dt;
+    heat = std::clamp(heat, 0.f, 1.f);
+    if (heat < 1.f) return;
+    // Surchauffe : le serveur coupe tous les bugs et renvoie le lutin au depart
+    stopAllGlitches();
+    respawnPlayer(world);
+    heat = 0.f;
+    playSfx(SFX_CRASH);
+    showBanner("CPU OVERHEAT", "Trop de bugs en meme temps : tout est coupe, retour au depart");
+    feedback(0.4f, 1.f, kCrashColor, 0.45f);   // plus fort qu'un plantage ordinaire
+    TraceLog(LOG_INFO, "GLITCH surchauffe : tous les bugs coupes");
+}
+
+void Game::showBanner(const char* title, const char* text)
+{
+    bannerTitle = title;
+    bannerText = text;
+    bannerTime = kFallBannerDuration;
+    // Ces bandeaux annoncent tous un plantage (chute, piege, bug refuse) : flash rouge et parasites
+    feedback(0.25f, 0.6f, kCrashColor, 0.35f);
+}
+
+void Game::feedback(float shakeMeters, float glitch, Color color, float flashAlpha)
+{
+    // Secousse donnee en metres : convertie en intensite (amplitude = shake^2 * kShakeAmplitude)
+    shake = std::max(shake, std::min(1.f, std::sqrt(shakeMeters / kShakeAmplitude)));
+    fxGlitch = std::max(fxGlitch, glitch);
+    if (flashAlpha >= flash) {
+        flash = flashAlpha;
+        flashColor = color;
+    }
+}
+
+void Game::updateFx(float dt)
+{
+    fxFov *= std::exp(-kFovDecay * dt);
+    fxGlitch = std::max(0.f, fxGlitch - kGlitchDecay * dt);
+    flash = std::max(0.f, flash - kFlashDecay * dt);
+}
+
+float Game::glitchAmount() const
+{
+    float g = fxGlitch;
+    if (state == GameState::Playing || state == GameState::Paused) {
+        // Surchauffe : l'ecran se brouille de plus en plus, avec des pics une fois dans le rouge
+        float h = std::clamp((heat - kHeatGlitchStart) / (1.f - kHeatGlitchStart), 0.f, 1.f);
+        g = std::max(g, 0.35f * h);
+        if (heat >= kHeatWarning && hash01((int)(GetTime() * 4.f)) > 0.6f) g = std::max(g, 0.7f);
+    }
+    return std::min(g, 1.f);
 }
 
 void Game::updateCamera(float dt, Vec3 p)
@@ -430,8 +555,6 @@ void Game::glitchFx(Vector3 at, Color a, Color b)
     fx.speed = 4.5f; fx.size = 0.13f; fx.life = 0.5f; fx.gravity = 0.f; fx.drag = 3.f;
     fx.glow = true; fx.jitter = 0.5f;
     particles().burst(at, fx);
-    glitchTime = 0.3f;
-    addShake(0.25f);
 }
 
 void Game::deathFx(Vector3 at)
@@ -515,8 +638,12 @@ void Game::updatePlaying(float dt)
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
         updateCamera(dt * 0.35f, world.player.pos);
-        glitchTime = 0.3f;
-        if (completeDelay <= 0.f) openMenu(GameState::LevelComplete);
+        float crash = 1.f - std::max(0.f, completeDelay) / kCompleteDelay;   // le crash s'aggrave
+        fxGlitch = std::max(fxGlitch, 0.3f + 0.7f * crash);
+        if (completeDelay <= 0.f) {
+            openMenu(GameState::LevelComplete);
+            playLevelUp();
+        }
         return;
     }
     if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) { openMenu(GameState::Paused); return; }
@@ -555,14 +682,12 @@ void Game::updatePlaying(float dt)
 
     updateCamera(dt, interpolated(prevPlayerPos, world.player.pos));
     particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
-    flash = std::max(0.f, flash - dt * 2.5f);
-    glitchTime = std::max(0.f, glitchTime - dt);
     popupTime = std::max(0.f, popupTime - dt);
     newBugTime = std::max(0.f, newBugTime - dt);
     for (float& v : panelPulse) v = std::max(0.f, v - dt * 2.5f);
     // Moins de 10 s : l'ecran gresille de plus en plus
     if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
-        glitchTime = std::max(glitchTime, 0.08f);
+        fxGlitch = std::max(fxGlitch, 0.25f);
 }
 
 void Game::savePrevPositions()
@@ -588,40 +713,43 @@ void Game::stepPlaying(float dt)
     Vector3 before = toV(world.player.pos);
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
-    updateMovers(world, dt);
+    bool crushed = updateMovers(world, dt);
     PlayerEvents ev = updatePlayer(world, dt, pendingInput);
     playerFx(ev);
+    updateHeat(dt);
     // Teleportation par le monde qui boucle : eclat au bord de sortie et au bord d'arrivee
     Vector3 after = toV(world.player.pos);
     float jx = after.x - before.x, jy = after.y - before.y, jz = after.z - before.z;
     if (jx * jx + jy * jy + jz * jz > 9.f) {
         glitchFx(before, { 255, 200, 0, 255 }, { 255, 80, 0, 255 });
         glitchFx(after, { 255, 200, 0, 255 }, { 255, 255, 255, 255 });
+        feedback(0.05f, 0.3f, { 255, 160, 0, 255 }, 0.f);
     }
     trail.push_back({ playTime, after });
     while (!trail.empty() && playTime - trail.front().first > kTrailSeconds) trail.pop_front();
+
+    // Gravite qui s'inverse : le champ de vision s'ouvre d'un coup puis revient
+    float gravitySign = world.gravity >= 0 ? 1.f : -1.f;
+    if (gravitySign != lastGravitySign) {
+        fxFov = kFovKick;
+        lastGravitySign = gravitySign;
+    }
 
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
         resetPlayerMotion();
         spawnFx();
         trail.clear();
-        flash = 0.35f;
-        flashColor = BLACK;
         playSfx(SFX_CRASH);
-        bannerTitle = "SEGMENTATION FAULT";
-        bannerText = "Tombe hors du niveau : retour au depart";
-        bannerTime = kFallBannerDuration;
-    } else if (touchesHazard(world)) {
+        showBanner("SEGMENTATION FAULT", "Tombe hors du niveau : retour au depart");
+    } else if (crushed || touchesHazard(world)) {
         deathFx(toV(world.player.pos));
         respawnPlayer(world);
         resetPlayerMotion();
         spawnFx();
         trail.clear();
         playSfx(SFX_CRASH);
-        bannerTitle = "KERNEL PANIC";
-        bannerText = "Ecrase par un piege : retour au depart";
-        bannerTime = kFallBannerDuration;
+        showBanner("KERNEL PANIC", "Ecrase par un piege ou une plateforme : retour au depart");
     }
 
     int total = chimneyCount(world), done = chimneysDelivered(world);
@@ -640,9 +768,7 @@ void Game::stepPlaying(float dt)
         }
         hitStop = 0.f;
         completeDelay = kCompleteDelay;
-        flash = 0.5f;
-        flashColor = WHITE;
-        addShake(0.5f);
+        feedback(0.1f, 0.f, WHITE, 0.5f);
     } else if (world.timeLeft <= 0.f) {
         world.timeLeft = 0.f;
         stopAllGlitches();
@@ -766,8 +892,15 @@ void Game::handleMenu(int id)
 
 void Game::update(float dt)
 {
+    // Musique : ost en partie (et dans le menu pause), musique de menu partout ailleurs
+    bool fromPause = (state == GameState::Settings || state == GameState::Controls) && returnState == GameState::Paused;
+    bool inGame = state == GameState::Playing || state == GameState::Boss || state == GameState::Paused
+               || state == GameState::LevelComplete || fromPause;
+    updateMusic(inGame ? MUSIC_GAME : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
+
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
     camera.fovy = settings().fov;
+    if (state != GameState::Paused) updateFx(dt);   // en pause, tout est fige
 
     if (IsKeyPressed(KEY_F11)) {
         settings().fullscreen = !settings().fullscreen;
@@ -792,10 +925,11 @@ void Game::update(float dt)
 
     default: {
         // Tous les menus
-        bool background = state == GameState::MainMenu || returnState == GameState::MainMenu;
+        // Camera qui tourne : menu principal et ses sous-menus seulement (returnState peut etre ancien)
+        bool sub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+        bool background = state == GameState::MainMenu || (sub && returnState == GameState::MainMenu);
         if (state != GameState::Paused && background) orbitCamera(dt);
         if (state != GameState::Paused) particles().update(dt, 1.f, false);   // neige, confettis de fin de niveau
-        flash = std::max(0.f, flash - dt * 2.5f);
         int id = menu.update();
         if (menu.changed()) applySettings();
         if (id != Menu::kNone) handleMenu(id);
@@ -905,7 +1039,8 @@ void Game::drawGlitchPanel()
 {
     const int x = GetScreenWidth() - kPanelWidth - 10, y0 = 10;
     const int rowH = 46;
-    int h = 46 + rowH * (int)glitches.size() + 26;
+    const int gaugeH = 34;   // jauge de surchauffe sous la liste
+    int h = 46 + rowH * (int)glitches.size() + gaugeH + 26;
     DrawRectangle(x, y0, kPanelWidth, h, { 0, 0, 30, 170 });
     DrawRectangleLines(x, y0, kPanelWidth, h, { 80, 140, 255, 200 });
     DrawText("BUGS DEBLOQUES", x + 12, y0 + 10, 20, SKYBLUE);
@@ -942,6 +1077,17 @@ void Game::drawGlitchPanel()
         const char* tag = g->instant() ? "INSTANT" : on ? "ON" : "OFF";
         DrawText(tag, x + kPanelWidth - 12 - MeasureText(tag, 14), y + 2, 14, g->instant() ? GOLD : on ? c : DARKGRAY);
     }
+    // Jauge de surchauffe : verte, orange, puis rouge qui clignote avant la coupure
+    int gy = y0 + 42 + rowH * (int)glitches.size();
+    bool warn = heat >= kHeatWarning;
+    bool blink = warn && std::fmod((float)GetTime(), 0.4f) < 0.2f;
+    Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
+    int n = (int)active.size();
+    DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
+    const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
+    DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
+    DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
+    DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
     DrawText(available > 0 ? TextFormat("Touches 1-%d : activer / couper", (int)glitches.size()) : "Aucun bug... pour l'instant",
              x + 12, y0 + h - 22, 14, GRAY);
 }
@@ -1058,19 +1204,8 @@ void Game::drawScreenFx()
         DrawRectangleGradientH(0, 0, b, h, edge, none);
         DrawRectangleGradientH(w - b, 0, b, h, none, edge);
     }
-    // Bandes de glitch : tranches decalees et colorees, quelques frames
     float crash = playing && completeDelay > 0.f ? 1.f - completeDelay / kCompleteDelay : 0.f;   // 0 -> 1
     bool flashes = settings().screenFlashes;   // desactivables (photosensibilite)
-    if (glitchTime > 0.f && flashes) {
-        float k = glitchTime / 0.3f;
-        int bars = 7 + (int)(40 * crash);
-        for (int i = 0; i < bars; ++i) {
-            int y = GetRandomValue(0, h), bh = GetRandomValue(2, 18);
-            int off = GetRandomValue(-60, 60);
-            Color c = (i % 2) ? Color{ 0, 255, 255, (unsigned char)(70 * k) } : Color{ 255, 0, 255, (unsigned char)(70 * k) };
-            DrawRectangle(off, y, w, bh, c);
-        }
-    }
     // Fin de niveau : l'ecran bleu monte par-dessus le crash
     if (crash > 0.5f) DrawRectangle(0, 0, w, h, ColorAlpha({ 0, 0, 120, 255 }, (crash - 0.5f) * 2.f));
     if (flash > 0.f && flashes) DrawRectangle(0, 0, w, h, ColorAlpha(flashColor, std::min(0.6f, flash)));
@@ -1098,10 +1233,60 @@ void Game::drawScreenFx()
     }
 }
 
+void Game::drawScene(const Camera3D& cam)
+{
+    ClearBackground({ 20, 24, 40, 255 });
+    BeginMode3D(cam);
+    drawLevel(world, cam);
+    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
+    if (state == GameState::Playing) { drawMarkers(world); drawGuide(world); }
+    particles().draw();
+    for (Glitch* g : active) g->draw(world);
+    if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
+        for (int i = 0; i < bugsAvailable(); ++i)
+            if (glitches[i]->instant()) glitches[i]->draw(world);
+    EndMode3D();
+}
+
+// Scene rendue dans sceneTarget, redessinee en bandes decalees, couleurs separees, lignes de balayage
+void Game::drawGlitchedScene(float g)
+{
+    const Texture2D& tex = sceneTarget.texture;
+    const float W = (float)tex.width, H = (float)tex.height;
+    const int seed = (int)(GetTime() * kGlitchRate);
+    ClearBackground(BLACK);   // visible dans l'espace laisse par une bande decalee
+
+    // Bandes horizontales, certaines decalees (la texture d'un rendu est a l'envers : hauteur negative)
+    float y = 0.f;
+    for (int i = 0; y < H; ++i) {
+        float bh = std::min(H - y, H * (0.04f + 0.14f * hash01(seed * 31 + i * 7)));
+        bool shifted = hash01(seed * 17 + i * 13 + 5) > 0.55f;
+        float dx = shifted ? (hash01(seed * 7 + i * 3 + 1) - 0.5f) * 2.f * g * kGlitchMaxShift : 0.f;
+        DrawTextureRec(tex, { 0.f, H - y - bh, W, -bh }, { dx, y }, WHITE);
+        y += bh;
+    }
+    // Separation des couleurs (rouge d'un cote, bleu de l'autre)
+    if (g > 0.25f) {
+        float k = g * 6.f;
+        unsigned char a = (unsigned char)(90.f * g);
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawTextureRec(tex, { 0.f, 0.f, W, -H }, { k, 0.f }, { 255, 0, 0, a });
+        DrawTextureRec(tex, { 0.f, 0.f, W, -H }, { -k, 0.f }, { 0, 60, 255, a });
+        EndBlendMode();
+    }
+    // Lignes de balayage et quelques blocs de couleur (pixels morts)
+    for (int ly = 0; ly < (int)H; ly += 3) DrawRectangle(0, ly, (int)W, 1, { 0, 0, 0, (unsigned char)(60.f * g) });
+    int blocks = (int)(g * 10.f);
+    for (int i = 0; i < blocks; ++i) {
+        Color c = ColorAlpha(bugColor((size_t)(hash01(seed * 5 + i) * 8.f)), 0.5f * g);
+        DrawRectangle((int)(hash01(seed * 11 + i * 3) * W), (int)(hash01(seed * 13 + i * 5) * H),
+                      (int)(20.f + 120.f * hash01(seed * 3 + i)), (int)(4.f + 14.f * hash01(seed * 19 + i)), c);
+    }
+}
+
 void Game::draw()
 {
     BeginDrawing();
-    ClearBackground({ 20, 24, 40, 255 });
 
     // Affichage entre deux pas de physique : positions interpolees, remises en place apres le dessin
     bool lerp = state == GameState::Playing || state == GameState::Paused;
@@ -1118,16 +1303,25 @@ void Game::draw()
         }
     }
 
-    BeginMode3D(camera);
-    drawLevel(world, camera);
-    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
-    if (state == GameState::Playing) { drawMarkers(world); drawGuide(world); }
-    particles().draw();
-    for (Glitch* g : active) g->draw(world);
-    if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
-        for (int i = 0; i < bugsAvailable(); ++i)
-            if (glitches[i]->instant()) glitches[i]->draw(world);
-    EndMode3D();
+    // Camera de rendu : champ de vision elargi (gravite qui s'inverse). La secousse est deja dans camera.
+    Camera3D cam = camera;
+    cam.fovy = camera.fovy + fxFov;
+
+    // Parasites a l'ecran (desactivables : photosensibilite)
+    float g = settings().screenFlashes ? glitchAmount() : 0.f;
+    if (g > 0.01f) {
+        int w = GetScreenWidth(), h = GetScreenHeight();
+        if (sceneTarget.id == 0 || sceneTarget.texture.width != w || sceneTarget.texture.height != h) {
+            if (sceneTarget.id != 0) UnloadRenderTexture(sceneTarget);
+            sceneTarget = LoadRenderTexture(w, h);
+        }
+        BeginTextureMode(sceneTarget);
+        drawScene(cam);
+        EndTextureMode();
+        drawGlitchedScene(g);
+    } else {
+        drawScene(cam);   // rendu direct (garde l'anticrenelage MSAA)
+    }
     if (lerp) {
         world.player.pos = realPlayer;
         size_t i = 0;
