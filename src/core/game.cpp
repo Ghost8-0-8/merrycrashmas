@@ -319,7 +319,7 @@ void Game::startLevel(int index)
     bannerTitle = TextFormat("%s : %s", levelLabel(index, true), levelInfo(index).name);
     bannerText = levelInfo(index).intro;
     bannerTime = kIntroBannerDuration;
-    camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
+    camYaw = spawnYaw();   // les niveaux se lisent de gauche (depart) a droite ; le 0 face a l'atelier
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = 0.f;

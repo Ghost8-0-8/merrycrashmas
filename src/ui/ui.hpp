@@ -11,9 +11,15 @@ void playLevelUp();
 void playMenuClick();
 // Survol d'un bouton de menu : meme son, plus aigu et plus doux
 void playMenuHover();
+// Porte d'entree : ouverture (declic + grincement), fermeture (grincement), claquement quand
+// elle se referme. Sons generes, remplaces par assets/sfx/door_open.ogg / door_close.ogg s'ils existent.
+enum DoorSound { DOOR_SFX_OPEN, DOOR_SFX_CLOSE, DOOR_SFX_SHUT, DOOR_SFX_COUNT };
+void playDoorSfx(int sound);
 // Un pas du lutin (assets/sfx/footstep.ogg, decoupe en pas separes) : un pas au hasard,
 // hauteur legerement variee. volume : 0 a 1 (atterrissage plus fort qu'un pas de course).
 void playFootstep(float volume = 1.f);
+// Pas dans la neige : crissement genere (plusieurs variantes, hauteur variee)
+void playSnowStep(float volume = 1.f);
 // Sons de glitch (assets/sfx/glitch1..5.wav), joues par les glitchs. pitch : 1 = normal,
 // < 1 plus grave et plus long, > 1 plus aigu. Plusieurs sons peuvent se superposer.
 enum GlitchSound {
