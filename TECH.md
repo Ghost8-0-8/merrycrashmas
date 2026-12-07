@@ -79,6 +79,7 @@ enum class Kind {
     Gift,       // cadeau a ramasser (non solide)
     Chimney,    // zone de livraison (non solide)
     Reindeer,   // renne : solide, sert de plateforme ; vel = direction de son escalier (REINDEER_OVERFLOW)
+    Hazard,     // piege (presse, laser) : non solide, le toucher ramene au depart
 };
 
 // pos = centre de la boite, size = dimensions completes
@@ -89,6 +90,10 @@ struct Entity {
     bool visible = true;        // false + solid = plateforme cachee (revelee par le glitch textures)
     bool used = false;          // cheminee deja livree (une seule livraison par cheminee)
     int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
+    // Mouvement de va-et-vient (plateformes, presses) : actif si period > 0.
+    // pos = origin + travel * (1 - cos(2 pi (t / period + phase))) / 2 ; fige si World::frozen.
+    Vec3 origin, travel;
+    float period = 0.f, phase = 0.f;
 };
 
 // Identifiants de sons pour playSfx()
@@ -102,11 +107,14 @@ struct World {
     float timeLeft = 120.f;         // compte a rebours du niveau avant crash
     bool noclip = false;            // glitch clipping
     bool texturesVisible = true;    // glitch textures
+    bool frozen = false;            // glitch deadlock : tout ce qui bouge s'arrete
     bool carryingGift = false;      // le lutin porte un cadeau
+    Vec3 boundsMin, boundsMax;      // limites interieures du niveau (glitch monde qui boucle)
     std::vector<const char*> activeGlitches;   // noms des glitchs actifs (pour le HUD)
 };
 
-// Les glitchs sont actives et coupes par le joueur (touches 1-4), une fois debloques par les niveaux
+// Les glitchs sont actives et coupes par le joueur (touches 1-8), une fois debloques par les niveaux.
+// Le moteur recree les glitchs au debut de chaque niveau (etat interne remis a zero).
 class Glitch {
 public:
     virtual ~Glitch() = default;
@@ -116,6 +124,10 @@ public:
     virtual void update(World&, float dt) = 0;
     virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D
     virtual void stop(World&) = 0;
+    // Glitch instantane (ex. retour en arriere) : le moteur appelle start puis stop aussitot.
+    virtual bool instant() const { return false; }
+    // Appele a chaque frame des que le glitch est debloque, actif ou non (ex. enregistrer un historique).
+    virtual void tick(const World&, float) {}
 };
 ```
 
@@ -156,15 +168,19 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 - **Paramètres** (`src/core/settings.cpp`) : sauvegardés dans `settings.cfg` (une ligne `clé valeur`, ignoré par git) dans le dossier de lancement, à la sortie du menu Paramètres, à chaque niveau atteint et en quittant. Contient aussi `maxLevelReached` (Continuer, niveaux ouverts dans Choisir un niveau).
 - **Niveau** : livrer un cadeau dans chaque cheminée (`Entity::used`, ouverture verte une fois livrée). Un nouveau cadeau réapparaît sur la pile après chaque livraison. `world.stability` = progression sur l'ensemble des niveaux.
 - **Chutes** : sortir du niveau (trou dans le sol, trou dans le plafond en gravité inversée, sortie par les murs extérieurs en noclip) ramène au départ ; le cadeau porté retourne sur la pile. Bandeau « SEGMENTATION FAULT ».
+- **Pièges** (`Kind::Hazard`, rouges et pulsants) : non solides, les toucher ramène au départ. Bandeau « KERNEL PANIC ».
+- **Objets mobiles** (`mover()` dans level.cpp) : va-et-vient en cosinus (`origin`, `travel`, `period`, `phase`), mis à jour par `updateMovers()` avant le lutin. Une plateforme solide emporte le lutin posé dessus et pousse sur le côté celui qu'elle percute. Tout s'arrête quand `world.frozen` est vrai.
+- **Taille du lutin** : la vitesse suit `sqrt(taille)` et le saut suit la taille. La caméra se rapproche quand il rapetisse. Le lutin franchit seul une marche de moins de 0,3 m (à sa taille), utile pour monter sur une plateforme mobile.
+- **Décoincement** : `unstickPlayer()` cherche la position libre la plus proche quand un glitch s'arrête (sortie du noclip dans un mur, retour à la taille normale sous un conduit, retour en arrière).
 - **Guidage** : écran titre, bandeau de titre et de consigne au début de chaque niveau, barre d'objectif en bas (objectif, niveau, cheminées), flèches jaunes vers les cadeaux, flèches rouges et colonnes de lumière vers les cheminées à livrer, invite « [E] Ramasser / Livrer ».
 - **Panneau des bugs** (à droite) : bugs débloqués avec leur touche, leur description et leur état ON/OFF ; les autres sont « Verrouillé ».
 - **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond, baies serveur : indestructible, gris violacé) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
 - **Gravité** : le saut (1,4 m) part toujours à l'opposé de la gravité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
-- **Touches** : R recommence le niveau, F11 bascule le plein écran (fenêtre sans bordure). Debug : F5 termine le niveau, F6 rend tous les bugs disponibles.
+- **Touches** : R recommence le niveau, F11 bascule le plein écran (fenêtre sans bordure). Debug : F5 termine le niveau, F6 rend tous les bugs disponibles. Les bugs se pilotent avec 1 à 9.
 
 ## Niveaux (`src/level/level.cpp`)
 
-Chaque niveau est une fonction `levelN()` qui pose ses boîtes avec `add(kind, x0, x1, y0, y1, z0, z1)` (bornes), plus des aides : `floorRect`, `ceilingRect` (avec ou sans trou), `shell` (murs extérieurs), `chimney`, `reindeer` (avec la direction de son escalier), plateformes invisibles (`visible = false`). Les réglages (nom, consigne, chrono, nombre de bugs, hauteur) sont dans `kLevels`.
+Chaque niveau est une fonction `levelN()` qui pose ses boîtes avec `add(kind, x0, x1, y0, y1, z0, z1)` (bornes), plus des aides : `floorRect`, `ceilingRect` (avec ou sans trou), `shell` (murs extérieurs, déclare aussi les limites de la pièce), `setRoom` (limites sans murs), `chimney`, `reindeer` (avec la direction de son escalier), `mover` (objet mobile), plateformes invisibles (`visible = false`). Les limites de la pièce (`world.boundsMin/Max`, du sol au plafond) servent au monde qui boucle. Les réglages (nom, consigne, chrono, nombre de bugs, hauteur) sont dans `kLevels`.
 
 | Niveau | Chrono | Bugs | Cheminées et ce qu'elles demandent |
 |---|---|---|---|
@@ -173,6 +189,10 @@ Chaque niveau est une fonction `levelN()` qui pose ses boîtes avec `add(kind, x
 | 2 Fuite de mémoire | 90 s | + clipping | réserve fermée (clipping) ; salle suspendue à 4 m (gravité + clipping) ; coin fermé par des baies serveur indestructibles surmontées de murs (gravité + clipping) |
 | 3 Rennes en double | 110 s | + rennes | gouffre de 6 m sans plafond, deux rennes font le pont aller et retour ; cheminée de l'autre rive ; pilier (rennes + gravité) ; réserve (rennes + clipping) |
 | 4 Écran noir | 150 s | + textures | gouffre géant : chemin invisible au sol jusqu'à l'autre rive (textures) ; cheminée suspendue au bout d'un chemin invisible au plafond (gravité + textures) ; réserve (textures + clipping) ; corniche (textures + rennes) |
+| 5 Désynchronisation | 130 s | + retour en arrière | les cadeaux sont dans une cave à -5 m aux murs indestructibles, suspendue dans le vide (pas de plafond au-dessus du vide) : sauter, prendre, revenir en arrière ; cheminée de la rive ; cheminée flottante (livrer en plein saut) ; cheminée flottante haute (sauter du haut des rennes) |
+| 6 Hors limites | 140 s | + monde qui boucle | ouvertures face à face dans les murs ouest et est, la cheminée est dans un compartiment fermé côté pièce ; gouffre sans plafond qui ramène par le haut sur un pilier de 6 m ; compartiment sud fermé (clipping au nord + boucle) |
+| 7 Mise à l'échelle | 150 s | + miniature | cloison indestructible avec un conduit de 0,5 m ; armoire serveur fermée, conduit à 4,2 m au sommet de l'escalier de rennes (rennes + miniature, retour en arrière pour ressortir) ; coin fermé par des baies de 7,5 m sous un plafond à 8 m (miniature + gravité). La partie est a des murs indestructibles |
+| 8 Interblocage | 170 s | + tout se fige | couloir de deux presses trop rapides (figer deux fois) ; plateforme mobile vers une île balayée par un laser du sol au plafond ; ascenseur rapide vers une corniche (figer pour monter et descendre) |
 
 Toutes ces solutions sont vérifiées par un scénario automatique : chaque cheminée est atteinte avec ses bugs, et bloquée sans eux.
 
@@ -184,6 +204,12 @@ Toutes ces solutions sont vérifiées par un scénario automatique : chaque chem
 | 2 | `COLLISION_NOT_FOUND` | `noclip` : murs traversables, sol et plafond restent solides | `noclip.cpp` |
 | 3 | `REINDEER_OVERFLOW` | chaque renne est copié 4 fois en escalier dans la direction de son `vel` (+0,8 m par copie) ; les copies sont retirées à l'arrêt | `duplicated_reindeer.cpp` |
 | 4 | `TEXTURE_NOT_FOUND` | rendu fil de fer, révèle les plateformes cachées | `missing_textures.cpp` |
+| 5 | `ROLLBACK_DESYNC` | instantané : ramène le lutin 3,5 s en arrière (historique enregistré dans `tick()`), garde le cadeau ; fantôme bleu de la position de retour | `rollback.cpp` |
+| 6 | `ARRAY_OUT_OF_BOUNDS` | le monde boucle sur `world.boundsMin/Max` : sortir en x ou z fait revenir par le bord opposé ; 3 m sous le sol on retombe du plafond, 3 m au-dessus du plafond on remonte du sol | `wraparound.cpp` |
+| 7 | `SCALE_NOT_FOUND` | lutin à 35 % de sa taille (pieds gardés au même endroit) | `scale.cpp` |
+| 8 | `THREAD_DEADLOCK` | `world.frozen` : objets mobiles et pièges arrêtés | `deadlock.cpp` |
+
+Glitch instantané (`instant()` vrai) : le moteur appelle `start` puis `stop` à l'appui, le panneau affiche INSTANT. `tick()` est appelé à chaque frame pour tout glitch débloqué, actif ou non.
 
 L'ordre du registre est l'ordre de déblocage (niveau 1 → touche 1, etc.). Écrits par la Tâche 1 pour rendre le level design jouable : la Tâche 2 les reprend, les améliore (effets visuels dans `draw()`, sons) et en ajoute d'autres.
 

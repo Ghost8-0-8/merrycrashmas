@@ -12,6 +12,7 @@ enum class Kind {
     Gift,       // cadeau a ramasser (non solide)
     Chimney,    // zone de livraison (non solide)
     Reindeer,   // renne : solide, sert de plateforme ; vel = direction de son escalier (REINDEER_OVERFLOW)
+    Hazard,     // piege (presse, laser) : non solide, le toucher ramene au depart
 };
 
 // pos = centre de la boite, size = dimensions completes
@@ -22,6 +23,10 @@ struct Entity {
     bool visible = true;        // false + solid = plateforme cachee (revelee par le glitch textures)
     bool used = false;          // cheminee deja livree (une seule livraison par cheminee)
     int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
+    // Mouvement de va-et-vient (plateformes, presses) : actif si period > 0.
+    // pos = origin + travel * (1 - cos(2 pi (t / period + phase))) / 2 ; fige si World::frozen.
+    Vec3 origin, travel;
+    float period = 0.f, phase = 0.f;
 };
 
 // Identifiants de sons pour playSfx()
@@ -35,11 +40,14 @@ struct World {
     float timeLeft = 120.f;         // compte a rebours du niveau avant crash
     bool noclip = false;            // glitch clipping
     bool texturesVisible = true;    // glitch textures
+    bool frozen = false;            // glitch deadlock : tout ce qui bouge s'arrete
     bool carryingGift = false;      // le lutin porte un cadeau
+    Vec3 boundsMin, boundsMax;      // limites interieures du niveau (glitch monde qui boucle)
     std::vector<const char*> activeGlitches;   // noms des glitchs actifs (pour le HUD)
 };
 
-// Les glitchs sont actives et coupes par le joueur (touches 1-4), une fois debloques par les niveaux
+// Les glitchs sont actives et coupes par le joueur (touches 1-8), une fois debloques par les niveaux.
+// Le moteur recree les glitchs au debut de chaque niveau (etat interne remis a zero).
 class Glitch {
 public:
     virtual ~Glitch() = default;
@@ -49,4 +57,8 @@ public:
     virtual void update(World&, float dt) = 0;
     virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D
     virtual void stop(World&) = 0;
+    // Glitch instantane (ex. retour en arriere) : le moteur appelle start puis stop aussitot.
+    virtual bool instant() const { return false; }
+    // Appele a chaque frame des que le glitch est debloque, actif ou non (ex. enregistrer un historique).
+    virtual void tick(const World&, float) {}
 };

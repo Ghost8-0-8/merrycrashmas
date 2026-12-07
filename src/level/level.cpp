@@ -19,6 +19,10 @@ constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
 int current = 0;
 Vec3 spawn{};
 std::vector<Vec3> pile;
+Vec3 roomMin{}, roomMax{};   // interieur de la piece (pose par shell ou setRoom)
+// Taille de la piece, pour placer le foyer et la deco
+float roomHX = 10.f, roomHZ = 7.f, roomH = 6.f;
+float moverTime = 0.f;       // horloge des objets mobiles (s'arrete si World::frozen)
 
 Entity box(Kind kind, Vec3 pos, Vec3 size)
 {
@@ -48,13 +52,19 @@ void ceilingRect(std::vector<Entity>& E, float h, float x0, float x1, float z0, 
     add(E, Kind::Floor, x0, x1, h, h + kThick, z0, z1, visible);
 }
 
-// Taille de la piece du niveau courant (donnee par shell), pour placer le foyer et la deco
-float roomHX = 10.f, roomHZ = 7.f, roomH = 6.f;
 
 // Murs exterieurs (normaux : en noclip on peut sortir... et tomber dans le vide)
+// Limites interieures de la piece (utilisees par le glitch monde qui boucle)
+void setRoom(float hx, float hz, float h)
+{
+    roomMin = { -hx, 0.f, -hz };
+    roomMax = { hx, h, hz };
+    roomHX = hx; roomHZ = hz; roomH = h;
+}
+
 void shell(std::vector<Entity>& E, float hx, float hz, float h)
 {
-    roomHX = hx; roomHZ = hz; roomH = h;
+    setRoom(hx, hz, h);
     add(E, Kind::Wall, -hx - kThick, -hx, 0, h, -hz, hz);
     add(E, Kind::Wall, hx, hx + kThick, 0, h, -hz, hz);
     add(E, Kind::Wall, -hx, hx, 0, h, -hz - kThick, -hz);
@@ -95,6 +105,18 @@ void reindeer(std::vector<Entity>& E, float x, float z, float dx, float dz)
     Entity r = box(Kind::Reindeer, { x, 0.5f, z }, size);
     r.vel = { dx, 0.f, dz };
     E.push_back(r);
+}
+
+// Objet en va-et-vient : boite (bornes a t = 0) deplacee de `travel` sur une periode
+void mover(std::vector<Entity>& E, Kind kind, float x0, float x1, float y0, float y1, float z0, float z1,
+           Vec3 travel, float period, float phase = 0.f)
+{
+    add(E, kind, x0, x1, y0, y1, z0, z1);
+    Entity& e = E.back();
+    e.origin = e.pos;
+    e.travel = travel;
+    e.period = period;
+    e.phase = phase;
 }
 
 Entity gift(Vec3 s)
@@ -258,6 +280,153 @@ void level4(World& w)
     chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f });
 }
 
+
+// ---------------------------------------------------------------------------
+// Niveau 5 : + ROLLBACK_DESYNC. Les cadeaux sont au fond d'une cave sans sortie,
+// suspendue dans le vide : on y saute, on prend un cadeau, on revient en arriere.
+// Pas de plafond au-dessus du vide (la gravite inversee y fait sortir du niveau).
+// ---------------------------------------------------------------------------
+void level5(World& w)
+{
+    auto& E = w.entities;
+    const float h = 9.f;
+    begin(w, { -12.f, 0.6f, -2.f }, { { 0.5f, -5.f, 4.f }, { 2.f, -5.f, 5.f }, { 1.f, -5.f, 3.f } });
+    floorRect(E, -14, -2, -8, 8);            // rive de depart ; vide au-dela de x = -2
+    ceilingRect(E, h, -14, -8, -8, 8);
+    shell(E, 14, 8, h);
+
+    // Cave a 5 m sous le niveau du sol, murs indestructibles ; une fente au fond pour abandonner
+    add(E, Kind::Floor, -1.f, 4.f, -6.f, -5.f, 2.f, 6.2f);
+    add(E, Kind::Floor, -1.5f, -1.f, -6.f, 0.f, 1.5f, 7.5f);
+    add(E, Kind::Floor, 4.f, 4.5f, -6.f, 0.f, 1.5f, 7.5f);
+    add(E, Kind::Floor, -1.f, 4.f, -6.f, 0.f, 1.5f, 2.f);
+    add(E, Kind::Floor, -1.f, 4.f, -6.f, 0.f, 7.f, 7.5f);
+
+    chimney(E, { -12.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f });    // C1 : rive de depart
+    chimney(E, { 1.5f, 1.2f, -1.5f }, { 1.5f, 2.f, 1.5f });   // C2 : flottante, a portee de saut depuis le bord
+    // C3 : flottante en hauteur, en sautant du haut de l'escalier de rennes
+    reindeer(E, -4.8f, -5.f, 1, 0);
+    chimney(E, { 5.f, 5.5f, -5.f }, { 1.5f, 2.f, 1.5f });
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 6 : + ARRAY_OUT_OF_BOUNDS. Le monde boucle : ouvertures face a face dans les
+// murs exterieurs, gouffre qui ramene par le haut, compartiments sans entree.
+// ---------------------------------------------------------------------------
+void level6(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 12.f, hz = 8.f, h = 9.f;
+    begin(w, { -9.f, 0.6f, 4.f }, { { -9.f, 0, 6.f }, { -10.f, 0, 7.f }, { -8.f, 0, 7.f } });
+    setRoom(hx, hz, h);
+    // Sol avec un gouffre (x 2..4, z -2..2) ; pas de plafond a l'est
+    floorRect(E, -hx, 2, -hz, hz);
+    floorRect(E, 4, hx, -hz, hz);
+    floorRect(E, 2, 4, -hz, -2);
+    floorRect(E, 2, 4, 2, hz);
+    ceilingRect(E, h, -hx, 0, -hz, hz);
+    // Murs exterieurs : ouvertures face a face a l'ouest et a l'est (z -1,5..1,5)
+    add(E, Kind::Wall, -hx - kThick, -hx, 0, h, -hz, -1.5f);
+    add(E, Kind::Wall, -hx - kThick, -hx, 0, h, 1.5f, hz);
+    add(E, Kind::Wall, hx, hx + kThick, 0, h, -hz, -1.5f);
+    add(E, Kind::Wall, hx, hx + kThick, 0, h, 1.5f, hz);
+    add(E, Kind::Wall, -hx, hx, 0, h, -hz - kThick, -hz);
+    add(E, Kind::Wall, -hx, hx, 0, h, hz, hz + kThick);
+
+    // C1 : compartiment est ferme cote piece (et couvert), ouvert sur l'exterieur -> sortir a l'ouest
+    add(E, Kind::Floor, 7.75f, 8.25f, 0, h, -3.25f, 3.25f);
+    add(E, Kind::Floor, 8.25f, hx, 0, h, -3.25f, -2.75f);
+    add(E, Kind::Floor, 8.25f, hx, 0, h, 2.75f, 3.25f);
+    add(E, Kind::Floor, 7.75f, hx, h, h + kThick, -3.25f, 3.25f);
+    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });
+
+    // C2 : pilier de 6 m au bord du gouffre -> tomber, revenir par le haut, se poser dessus
+    add(E, Kind::Wall, 4.f, 6.f, 0, 6.f, -2.f, 2.f);
+    chimney(E, { 5.3f, 7.f, 1.2f }, { 1.2f, 2.f, 1.2f });
+
+    // C3 : compartiment sud ferme par des baies indestructibles et le plafond
+    // -> noclip a travers le mur nord, on reapparait au sud
+    add(E, Kind::Floor, -8.25f, -7.75f, 0, h, -hz, -5.f);
+    add(E, Kind::Floor, -4.25f, -3.75f, 0, h, -hz, -5.f);
+    add(E, Kind::Floor, -8.25f, -3.75f, 0, h, -5.25f, -4.75f);
+    chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f });
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 7 : + SCALE_NOT_FOUND. Conduits trop petits pour un lutin normal.
+// La partie est (derriere la cloison) a des murs indestructibles : pas de raccourci.
+// ---------------------------------------------------------------------------
+void level7(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 12.f, hz = 8.f, h = 8.f;
+    begin(w, { -10.f, 0.6f, -1.f }, { { -10.f, 0, -4.f }, { -11.f, 0, -3.f }, { -9.f, 0, -3.f } });
+    setRoom(hx, hz, h);
+    floorRect(E, -hx, hx, -hz, hz);
+    ceilingRect(E, h, -hx, hx, -hz, hz);
+    add(E, Kind::Wall, -hx - kThick, -hx, 0, h, -hz, hz);
+    add(E, Kind::Wall, -hx, 1.75f, 0, h, -hz - kThick, -hz);
+    add(E, Kind::Wall, -hx, 1.75f, 0, h, hz, hz + kThick);
+    add(E, Kind::Floor, hx, hx + kThick, 0, h, -hz, hz);
+    add(E, Kind::Floor, 1.75f, hx, 0, h, -hz - kThick, -hz);
+    add(E, Kind::Floor, 1.75f, hx, 0, h, hz, hz + kThick);
+
+    // Cloison indestructible jusqu'au plafond, avec un conduit au ras du sol (0,5 m)
+    add(E, Kind::Floor, 1.75f, 2.25f, 0, h, -hz, -1);
+    add(E, Kind::Floor, 1.75f, 2.25f, 0, h, 1, hz);
+    add(E, Kind::Floor, 1.75f, 2.25f, 0.5f, h, -1, 1);
+    chimney(E, { 8.f, 1.f, 4.f }, { 1.5f, 2.f, 1.5f });              // C1 : derriere la cloison
+
+    // C2 : armoire serveur fermee, conduit a 4,2 m sur sa face sud -> escalier de rennes puis miniature
+    add(E, Kind::Floor, -10.25f, -9.75f, 0, 6, 2, 6);
+    add(E, Kind::Floor, -6.25f, -5.75f, 0, 6, 2, 6);
+    add(E, Kind::Floor, -10.f, -6.f, 0, 6, 5.75f, 6.25f);
+    add(E, Kind::Floor, -10.f, -6.f, 0, 4.2f, 1.75f, 2.25f);        // face sud, sous le conduit
+    add(E, Kind::Floor, -10.f, -8.5f, 4.2f, 4.7f, 1.75f, 2.25f);
+    add(E, Kind::Floor, -7.5f, -6.f, 4.2f, 4.7f, 1.75f, 2.25f);
+    add(E, Kind::Floor, -10.f, -6.f, 4.7f, 6, 1.75f, 2.25f);
+    add(E, Kind::Floor, -10.25f, -5.75f, 6, 6.4f, 1.75f, 6.25f);    // toit
+    reindeer(E, -8.f, -5.45f, 0, 1);
+    chimney(E, { -8.f, 1.f, 4.5f }, { 1.2f, 2.f, 1.2f });
+
+    // C3 : coin ferme par des baies qui s'arretent a 7,5 m -> miniature et gravite inversee
+    add(E, Kind::Floor, 6.f, hx, 0, 7.5f, -3.25f, -2.75f);
+    add(E, Kind::Floor, 5.75f, 6.25f, 0, 7.5f, -hz, -3.f);
+    chimney(E, { 10.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f });
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 8 : + THREAD_DEADLOCK. Presses, ile balayee par un laser, ascenseur.
+// ---------------------------------------------------------------------------
+void level8(World& w)
+{
+    auto& E = w.entities;
+    const float h = 9.f;
+    begin(w, { -12.f, 0.6f, 0.f }, { { -12.f, 0, 3.f }, { -13.f, 0, 4.f }, { -11.f, 0, 4.f } });
+    floorRect(E, -14, 4, -8, 8);           // vide de x = 4 a x = 10, ile a l'est
+    floorRect(E, 10, 14, -8, 8);
+    ceilingRect(E, h, -14, 14, -8, 8);
+    shell(E, 14, 8, h);
+
+    // C1 : couloir de presses (colonnes jusqu'au plafond, trop rapides pour passer sans figer)
+    add(E, Kind::Floor, -11.f, 3.f, 0, h, -4.25f, -3.75f);
+    add(E, Kind::Floor, -11.f, 3.f, 0, h, -7.25f, -6.75f);
+    add(E, Kind::Floor, 2.75f, 3.25f, 0, h, -6.75f, -4.25f);
+    mover(E, Kind::Hazard, -8.f, -5.5f, 0.f, h, -6.75f, -4.25f, { 0, 1.6f, 0 }, 1.f, 0.f);
+    mover(E, Kind::Hazard, -4.f, -1.5f, 0.f, h, -6.75f, -4.25f, { 0, 1.6f, 0 }, 1.f, 0.5f);
+    chimney(E, { 1.f, 1.f, -5.5f }, { 1.2f, 2.f, 1.2f });
+
+    // C2 : plateforme mobile vers l'ile, balayee par un laser du sol au plafond
+    mover(E, Kind::Floor, 4.f, 6.f, -0.5f, 0.f, -1.f, 1.f, { 4.f, 0, 0 }, 4.f);
+    mover(E, Kind::Hazard, 10.f, 14.f, 0.f, h, -8.f, -7.7f, { 0, 0, 15.7f }, 3.f);
+    chimney(E, { 12.5f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });
+
+    // C3 : corniche a 6 m, desservie par un ascenseur rapide
+    add(E, Kind::Floor, -14.f, -9.f, 0, 6.f, 6.f, 8.f);
+    mover(E, Kind::Floor, -9.f, -7.f, -0.5f, 0.f, 6.f, 8.f, { 0, 6.f, 0 }, 3.f);
+    chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f });
+}
+
 // ---------------------------------------------------------------------------
 // Foyer et decoration, places dans chaque niveau d'apres sa taille et son depart
 // ---------------------------------------------------------------------------
@@ -326,6 +495,7 @@ constexpr float kFireplaceHeight = 3.6f;
 constexpr float kFireplaceWidth = kFireplaceHeight * 240.f / 364.f;   // proportions du sprite
 constexpr float kFireplaceDepth = 1.f;
 Vector3 fireplaceFeet{};                             // bas-centre de la face avant
+bool hasHearth = false;                              // faux si le niveau n'a pas de place libre
 // Ouverture du foyer dans le sprite, en fraction de sa hauteur (mesure sur piped.png)
 constexpr float kFireBottom = 0.137f;
 constexpr float kFireHeight = 0.31f;
@@ -393,6 +563,40 @@ void addGarlands(float length, float y, Facing facing, Vector3 wallCenter, int& 
     }
 }
 
+// Coin du foyer (foyer, buches, cadeaux, sapin) : emprise au sol autour de son centre x
+constexpr float kHearthLeft = kFireplaceWidth / 2 + 0.9f;    // m a gauche du centre (buches)
+constexpr float kHearthRight = kFireplaceWidth / 2 + 3.f;    // m a droite (cadeaux, sapin)
+constexpr float kHearthDepth = 2.2f;                         // m depuis le mur (sapin compris)
+constexpr float kHearthSearchStep = 0.5f;
+
+// Point (x, z) sur un sol au niveau 0 ?
+bool onFloor(const World& w, float x, float z)
+{
+    for (const Entity& e : w.entities)
+        if (e.kind == Kind::Floor && std::fabs(e.pos.y + e.size.y / 2) < 0.05f
+            && std::fabs(x - e.pos.x) <= e.size.x / 2 && std::fabs(z - e.pos.z) <= e.size.z / 2)
+            return true;
+    return false;
+}
+
+// Le coin du foyer centre en x tient-il contre le mur du fond sans rien toucher, sur du sol ?
+bool hearthFits(const World& w, float x, float hx, float hz)
+{
+    float x0 = x - kHearthLeft, x1 = x + kHearthRight;
+    float z0 = -hz, z1 = -hz + kHearthDepth;
+    if (x0 < -hx || x1 > hx) return false;
+    for (const Entity& e : w.entities) {
+        // Boite de l'entite ; le sol (dessus a 0) et le plafond sont hors de la tranche 0,05..hauteur
+        float ex0 = e.pos.x - e.size.x / 2, ex1 = e.pos.x + e.size.x / 2;
+        float ey0 = e.pos.y - e.size.y / 2, ey1 = e.pos.y + e.size.y / 2;
+        float ez0 = e.pos.z - e.size.z / 2, ez1 = e.pos.z + e.size.z / 2;
+        if (ex1 > x0 && ex0 < x1 && ez1 > z0 + 0.01f && ez0 < z1 && ey1 > 0.05f && ey0 < kTreeHeight)
+            return false;
+    }
+    return onFloor(w, x0, z0 + 0.1f) && onFloor(w, x1, z0 + 0.1f)
+        && onFloor(w, x0, z1) && onFloor(w, x1, z1) && onFloor(w, x, z1);
+}
+
 // Foyer (solide) et decoration du niveau qui vient d'etre construit
 void addDecor(World& w)
 {
@@ -401,25 +605,30 @@ void addDecor(World& w)
     decors.clear();
     windows.clear();
 
-    // Foyer contre le mur du fond, a la verticale du depart, sapin anime a cote
-    fireplaceFeet = { spawn.x, 0.f, -hz + kFireplaceDepth };
-    Entity hearth = box(Kind::Wall, { spawn.x, kFireplaceHeight / 2, -hz + kFireplaceDepth / 2 },
-                        { kFireplaceWidth, kFireplaceHeight, kFireplaceDepth });
-    hearth.model = kFireplaceModel;
-    w.entities.push_back(hearth);
-    const float fz = fireplaceFeet.z;
-    const float side = kFireplaceWidth / 2;
-    decors.push_back({ &decorSheet, D_LOGS, { spawn.x - side - 0.5f, 0.f, fz - 0.3f }, 0.55f, FACE_POS_Z });
-    decors.push_back({ &decorSheet, D_GIFTS, { spawn.x + side + 0.6f, 0.f, fz - 0.2f }, 0.9f, FACE_POS_Z });
-    decors.push_back({ &treeSheet, 0, { spawn.x + side + 2.4f, 0.f, -hz + 1.4f }, kTreeHeight, FACE_CAMERA, true });
+    // Foyer contre le mur du fond, au plus pres du depart sur une place libre (rien a toucher,
+    // du sol dessous) ; buches, cadeaux et sapin a cote. Pas de place : pas de foyer.
+    hasHearth = false;
+    for (float d = 0.f; d <= 2 * hx && !hasHearth; d += kHearthSearchStep)
+        for (float x : { spawn.x + d, spawn.x - d })
+            if (hearthFits(w, x, hx, hz)) { fireplaceFeet = { x, 0.f, -hz + kFireplaceDepth }; hasHearth = true; break; }
+    if (hasHearth) {
+        const float x = fireplaceFeet.x, fz = fireplaceFeet.z, side = kFireplaceWidth / 2;
+        Entity hearth = box(Kind::Wall, { x, kFireplaceHeight / 2, -hz + kFireplaceDepth / 2 },
+                            { kFireplaceWidth, kFireplaceHeight, kFireplaceDepth });
+        hearth.model = kFireplaceModel;
+        w.entities.push_back(hearth);
+        decors.push_back({ &decorSheet, D_LOGS, { x - side - 0.5f, 0.f, fz - 0.3f }, 0.55f, FACE_POS_Z });
+        decors.push_back({ &decorSheet, D_GIFTS, { x + side + 0.6f, 0.f, fz - 0.2f }, 0.9f, FACE_POS_Z });
+        decors.push_back({ &treeSheet, 0, { x + side + 2.2f, 0.f, -hz + 1.4f }, kTreeHeight, FACE_CAMERA, true });
+    }
 
     // Sucres d'orge de part et d'autre de la pile de cadeaux, chaussettes au mur derriere
     if (!pile.empty()) {
-        float px = 0, pz = 0;
-        for (const Vec3& s : pile) { px += s.x; pz += s.z; }
-        px /= pile.size(); pz /= pile.size();
-        decors.push_back({ &decorSheet, D_CANDY, { px - 2.2f, 0.f, pz + 0.6f }, 1.1f, FACE_CAMERA });
-        decors.push_back({ &decorSheet, D_CANDY, { px + 2.2f, 0.f, pz + 0.6f }, 1.1f, FACE_CAMERA });
+        float px = 0, py = 0, pz = 0;   // sucres d'orge poses a la hauteur de la pile (cave du niveau 5)
+        for (const Vec3& s : pile) { px += s.x; py += s.y; pz += s.z; }
+        px /= pile.size(); py /= pile.size(); pz /= pile.size();
+        decors.push_back({ &decorSheet, D_CANDY, { px - 2.2f, py, pz + 0.6f }, 1.1f, FACE_CAMERA });
+        decors.push_back({ &decorSheet, D_CANDY, { px + 2.2f, py, pz + 0.6f }, 1.1f, FACE_CAMERA });
         for (float dx : { -1.5f, 0.f, 1.5f })
             decors.push_back({ &decorSheet, D_STOCKING, { px + dx, 1.7f, hz - wall }, 0.6f, FACE_NEG_Z });
     }
@@ -450,8 +659,16 @@ const LevelInfo kLevels[] = {
       "Touche 3 : les rennes se dupliquent en escalier. Attention au vide.", 110.f, 3, 9.f },
     { "Ecran noir",
       "Touche 4 : sans textures, les chemins invisibles apparaissent.", 150.f, 4, 9.f },
+    { "Desynchronisation",
+      "Touche 5 : retour 3 s en arriere, en gardant ton cadeau.", 130.f, 5, 9.f },
+    { "Hors limites",
+      "Touche 6 : le monde boucle. Sors d'un cote, reviens de l'autre.", 140.f, 6, 9.f },
+    { "Mise a l'echelle",
+      "Touche 7 : lutin miniature. Il passe partout, mais saute moins haut.", 150.f, 7, 8.f },
+    { "Interblocage",
+      "Touche 8 : fige tout ce qui bouge. Les pieges aussi.", 170.f, 8, 9.f },
 };
-void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4 };
+void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, level5, level6, level7, level8 };
 }
 
 int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
@@ -460,7 +677,10 @@ const LevelInfo& levelInfo(int index) { return kLevels[index]; }
 void buildLevel(World& w, int index)
 {
     current = index;
+    moverTime = 0.f;
     kBuilders[index](w);
+    w.boundsMin = roomMin;
+    w.boundsMax = roomMax;
     addDecor(w);
     w.player = Entity{};
     w.player.pos = spawn;
@@ -522,6 +742,7 @@ Color colorOf(Kind k)
     case Kind::Gift:     return { 40, 200, 90, 255 };
     case Kind::Chimney:  return { 170, 60, 45, 255 };   // glitch textures seulement
     case Kind::Reindeer: return { 140, 90, 50, 255 };
+    case Kind::Hazard:   return { 255, 60, 30, 255 };
     }
     return MAGENTA;
 }
@@ -864,6 +1085,14 @@ void drawLevel(const World& w, const Camera3D& camera)
         }
         if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
+        if (e.kind == Kind::Hazard) {
+            // Piege : rouge vif qui pulse (fige = gris bleute)
+            float pulse = w.frozen ? 0.f : 0.5f + 0.5f * std::sin((float)GetTime() * 10.f);
+            Color hc = w.frozen ? Color{ 120, 140, 200, 230 } : ColorAlpha(c, 0.75f + 0.25f * pulse);
+            DrawCube(p, e.size.x, e.size.y, e.size.z, hc);
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, w.frozen ? SKYBLUE : YELLOW);
+            continue;
+        }
         if (e.kind == Kind::Wall) {
             drawWoodBox(e);
             DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
@@ -876,7 +1105,60 @@ void drawLevel(const World& w, const Camera3D& camera)
 
     if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
     float t = (float)GetTime();
-    drawFireplace(t);
+    if (hasHearth) drawFireplace(t);
     drawWindows(t);
     drawDecor(camera, t);
+}
+
+namespace {
+bool overlapBox(const Entity& a, const Entity& b, float shrink = 0.f)
+{
+    return std::fabs(a.pos.x - b.pos.x) * 2 < a.size.x + b.size.x - shrink
+        && std::fabs(a.pos.y - b.pos.y) * 2 < a.size.y + b.size.y - shrink
+        && std::fabs(a.pos.z - b.pos.z) * 2 < a.size.z + b.size.z - shrink;
+}
+
+// Le lutin est-il pose sur cette boite (du cote ou la gravite le plaque) ?
+bool standsOn(const World& w, const Entity& e)
+{
+    const Entity& p = w.player;
+    bool xz = std::fabs(p.pos.x - e.pos.x) * 2 < p.size.x + e.size.x
+           && std::fabs(p.pos.z - e.pos.z) * 2 < p.size.z + e.size.z;
+    if (!xz) return false;
+    float gap = w.gravity >= 0 ? (p.pos.y - p.size.y / 2) - (e.pos.y + e.size.y / 2)
+                               : (e.pos.y - e.size.y / 2) - (p.pos.y + p.size.y / 2);
+    return gap > -0.1f && gap < 0.1f;
+}
+}
+
+void updateMovers(World& w, float dt)
+{
+    if (w.frozen) return;   // THREAD_DEADLOCK
+    moverTime += dt;
+    for (Entity& e : w.entities) {
+        if (e.period <= 0.f) continue;
+        float t = 0.5f - 0.5f * std::cos(2.f * PI * (moverTime / e.period + e.phase));
+        Vec3 next = { e.origin.x + e.travel.x * t, e.origin.y + e.travel.y * t, e.origin.z + e.travel.z * t };
+        Vec3 d = { next.x - e.pos.x, next.y - e.pos.y, next.z - e.pos.z };
+        bool carry = e.solid && standsOn(w, e);
+        e.pos = next;
+        if (carry) {
+            // Plateforme : emporte le lutin pose dessus
+            w.player.pos.x += d.x; w.player.pos.y += d.y; w.player.pos.z += d.z;
+        } else if (e.solid && overlapBox(w.player, e)) {
+            // Bloc qui pousse le lutin sur le cote : on le sort par l'axe le plus court
+            Entity& p = w.player;
+            float px = (p.size.x + e.size.x) / 2 - std::fabs(p.pos.x - e.pos.x);
+            float pz = (p.size.z + e.size.z) / 2 - std::fabs(p.pos.z - e.pos.z);
+            if (px < pz) p.pos.x += (p.pos.x < e.pos.x ? -px : px);
+            else p.pos.z += (p.pos.z < e.pos.z ? -pz : pz);
+        }
+    }
+}
+
+bool touchesHazard(const World& w)
+{
+    for (const Entity& e : w.entities)
+        if (e.kind == Kind::Hazard && overlapBox(w.player, e, 0.1f)) return true;
+    return false;
 }

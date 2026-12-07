@@ -9,9 +9,11 @@ namespace {
 // --- Reglages du lutin ---
 constexpr float kSpeed = 6.f;          // m/s
 constexpr float kJumpHeight = 1.4f;    // m, quelle que soit l'intensite de la gravite
+constexpr float kBaseHeight = 1.2f;    // taille normale du lutin (SCALE_NOT_FOUND la change)
 constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
 constexpr float kEps = 0.001f;
+constexpr float kStep = 0.3f;         // petite marche franchie sans sauter (bord d'une plateforme mobile)
 
 // --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
 constexpr int kSheetCols = 8, kSheetRows = 4;
@@ -46,12 +48,33 @@ bool blocks(const World& w, const Entity& e)
     return true;   // sol, plafond, rennes : toujours solides
 }
 
+// Si le lutin bute contre une marche basse (moins de kStep, a sa taille), il monte dessus.
+bool stepUp(World& w)
+{
+    Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    float feet = p.pos.y - up * p.size.y / 2;
+    float rise = 0.f;
+    for (const Entity& e : w.entities) {
+        if (!blocks(w, e) || !overlaps(p, e)) continue;
+        float top = e.pos.y + up * e.size.y / 2;   // face de l'obstacle cote "haut"
+        float r = (top - feet) * up;
+        if (r <= 0.f || r > kStep * p.size.y / kBaseHeight) return false;
+        rise = std::fmax(rise, r);
+    }
+    p.pos.y += up * (rise + kEps);
+    for (const Entity& e : w.entities)
+        if (blocks(w, e) && overlaps(p, e)) { p.pos.y -= up * (rise + kEps); return false; }
+    return true;
+}
+
 // Deplace sur un axe puis repousse hors des solides. axis : 0 = x, 1 = y, 2 = z
-void moveAxis(World& w, int axis, float delta)
+void moveAxis(World& w, int axis, float delta, bool canStep = false)
 {
     Entity& p = w.player;
     float* pp = axis == 0 ? &p.pos.x : axis == 1 ? &p.pos.y : &p.pos.z;
     *pp += delta;
+    if (canStep && stepUp(w)) return;
     for (const Entity& e : w.entities) {
         if (!blocks(w, e) || !overlaps(p, e)) continue;
         float ep = axis == 0 ? e.pos.x : axis == 1 ? e.pos.y : e.pos.z;
@@ -116,6 +139,33 @@ void interact(World& w)
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
 bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
 
+namespace {
+bool stuck(const World& w)
+{
+    for (const Entity& e : w.entities)
+        if (blocks(w, e) && overlaps(w.player, e)) return true;
+    return false;
+}
+}
+
+void unstickPlayer(World& w)
+{
+    if (!stuck(w)) return;
+    // Cherche la position libre la plus proche : d'abord vers le "haut" de la gravite, puis autour
+    Vec3 start = w.player.pos;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    for (float r = 0.1f; r <= 3.f; r += 0.1f) {
+        const float dirs[][3] = { { 0, up, 0 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 0, 1 }, { 0, 0, -1 },
+                                  { 0.7f, 0, 0.7f }, { -0.7f, 0, 0.7f }, { 0.7f, 0, -0.7f }, { -0.7f, 0, -0.7f },
+                                  { 0, -up, 0 } };
+        for (auto& d : dirs) {
+            w.player.pos = { start.x + d[0] * r, start.y + d[1] * r, start.z + d[2] * r };
+            if (!stuck(w)) return;
+        }
+    }
+    w.player.pos = start;   // rien trouve : on laisse la physique faire
+}
+
 void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
 {
     Entity& p = w.player;
@@ -141,22 +191,25 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     moving = len > 0;
     if (moving != wasMoving) animTime = 0.f;
     animTime += dt;
-    p.vel.x = mx * kSpeed;
-    p.vel.z = mz * kSpeed;
+    // Vitesse et saut proportionnels a la taille du lutin (miniature : petits pas, petits sauts)
+    float scale = p.size.y / kBaseHeight;
+    p.vel.x = mx * kSpeed * std::sqrt(scale);
+    p.vel.z = mz * kSpeed * std::sqrt(scale);
 
     // Gravite et saut (le saut part toujours a l'oppose de la gravite)
     float up = w.gravity >= 0 ? 1.f : -1.f;
     if (grounded && IsKeyPressed(KEY_SPACE)) {
-        p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight);
+        p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight * scale);
         playSfx(SFX_JUMP);
     }
     p.vel.y -= w.gravity * dt;
     if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
     if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
 
+    bool wasGrounded = grounded;
     grounded = false;
-    moveAxis(w, 0, p.vel.x * dt);
-    moveAxis(w, 2, p.vel.z * dt);
+    moveAxis(w, 0, p.vel.x * dt, wasGrounded);
+    moveAxis(w, 2, p.vel.z * dt, wasGrounded);
     moveAxis(w, 1, p.vel.y * dt);
 
     if (IsKeyPressed(KEY_E)) interact(w);
@@ -194,7 +247,7 @@ void drawPlayer(const World& w, const Camera3D& cam)
         if (!grounded) {
             // Frame de saut d'apres la vitesse verticale : 1 = impulsion ... 6 = reception
             row = kRowJump;
-            float v0 = std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight);
+            float v0 = std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight * p.size.y / kBaseHeight);
             float t = v0 > 0 ? (v0 - p.vel.y * up) / (2.f * v0) : 0.5f;
             t = t < 0 ? 0 : t > 1 ? 1 : t;
             col = 1 + (int)(t * 5.f + 0.5f);
