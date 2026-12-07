@@ -149,10 +149,11 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 ## Moteur (Tâche 1)
 
 - **États** (`src/core/game.cpp`) : Titre → Partie → Boss → Victoire, ou Défaite quand le chrono atteint 0. Entrée lance ou relance. Les glitchs sont tous arrêtés en fin de partie et à l'entrée du boss.
-- **Partie** : 120 s. Chaque cadeau livré dans une cheminée ajoute 0,2 de stabilité ; à 1, le boss démarre. Quand plus aucun cadeau n'existe, les cadeaux initiaux réapparaissent.
+- **Partie** : 120 s. Chaque cadeau livré dans une cheminée ajoute 0,2 de stabilité (5 livraisons) ; à 1, le boss démarre. Après chaque livraison, un nouveau cadeau réapparaît sur la pile de départ : on ne peut jamais être bloqué faute de cadeau.
+- **Guidage** : l'écran titre explique le but. En partie, une barre en bas affiche l'objectif courant et le compteur de cadeaux, des flèches jaunes montrent les cadeaux (flèches rouges et colonne de lumière vers les cheminées quand on porte un cadeau), et « [E] Ramasser / Livrer » s'affiche quand l'action est possible.
 - **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
 - **Gravité** : le saut part toujours à l'opposé de la gravité et sa hauteur ne dépend pas de son intensité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
-- **Atelier** (`src/level/level.cpp`) : pièce de 30 × 20 × 8 m, établi et mezzanine, étagère haute, une réserve fermée sans porte (cadeaux accessibles en noclip) et trois cheminées : au sol (facile), sur l'étagère haute, au plafond (gravité inversée).
+- **Atelier** (`src/level/level.cpp`) : pièce de 30 × 20 × 8 m avec un établi, des caisses, un escalier de caisses (marches de 1 m max) qui mène à une étagère haute, une réserve fermée sans porte (cadeaux bonus accessibles en noclip) et trois cheminées en brique, solides : au sol (facile), sur l'étagère (par l'escalier), au plafond (gravité inversée). Chaque cheminée est un corps `Wall` invisible (collision) et une zone `Chimney` de même taille (dessin, livraison).
 - **Touches de debug** (en partie) : F1 déclenche un glitch, F2 inverse la gravité, F3 active le noclip, F4 ajoute 0,2 de stabilité.
 
 ## Conventions

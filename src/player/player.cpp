@@ -10,7 +10,6 @@ constexpr float kSpeed = 6.f;          // m/s
 constexpr float kJumpHeight = 1.4f;    // m, quelle que soit l'intensite de la gravite
 constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
-constexpr float kStabilityPerGift = 0.2f;
 constexpr float kEps = 0.001f;
 
 bool grounded = false;
@@ -51,37 +50,50 @@ void moveAxis(World& w, int axis, float delta)
     }
 }
 
+// Index du cadeau a portee, ou -1
+int giftInReach(const World& w)
+{
+    const Entity& p = w.player;
+    for (size_t i = 0; i < w.entities.size(); ++i) {
+        const Entity& e = w.entities[i];
+        if (e.kind != Kind::Gift || !e.visible) continue;
+        float dx = e.pos.x - p.pos.x, dy = e.pos.y - p.pos.y, dz = e.pos.z - p.pos.z;
+        if (dx * dx + dy * dy + dz * dz <= kPickupRange * kPickupRange) return (int)i;
+    }
+    return -1;
+}
+
+bool chimneyInReach(const World& w)
+{
+    Entity reach = w.player;   // zone d'interaction un peu plus large que le lutin
+    reach.size = { reach.size.x + 1.f, reach.size.y + 1.f, reach.size.z + 1.f };
+    for (const Entity& e : w.entities)
+        if (e.kind == Kind::Chimney && overlaps(reach, e)) return true;
+    return false;
+}
+
 void interact(World& w)
 {
-    Entity& p = w.player;
     if (!w.carryingGift) {
-        for (size_t i = 0; i < w.entities.size(); ++i) {
-            const Entity& e = w.entities[i];
-            if (e.kind != Kind::Gift || !e.visible) continue;
-            float dx = e.pos.x - p.pos.x, dy = e.pos.y - p.pos.y, dz = e.pos.z - p.pos.z;
-            if (dx * dx + dy * dy + dz * dz <= kPickupRange * kPickupRange) {
-                w.entities.erase(w.entities.begin() + i);
-                w.carryingGift = true;
-                playSfx(SFX_PICKUP);
-                return;
-            }
-        }
+        int i = giftInReach(w);
+        if (i < 0) return;
+        w.entities.erase(w.entities.begin() + i);
+        w.carryingGift = true;
+        playSfx(SFX_PICKUP);
         return;
     }
-    Entity reach = p;   // zone d'interaction un peu plus large que le lutin
-    reach.size = { p.size.x + 1.f, p.size.y + 1.f, p.size.z + 1.f };
-    for (const Entity& e : w.entities) {
-        if (e.kind == Kind::Chimney && overlaps(reach, e)) {
-            w.carryingGift = false;
-            w.stability += kStabilityPerGift;
-            if (w.stability > 1.f) w.stability = 1.f;
-            playSfx(SFX_DELIVER);
-            respawnGiftsIfNone(w);
-            return;
-        }
+    if (chimneyInReach(w)) {
+        w.carryingGift = false;
+        w.stability += kStabilityPerGift;
+        if (w.stability > 1.f) w.stability = 1.f;
+        playSfx(SFX_DELIVER);
+        spawnGiftAtPile(w);
     }
 }
 }
+
+bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
+bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w); }
 
 void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
 {

@@ -47,6 +47,37 @@ Vector3 unoccluded(const World& w, Vector3 target, Vector3 wanted)
     }
     return wanted;
 }
+
+// Fleche qui flotte et pointe vers une cible (vers le bas, ou vers le haut sous le plafond)
+void drawArrow(Vector3 at, float dir, Color c)
+{
+    float bob = std::sin((float)GetTime() * 4.f) * 0.15f;
+    Vector3 tip = { at.x, at.y + dir * (0.6f + bob), at.z };
+    Vector3 base = { at.x, at.y + dir * (1.2f + bob), at.z };
+    DrawCylinderEx(base, tip, 0.3f, 0.f, 8, c);
+    DrawCylinderEx({ base.x, base.y + dir * 0.6f, base.z }, base, 0.1f, 0.1f, 6, c);
+}
+
+void drawMarkers(const World& w)
+{
+    for (const Entity& e : w.entities) {
+        if (!e.visible) continue;
+        float dir = e.pos.y > 4.f ? -1.f : 1.f;   // cibles au plafond : fleche en dessous
+        Vector3 top = { e.pos.x, e.pos.y + dir * e.size.y / 2, e.pos.z };
+        if (!w.carryingGift && e.kind == Kind::Gift) drawArrow(top, dir, GOLD);
+        if (w.carryingGift && e.kind == Kind::Chimney) {
+            drawArrow(top, dir, RED);
+            // Colonne de lumiere pour reperer les cheminees de loin
+            Vector3 far = { top.x, top.y + dir * 6.f, top.z };
+            DrawCylinderEx(top, far, 0.4f, 0.4f, 8, { 255, 60, 40, 50 });
+        }
+    }
+}
+
+void drawCentered(const char* text, int y, int size, Color c)
+{
+    DrawText(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
+}
 }
 
 Game::Game()
@@ -218,16 +249,39 @@ void Game::draw()
     BeginMode3D(camera);
     drawLevel(world);
     drawPlayer(world);
+    if (state == GameState::Playing) drawMarkers(world);
     for (auto& a : active) a.glitch->draw(world);
     EndMode3D();
 
     switch (state) {
-    case GameState::Title:
-        drawScreen("MERRY CRASH MASS", "Entree pour commencer  -  ZQSD/fleches, souris, Espace, E", { 10, 20, 40, 220 });
+    case GameState::Title: {
+        int h = GetScreenHeight();
+        DrawRectangle(0, 0, GetScreenWidth(), h, { 10, 20, 40, 230 });
+        int y = h / 2 - 200;
+        drawCentered("MERRY CRASH MASS", y, 64, RAYWHITE);
+        drawCentered("Le serveur du Pere Noel plante. Livre 5 cadeaux avant le crash total !", y + 100, 24, LIGHTGRAY);
+        drawCentered("1. Ramasse un cadeau vert (fleche jaune)        2. Pose-le dans une cheminee en brique (fleche rouge)", y + 140, 20, GOLD);
+        drawCentered("Toutes les 20 s un bug apparait : gravite inversee, murs traversables...", y + 180, 20, LIGHTGRAY);
+        drawCentered("Ne les subis pas, utilise-les : certaines cheminees et cadeaux ne s'atteignent qu'avec eux.", y + 206, 20, LIGHTGRAY);
+        drawCentered("ZQSD / fleches : bouger     Souris : camera     Espace : sauter     E : ramasser / livrer", y + 260, 20, SKYBLUE);
+        drawCentered("Entree pour commencer", y + 320, 28, RAYWHITE);
         break;
-    case GameState::Playing:
+    }
+    case GameState::Playing: {
         drawHUD(world);
+        int h = GetScreenHeight();
+        int delivered = (int)std::lround(world.stability / kStabilityPerGift);
+        int needed = (int)std::lround(1.f / kStabilityPerGift);
+        const char* goal = world.carryingGift
+            ? "Livre le cadeau dans une cheminee (fleche rouge)"
+            : "Ramasse un cadeau (fleche jaune)";
+        DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
+        drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
+        drawCentered(TextFormat("Cadeaux livres : %d / %d", delivered, needed), h - 30, 20, RAYWHITE);
+        if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
+        if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
         break;
+    }
     case GameState::Boss:
         bossDraw(world);
         drawHUD(world);

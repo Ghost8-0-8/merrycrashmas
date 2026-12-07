@@ -18,13 +18,21 @@ Entity box(Kind kind, Vec3 pos, Vec3 size)
     return e;
 }
 
+// Cheminee = corps solide (collision) + zone de livraison de meme taille (dessinee)
+void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size)
+{
+    Entity body = box(Kind::Wall, pos, size);
+    body.visible = false;            // dessinee via la zone Chimney
+    E.push_back(body);
+    E.push_back(box(Kind::Chimney, pos, size));
+}
+
 Entity gift(float x, float y, float z) { return box(Kind::Gift, { x, y + 0.25f, z }, { 0.5f, 0.5f, 0.5f }); }
 
-// Positions de depart des cadeaux (sol), y = dessus du support
-const Vec3 kGiftSpawns[] = {
-    { -10.f, 0.f, 6.f }, { -11.f, 0.f, 7.f }, { -9.f, 0.f, 7.5f },   // pile pres de l'entree
-    {  12.f, 0.f, -7.f }, { 13.f, 0.f, -5.f }, { 11.f, 0.f, -8.5f }, // reserve fermee : il faut traverser les murs
-};
+// Pile de cadeaux pres du depart (un nouveau cadeau y reapparait a chaque livraison)
+const Vec3 kPileSpawns[] = { { -10.f, 0.f, 6.f }, { -11.f, 0.f, 7.f }, { -9.f, 0.f, 7.5f } };
+// Reserve fermee : il faut traverser les murs (glitch clipping)
+const Vec3 kVaultSpawns[] = { { 12.f, 0.f, -7.f }, { 13.f, 0.f, -5.f }, { 11.f, 0.f, -8.5f } };
 
 Color colorOf(Kind k)
 {
@@ -32,7 +40,7 @@ Color colorOf(Kind k)
     case Kind::Floor:    return { 90, 60, 40, 255 };
     case Kind::Wall:     return { 150, 120, 90, 255 };
     case Kind::Gift:     return { 40, 200, 90, 255 };
-    case Kind::Chimney:  return { 200, 50, 40, 160 };
+    case Kind::Chimney:  return { 170, 60, 45, 255 };
     case Kind::Reindeer: return { 140, 90, 50, 255 };
     }
     return MAGENTA;
@@ -58,18 +66,23 @@ void buildWorkshop(World& w)
     E.push_back(box(Kind::Wall, { 9.5f, kHeight / 2, -6.5f }, { 0.5f, kHeight, 7.f }));
     E.push_back(box(Kind::Wall, { 12.25f, kHeight / 2, -3.25f }, { 5.5f, kHeight, 0.5f }));
 
-    // Etablis et etageres (plateformes)
+    // Etabli et caisses (obstacles)
     E.push_back(box(Kind::Wall, { -4.f, 0.5f, 0.f }, { 4.f, 1.f, 2.f }));      // etabli
     E.push_back(box(Kind::Wall, { 0.f, 1.5f, -6.f }, { 3.f, 3.f, 2.f }));      // pile de caisses
-    E.push_back(box(Kind::Wall, { 4.f, 3.f, 4.f }, { 2.f, 0.4f, 6.f }));       // etagere haute
-    E.push_back(box(Kind::Wall, { -8.f, 2.f, -6.f }, { 3.f, 0.4f, 3.f }));     // mezzanine basse
 
-    // Cheminees (zones de livraison)
-    E.push_back(box(Kind::Chimney, { -14.f, 1.f, -9.f }, { 1.5f, 2.f, 1.5f }));          // au sol, facile
-    E.push_back(box(Kind::Chimney, { 4.f, 4.2f, 6.f }, { 1.5f, 2.f, 1.5f }));            // sur l'etagere haute
-    E.push_back(box(Kind::Chimney, { 0.f, kHeight - 1.f, 8.f }, { 2.f, 2.f, 2.f }));     // au plafond : gravite inversee
+    // Escalier de caisses colle a l'etagere (marches de 1 m max, sans trou)
+    E.push_back(box(Kind::Wall, { -0.75f, 0.5f, 4.f }, { 1.5f, 1.0f, 2.f }));
+    E.push_back(box(Kind::Wall, {  0.75f, 0.9f, 4.f }, { 1.5f, 1.8f, 2.f }));
+    E.push_back(box(Kind::Wall, {  2.25f, 1.3f, 4.f }, { 1.5f, 2.6f, 2.f }));
+    E.push_back(box(Kind::Wall, {  4.f, 3.f, 4.f }, { 2.f, 0.4f, 6.f }));      // etagere haute (dessus a 3,2 m)
 
-    for (const Vec3& s : kGiftSpawns) E.push_back(gift(s.x, s.y, s.z));
+    // Cheminees (livraison)
+    chimney(E, { -14.f, 1.f, -9.f }, { 1.5f, 2.f, 1.5f });          // au sol : facile
+    chimney(E, { 4.f, 4.2f, 6.f }, { 1.5f, 2.f, 1.5f });            // sur l'etagere : par l'escalier
+    chimney(E, { 0.f, kHeight - 1.f, 8.f }, { 2.f, 2.f, 2.f });     // au plafond : gravite inversee
+
+    for (const Vec3& s : kPileSpawns) E.push_back(gift(s.x, s.y, s.z));
+    for (const Vec3& s : kVaultSpawns) E.push_back(gift(s.x, s.y, s.z));
 
     w.player = Entity{};
     w.player.kind = Kind::Reindeer;   // sans importance pour le lutin
@@ -78,12 +91,11 @@ void buildWorkshop(World& w)
     w.carryingGift = false;
 }
 
-void respawnGiftsIfNone(World& w)
+void spawnGiftAtPile(World& w)
 {
-    if (w.carryingGift) return;
-    for (const Entity& e : w.entities)
-        if (e.kind == Kind::Gift) return;
-    for (const Vec3& s : kGiftSpawns) w.entities.push_back(gift(s.x, s.y, s.z));
+    const Vec3& s = kPileSpawns[GetRandomValue(0, 2)];
+    // Leger decalage pour ne pas empiler deux cadeaux exactement au meme endroit
+    w.entities.push_back(gift(s.x + GetRandomValue(-5, 5) / 10.f, s.y, s.z + GetRandomValue(-5, 5) / 10.f));
 }
 
 void drawLevel(const World& w)
@@ -98,8 +110,11 @@ void drawLevel(const World& w)
             continue;
         }
         if (e.kind == Kind::Chimney) {
+            // Brique + ouverture noire du cote de la piece
             DrawCube(p, e.size.x, e.size.y, e.size.z, c);
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ORANGE);
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 90, 30, 20, 255 });
+            float side = e.pos.y > kHeight / 2 ? -1.f : 1.f;
+            DrawCube({ p.x, p.y + side * (e.size.y / 2), p.z }, e.size.x * 0.6f, 0.05f, e.size.z * 0.6f, BLACK);
             continue;
         }
         DrawCube(p, e.size.x, e.size.y, e.size.z, c);
