@@ -625,8 +625,9 @@ void Game::updateCamera(float dt, Vec3 p)
     camera.position.x += (wanted.x - camera.position.x) * k;
     camera.position.y += (wanted.y - camera.position.y) * k;
     camera.position.z += (wanted.z - camera.position.z) * k;
-    // Le retard du lissage ne doit pas faire passer la camera dans l'arete d'un pilier
-    if (targetFree && insideSolid(world, camera.position, 0.5f * margin)) camera.position = wanted;
+    // Le retard du lissage ne doit pas faire passer la camera dans l'arete d'un pilier, ni laisser un mur
+    // entre elle et le lutin (sortie d'un conduit : sinon travelling a travers la cloison)
+    if (targetFree) camera.position = unoccluded(world, target, camera.position, 0.5f * margin);
     camera.target = target;
     // Roulis : le haut de la camera tourne autour de l'axe de visee (jamais nul)
     float sr = std::sin(camRoll);
