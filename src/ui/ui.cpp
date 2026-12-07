@@ -2,6 +2,7 @@
 #include "raylib.h"
 #include "core/settings.hpp"
 #include <cmath>
+#include <vector>
 
 namespace {
 // --- Musique ---
@@ -81,6 +82,93 @@ void duck(float seconds, float level = kMusicDuck)
     if (seconds > duckTime) duckTime = seconds;
 }
 
+// Sons du contrat (playSfx) : nullptr = pas encore de fichier, l'appel ne fait rien
+const char* const kSfxPaths[SFX_COUNT] = {
+    nullptr,                          // SFX_JUMP
+    "assets/sfx/collectgift.ogg",     // SFX_PICKUP : le lutin ramasse un cadeau
+    "assets/sfx/sendgift.ogg",        // SFX_DELIVER : le cadeau part dans la cheminee
+    nullptr,                          // SFX_GLITCH (les glitchs jouent leur propre son)
+    nullptr,                          // SFX_CRASH
+    nullptr,                          // SFX_WIN
+};
+// Baisse la musique pendant ces sons (les tres courts ne la font pas pomper)
+const bool kSfxDuck[SFX_COUNT] = { false, false, true, false, false, false };
+Sound sfx[SFX_COUNT]{};
+bool sfxOk[SFX_COUNT]{};
+float sfxSeconds[SFX_COUNT]{};
+// Survol de menu : copie du son de ramassage (son propre pitch, ne coupe pas le clic)
+constexpr float kHoverPitch = 1.5f;
+constexpr float kHoverVolume = 0.35f;
+Sound hoverSound{};
+bool hoverOk = false;
+
+// --- Pas du lutin ---
+// footstep.ogg est une suite de pas (~0,55 s d'ecart) tres faible (-52 dB) : on la decoupe en pas
+// separes a chaque attaque, et chaque pas est normalise. Le lutin joue un pas par appui de pied.
+const char* const kFootstepPath = "assets/sfx/footstep.ogg";
+constexpr int kMaxSteps = 16;
+constexpr float kStepWindow = 0.01f;     // s : fenetre d'analyse
+constexpr float kStepOnset = 0.25f;      // attaque = energie au-dessus de 25 % du plus fort
+constexpr float kStepMinGap = 0.2f;      // s minimum entre deux attaques
+constexpr float kStepMaxLength = 0.35f;  // s gardees par pas
+constexpr float kStepPeak = kSfxPeak;    // pic vise par pas (-1 dB)
+constexpr float kStepDrive = 2.f;        // compression douce : un pas est bref, il paraissait trop faible
+constexpr float kStepVolume = 1.f;
+constexpr float kStepPitchJitter = 0.08f;
+Sound steps[kMaxSteps]{};
+int stepCount = 0;
+int lastStep = -1;
+
+// Decoupe une suite de pas en sons separes, un par attaque
+void loadFootsteps(const char* path)
+{
+    Wave wave = LoadWave(path);
+    if (!IsWaveValid(wave)) { TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de bruit de pas", path); return; }
+    WaveFormat(&wave, wave.sampleRate, 32, wave.channels);
+    const float* d = (const float*)wave.data;
+    const unsigned int win = (unsigned int)(kStepWindow * wave.sampleRate), ch = wave.channels;
+    const unsigned int windows = wave.frameCount / win;
+    std::vector<float> energy(windows, 0.f);
+    float maxE = 0.f;
+    for (unsigned int w = 0; w < windows; ++w) {
+        float e = 0.f;
+        for (unsigned int f = w * win; f < (w + 1) * win; ++f)
+            for (unsigned int c = 0; c < ch; ++c) e += d[f * ch + c] * d[f * ch + c];
+        energy[w] = e;
+        if (e > maxE) maxE = e;
+    }
+    // Attaques : l'energie franchit le seuil, au moins kStepMinGap apres la precedente
+    std::vector<unsigned int> onsets;
+    const unsigned int gap = (unsigned int)(kStepMinGap / kStepWindow);
+    for (unsigned int w = 1; w < windows && onsets.size() < kMaxSteps; ++w)
+        if (energy[w] >= maxE * kStepOnset && energy[w - 1] < maxE * kStepOnset
+            && (onsets.empty() || w - onsets.back() >= gap))
+            onsets.push_back(w);
+    for (unsigned int i = 0; i < onsets.size(); ++i) {
+        unsigned int first = onsets[i] > 0 ? (onsets[i] - 1) * win : 0;   // 10 ms avant l'attaque
+        unsigned int last = first + (unsigned int)(kStepMaxLength * wave.sampleRate);
+        if (i + 1 < onsets.size() && last > (onsets[i + 1] - 1) * win) last = (onsets[i + 1] - 1) * win;
+        if (last > wave.frameCount) last = wave.frameCount;
+        if (last <= first) continue;
+        Wave step = WaveCopy(wave);
+        WaveCrop(&step, first, last);
+        float* s = (float*)step.data;
+        unsigned int n = step.frameCount * ch;
+        float peak = 0.f;
+        for (unsigned int k = 0; k < n; ++k) peak = s[k] > peak ? s[k] : (-s[k] > peak ? -s[k] : peak);
+        float gain = peak > 0.f ? kStepPeak / peak : 1.f;
+        for (unsigned int k = 0; k < n; ++k) s[k] = std::tanh(s[k] * gain * kStepDrive);
+        // Petit fondu de sortie : pas de clic en fin de decoupe
+        unsigned int fade = step.frameCount / 5;
+        for (unsigned int f = step.frameCount - fade; f < step.frameCount; ++f)
+            for (unsigned int c = 0; c < ch; ++c) s[f * ch + c] *= (float)(step.frameCount - f) / fade;
+        steps[stepCount++] = LoadSoundFromWave(step);
+        UnloadWave(step);
+    }
+    UnloadWave(wave);
+    TraceLog(LOG_INFO, "SFX: %s decoupe en %d pas", path, stepCount);
+}
+
 const char* const kLevelUpPath = "assets/sfx/robot/bugadded.ogg";
 float levelUpSeconds = 0.f;
 Sound levelUp{};
@@ -120,6 +208,20 @@ bool loadAssets()
         }
         for (int v = 1; v < kGlitchVoices; ++v) glitchSfx[i][v] = LoadSoundAlias(glitchSfx[i][0]);
     }
+    for (int i = 0; i < SFX_COUNT; ++i) {
+        if (!kSfxPaths[i]) continue;
+        sfx[i] = loadNormalized(kSfxPaths[i], sfxSeconds[i]);
+        sfxOk[i] = IsSoundValid(sfx[i]);
+        if (!sfxOk[i]) {
+            TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de son", kSfxPaths[i]);
+            ok = false;
+        }
+    }
+    if (sfxOk[SFX_PICKUP]) {
+        hoverSound = LoadSoundAlias(sfx[SFX_PICKUP]);
+        hoverOk = true;
+    }
+    loadFootsteps(kFootstepPath);
     levelUp = loadNormalized(kLevelUpPath, levelUpSeconds, kVoiceDrive);
     levelUpOk = IsSoundValid(levelUp);
     if (!levelUpOk) {
@@ -137,6 +239,14 @@ void unloadAssets()
     }
     if (levelUpOk) UnloadSound(levelUp);
     levelUpOk = false;
+    for (int i = 0; i < stepCount; ++i) UnloadSound(steps[i]);
+    stepCount = 0;
+    if (hoverOk) UnloadSoundAlias(hoverSound);   // avant le son d'origine
+    hoverOk = false;
+    for (int i = 0; i < SFX_COUNT; ++i) {
+        if (sfxOk[i]) UnloadSound(sfx[i]);
+        sfxOk[i] = false;
+    }
     for (int i = 0; i < GLITCH_SFX_COUNT; ++i) {
         if (!glitchSfxOk[i]) continue;
         for (int v = 1; v < kGlitchVoices; ++v) UnloadSoundAlias(glitchSfx[i][v]);
@@ -180,7 +290,40 @@ void drawHUD(const World& w)
     DrawText(TextFormat("Stabilite : %.0f%%", w.stability * 100.f), 10, 34, 20, RAYWHITE);
 }
 
-void playSfx(int) {}
+void playSfx(int id)
+{
+    if (id < 0 || id >= SFX_COUNT || !sfxOk[id]) return;
+    SetSoundVolume(sfx[id], settings().sfxVolume);
+    PlaySound(sfx[id]);
+    if (kSfxDuck[id]) duck(sfxSeconds[id]);
+    TraceLog(LOG_INFO, "SFX: %s", kSfxPaths[id]);
+}
+
+void playMenuClick()
+{
+    if (!sfxOk[SFX_PICKUP]) return;
+    SetSoundVolume(sfx[SFX_PICKUP], settings().sfxVolume);
+    PlaySound(sfx[SFX_PICKUP]);
+}
+
+void playFootstep(float volume)
+{
+    if (stepCount == 0) return;
+    int i = GetRandomValue(0, stepCount - 1);
+    if (stepCount > 1 && i == lastStep) i = (i + 1) % stepCount;   // jamais deux fois le meme pas
+    lastStep = i;
+    SetSoundPitch(steps[i], 1.f + GetRandomValue(-100, 100) / 100.f * kStepPitchJitter);
+    SetSoundVolume(steps[i], settings().sfxVolume * kStepVolume * volume);
+    PlaySound(steps[i]);
+}
+
+void playMenuHover()
+{
+    if (!hoverOk) return;
+    SetSoundPitch(hoverSound, kHoverPitch);
+    SetSoundVolume(hoverSound, settings().sfxVolume * kHoverVolume);
+    PlaySound(hoverSound);
+}
 
 void playGlitchSfx(int sound, float pitch)
 {

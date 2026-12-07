@@ -956,8 +956,12 @@ void Game::update(float dt)
         if (state != GameState::Paused && background) orbitCamera(dt);
         if (state != GameState::Paused) particles().update(dt, 1.f, false);   // neige, confettis de fin de niveau
         int id = menu.update();
+        if (menu.hovered()) playMenuHover();
         if (menu.changed()) applySettings();
-        if (id != Menu::kNone) handleMenu(id);
+        if (id != Menu::kNone) {
+            playMenuClick();   // bouton active (ou retour) ; pas les curseurs, qui sonneraient a chaque cran
+            handleMenu(id);
+        }
         return;
     }
     }

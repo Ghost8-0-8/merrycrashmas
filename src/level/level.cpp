@@ -1251,7 +1251,7 @@ void drawWindows(float t)
             float x = x0 + (x1 - x0) * std::fmod(hash01(seed * 5 + 1) + 0.03f * std::sin(t * 1.5f + i), 1.f);
             float y = y1 - (y1 - y0) * p;
             float sz = 0.03f + 0.025f * hash01(seed * 7 + 2);
-            DrawCube(at(x, y, -0.02f), sz, sz, sz, { 235, 240, 255, 230 });
+            DrawSphereEx(at(x, y, -0.02f), sz / 2, 4, 6, { 235, 240, 255, 230 });   // flocon rond
         }
         drawSpriteQuad(windowSheet, 0, 0, win.feet, kWindowHeight, r);
     }
