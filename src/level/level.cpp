@@ -1590,7 +1590,7 @@ Texture2D makeScreen()
     const Color pale = { 200, 222, 255, 255 };
     ImageDrawText(&img, ":(", 80, 40, 200, RAYWHITE);
     ImageDrawText(&img, "Le serveur du Pere Noel a rencontre un probleme", 80, 290, 30, RAYWHITE);
-    ImageDrawText(&img, "et doit redemarrer. Il ne s'en remettra pas.", 80, 330, 30, RAYWHITE);
+    ImageDrawText(&img, "et doit redemarrer. Fais-le planter pour de bon.", 80, 330, 30, RAYWHITE);
     ImageDrawText(&img, "Collecte des cadeaux : 99 %", 80, 390, 30, RAYWHITE);
     for (int i = 0; i < 13; ++i)   // faux QR code
         for (int j = 0; j < 13; ++j)
@@ -1606,8 +1606,9 @@ Texture2D makeScreen()
     return tex;
 }
 
-// Cadre sombre, image sur la face tournee vers -x (mur est), qui gresille un peu
-void drawScreen(const Entity& e, float t)
+// Cadre sombre, image sur la face tournee vers -x (mur est), qui gresille un peu ;
+// unstable (tout est livre, phase 2) : l'image pulse lentement, le serveur vacille
+void drawScreen(const Entity& e, float t, bool unstable)
 {
     DrawCube({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kScreenFrame);
     const float m = 0.15f, x = e.pos.x - e.size.x / 2 - 0.01f;
@@ -1616,9 +1617,11 @@ void drawScreen(const Entity& e, float t)
     // Vu depuis la piece (on regarde vers +x), la droite de l'image est vers +z
     const Vector3 q[4] = { { x, y0, z0 }, { x, y0, z1 }, { x, y1, z1 }, { x, y1, z0 } };
     const Vector2 uv[4] = { { 0.f, 1.f }, { 1.f, 1.f }, { 1.f, 0.f }, { 0.f, 0.f } };
-    unsigned char k = (unsigned char)(232 + 23 * hash01((int)(t * 12.f)));
+    // Normal : leger gresillement ; phase 2 : pulsation lente (1,5 Hz) vers le violet, pas un flash
+    float b = unstable ? 0.6f + 0.4f * (0.5f + 0.5f * std::sin(t * 2.f * PI * 1.5f)) : 0.91f + 0.09f * hash01((int)(t * 12.f));
+    unsigned char k = (unsigned char)(255 * b);
     rlDisableBackfaceCulling();
-    texQuad(screenTex.id, q, uv, { k, k, k, 255 });
+    texQuad(screenTex.id, q, uv, { unstable ? (unsigned char)255 : k, k, k, 255 });
     rlSetTexture(0);
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
@@ -1782,6 +1785,8 @@ void drawLevel(const World& w, const Camera3D& camera)
 {
     std::vector<Vector3> usedChimneys;
     std::vector<const Entity*> glass;
+    const int chimneys = chimneyCount(w);
+    const bool allDelivered = chimneys > 0 && chimneysDelivered(w) == chimneys;   // finale : phase 2
     for (const Entity& e : w.entities) {
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
@@ -1813,7 +1818,7 @@ void drawLevel(const World& w, const Camera3D& camera)
             continue;
         }
         if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
-        if (e.model == kScreenModel) { drawScreen(e, (float)GetTime()); continue; }   // finale
+        if (e.model == kScreenModel) { drawScreen(e, (float)GetTime(), allDelivered); continue; }   // finale
         if (e.model == kGlassModel) { glass.push_back(&e); continue; }               // dessinees a la fin
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         if (e.kind == Kind::Hazard) {

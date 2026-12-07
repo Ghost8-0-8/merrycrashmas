@@ -1354,8 +1354,8 @@ void Game::drawLevelCompleteText(int y)
     if (finale) {
         DrawText("SERVEUR HORS SERVICE", x1, ry, 24, GOLD);
         ry += 38;
-        ry += 8 + drawWrapped("Tu as provoque le pire bug possible : le serveur ne redemarrera pas.", x1, ry, colW, 26, RAYWHITE);
-        drawWrapped("Sans lui, plus de bugs : la tournee du Pere Noel peut partir.", x1, ry, colW, 22, SKYBLUE);
+        ry += 8 + drawWrapped("Tu as provoque le pire bug possible : le serveur a plante pour de bon.", x1, ry, colW, 26, RAYWHITE);
+        drawWrapped("Il redemarre enfin, sans ses bugs. La tournee du Pere Noel peut partir.", x1, ry, colW, 22, SKYBLUE);
         return;
     }
     if (level + 1 >= levelCount() || levelInfo(level + 1).finale) {
