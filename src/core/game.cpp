@@ -607,23 +607,52 @@ void Game::playerFx(const PlayerEvents& ev)
     float up = world.gravity >= 0 ? 1.f : -1.f;
     float scale = p.size.y / 1.2f;
     Vector3 feet = { p.pos.x, p.pos.y - up * p.size.y / 2, p.pos.z };
+    // Poussiere posee sur le sol (les cubes ne s'enfoncent pas dedans)
+    Vector3 ground = { feet.x, feet.y + up * 0.07f * scale, feet.z };
     Burst dust;
     dust.color = { 210, 205, 220, 200 }; dust.color2 = { 160, 150, 170, 160 };
     dust.dir = { 0.f, up, 0.f }; dust.gravity = -1.5f; dust.drag = 4.f; dust.jitter = 0.2f * scale;
     dust.size = 0.12f * scale;
+    // Anneau de poussiere a plat qui part du bord des pieds : n bouffees d'une particule reparties en cercle
+    auto dustRing = [&](int n, float speed, float drag, float life) {
+        Burst ring;
+        ring.count = 1; ring.color = { 235, 225, 210, 170 }; ring.color2 = { 190, 180, 170, 150 };
+        ring.spread = 0.15f; ring.speed = speed; ring.drag = drag; ring.gravity = -0.8f; ring.life = life;
+        ring.size = 0.13f * scale;
+        float r0 = p.size.x * 0.4f;
+        for (int i = 0; i < n; ++i) {
+            float a = (i + GetRandomValue(-40, 40) / 100.f) * 2.f * PI / n;
+            ring.dir = { std::cos(a), 0.15f * up, std::sin(a) };
+            particles().burst({ ground.x + std::cos(a) * r0, ground.y, ground.z + std::sin(a) * r0 }, ring);
+        }
+    };
     if (ev.jumped) {
-        dust.count = 8; dust.speed = 2.5f * scale; dust.spread = 0.8f; dust.life = 0.4f;
-        particles().burst(feet, dust);
+        dustRing(6, 2.f * scale, 5.f, 0.35f);
+        dust.count = 2; dust.speed = 1.5f * scale; dust.spread = 0.3f; dust.life = 0.4f; dust.jitter = 0.1f * scale;
+        particles().burst(ground, dust);
     }
     if (ev.landed) {
         float k = std::min(1.f, ev.impact / 20.f);
-        dust.count = 6 + (int)(18 * k); dust.speed = (2.f + 5.f * k) * scale; dust.spread = 1.f; dust.life = 0.5f;
-        particles().burst(feet, dust);
+        dustRing(8 + (int)(8 * k), (2.5f + 4.f * k) * scale, 5.f, 0.45f);
         if (ev.impact > 9.f) addShake(std::min(0.5f, (ev.impact - 9.f) / 30.f));
     }
     if (ev.footstep) {
-        dust.count = 2; dust.speed = 1.2f * scale; dust.spread = 1.f; dust.life = 0.35f;
-        particles().burst(feet, dust);
+        dust.count = 2; dust.speed = 1.2f * scale; dust.spread = 0.6f; dust.life = 0.35f;
+        particles().burst(ground, dust);
+    }
+    if (ev.skid) {   // demi-tour en pleine course : gerbe de poussiere dans le sens de la glissade
+        Burst skid = dust;
+        skid.count = 6; skid.dir = { ev.skidDir.x, 0.4f * up, ev.skidDir.z }; skid.spread = 0.4f;
+        skid.speed = 3.f * scale; skid.life = 0.4f; skid.jitter = 0.1f * scale;
+        particles().burst(ground, skid);
+    }
+    if (ev.bonk) {   // tete cognee : etincelles qui retombent du plafond
+        Burst sparks;
+        sparks.count = 6; sparks.color = { 255, 230, 90, 255 }; sparks.color2 = WHITE; sparks.glow = true;
+        sparks.dir = { 0.f, -up, 0.f }; sparks.spread = 0.9f; sparks.speed = 3.f * scale; sparks.life = 0.35f;
+        sparks.size = 0.08f * scale; sparks.gravity = 6.f; sparks.drag = 3.f;
+        particles().burst({ feet.x, feet.y + up * p.size.y, feet.z }, sparks);
+        addShake(0.06f);
     }
     if (ev.picked) {
         Burst fx;
