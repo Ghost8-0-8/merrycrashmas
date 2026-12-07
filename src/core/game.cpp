@@ -612,15 +612,23 @@ void Game::updateCamera(float dt, Vec3 p)
     float sr = std::sin(camRoll);
     camera.up = { -std::cos(camYaw) * sr, camUp, std::sin(camYaw) * sr };
 
-    // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2
+    // Plongeon a l'atterrissage : ressort amorti (applique a la camera de rendu, dans draw)
+    camDipVel += (-120.f * camDip - 14.f * camDipVel) * dt;
+    camDip += camDipVel * dt;
+    if (snap) camDip = camDipVel = 0.f;
+
+    // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2. L'image tremble surtout en rotation
+    // (la cible bouge, la camera tres peu) : collee a un mur, elle ne passe pas au travers
     shake = std::max(0.f, shake - kShakeDecay * dt);
     if (shake > 0.f) {
         float t = (float)GetTime() * 25.f, a = shake * shake * kShakeAmplitude * settings().shakeIntensity;
+        a *= std::min(1.f, camDist / 3.f);   // camera proche : meme rotation, pas plus
         Vector3 off = { a * (std::sin(t) + 0.5f * std::sin(t * 2.3f + 1.f)) / 1.5f,
                         a * (std::sin(t * 1.3f + 2.f) + 0.5f * std::sin(t * 3.1f)) / 1.5f,
                         a * (std::sin(t * 0.9f + 4.f) + 0.5f * std::sin(t * 2.7f + 3.f)) / 1.5f };
-        camera.position = { camera.position.x + off.x, camera.position.y + off.y, camera.position.z + off.z };
-        camera.target = { camera.target.x + off.x * 0.5f, camera.target.y + off.y * 0.5f, camera.target.z + off.z * 0.5f };
+        camera.position = { camera.position.x + off.x * 0.15f, camera.position.y + off.y * 0.15f,
+                            camera.position.z + off.z * 0.15f };
+        camera.target = { camera.target.x + off.x * 0.65f, camera.target.y + off.y * 0.65f, camera.target.z + off.z * 0.65f };
     }
 }
 
@@ -691,6 +699,7 @@ void Game::playerFx(const PlayerEvents& ev)
         dust.count = 6 + (int)(18 * k); dust.speed = (2.f + 5.f * k) * scale; dust.spread = 1.f; dust.life = 0.5f;
         particles().burst(feet, dust);
         if (ev.impact > 9.f) addShake(std::min(0.5f, (ev.impact - 9.f) / 30.f));
+        if (ev.impact > 5.f) camDipVel -= up * std::min(3.f, ev.impact * 0.2f) * settings().shakeIntensity;   // plongeon
     }
     if (ev.footstep) {
         dust.count = 2; dust.speed = 1.2f * scale; dust.spread = 1.f; dust.life = 0.35f;
@@ -1590,6 +1599,8 @@ void Game::draw()
     // Camera de rendu : champ de vision elargi (gravite qui s'inverse). La secousse est deja dans camera.
     Camera3D cam = camera;
     cam.fovy = camera.fovy + fxFov;
+    cam.position.y += camDip;          // plongeon a l'atterrissage
+    cam.target.y += camDip * 0.7f;
 
     // Parasites a l'ecran (desactivables : photosensibilite)
     float g = settings().screenFlashes && !transition ? glitchAmount() : 0.f;   // pas de rendu dans une texture imbrique
