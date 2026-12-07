@@ -3,6 +3,7 @@
 #include "level/level.hpp"
 #include "utils/spritesheet.hpp"
 #include "raylib.h"
+#include "rlgl.h"
 #include <algorithm>
 #include <cmath>
 
@@ -30,6 +31,15 @@ constexpr float kMaxUnstick = 1.2f;    // m, sortie directe par une face ; au-de
 constexpr float kShadowRadius = 0.45f;     // m, au contact du sol
 constexpr float kShadowMaxDist = 12.f;     // m, au-dela plus d'ombre
 constexpr float kShadowTolerance = 0.05f;  // m, surface a peine au-dessus des pieds acceptee
+constexpr float kStepInterval = 0.22f;// s entre deux nuages de poussiere en courant
+constexpr float kTurnSpeed = 20.f;     // rotation du lutin (1/s)
+constexpr float kCorner = 0.22f;       // m : la tete qui accroche un bord de moins que ca glisse a cote
+constexpr float kGiftSpring = 140.f;   // cadeau porte : raideur et amortissement du balancement
+constexpr float kGiftDamping = 9.f;
+constexpr float kGiftLag = 0.035f;     // s de retard du cadeau sur le lutin
+constexpr float kAppearTime = 0.45f;   // s pour se materialiser
+constexpr float kResizeSpeed = 14.f;   // 1/s, la taille affichee suit la vraie taille
+constexpr float kDirMargin = 0.25f;    // marge avant de changer de planche de direction
 
 // --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
 constexpr int kSheetCols = 8, kSheetRows = 4;
@@ -54,6 +64,12 @@ bool moving = false;
 int carriedGift = 0;       // modele (Entity::model) du cadeau porte
 float facing = 0.f;        // direction du lutin (radians, 0 = +z)
 float animTime = 0.f;      // temps passe dans l'animation courante
+float stepTimer = 0.f;     // poussiere des pas
+float squash = 0.f, squashVel = 0.f;   // > 0 etire, < 0 ecrase (ressort)
+float shownHeight = 0.f;   // taille affichee : suit la vraie taille en douceur (SCALE_NOT_FOUND)
+Vector3 giftSway{}, giftSwayVel{};   // decalage du cadeau porte (inertie)
+float appear = 1.f;        // 0 -> 1 : le lutin se materialise (debut de niveau, reapparition)
+int shownDirIndex = 0;     // planche affichee (voir drawPlayer)
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -94,13 +110,38 @@ bool stepUp(World& w)
         if (r <= 0.f || r > kStep * p.size.y / kBaseHeight) return false;
         rise = std::fmax(rise, r);
     }
+    if (rise <= 0.f) return false;   // rien a franchir : deplacement normal
     p.pos.y += up * (rise + kEps);
     for (const Entity& e : w.entities)
         if (blocks(w, e) && overlaps(p, e)) { p.pos.y -= up * (rise + kEps); return false; }
     return true;
 }
 
+bool free(const World& w)
+{
+    for (const Entity& e : w.entities)
+        if (blocks(w, e) && overlaps(w.player, e)) return false;
+    return true;
+}
+
+// Saut : la tete accroche a peine le bord d'un obstacle -> on glisse a cote au lieu de se cogner
+bool cornerNudge(World& w, const Entity& e)
+{
+    Entity& p = w.player;
+    float limit = kCorner * p.size.y / kBaseHeight;
+    float ox = (p.size.x + e.size.x) / 2 - std::fabs(p.pos.x - e.pos.x);
+    float oz = (p.size.z + e.size.z) / 2 - std::fabs(p.pos.z - e.pos.z);
+    Vec3 start = p.pos;
+    if (ox <= limit && ox <= oz) p.pos.x += (p.pos.x < e.pos.x ? -1.f : 1.f) * (ox + kEps);
+    else if (oz <= limit) p.pos.z += (p.pos.z < e.pos.z ? -1.f : 1.f) * (oz + kEps);
+    else return false;
+    if (free(w)) return true;
+    p.pos = start;
+    return false;
+}
+
 // Deplace sur un axe puis repousse hors des solides. axis : 0 = x, 1 = y, 2 = z
+// canStep : monte sur une marche basse (au sol), ou se hisse sur un rebord rate de peu (en l'air)
 void moveAxis(World& w, int axis, float delta, bool canStep = false)
 {
     Entity& p = w.player;
@@ -108,6 +149,10 @@ void moveAxis(World& w, int axis, float delta, bool canStep = false)
     float* pp = axis == 0 ? &p.pos.x : axis == 1 ? &p.pos.y : &p.pos.z;
     *pp += delta;
     if (canStep && stepUp(w)) return;
+    if (axis == 1 && delta * (w.gravity >= 0 ? 1.f : -1.f) > 0.f) {
+        for (const Entity& e : w.entities)
+            if (blocks(w, e) && overlaps(p, e) && cornerNudge(w, e)) return;
+    }
     for (const Entity& e : w.entities) {
         if (!blocks(w, e) || !overlaps(p, e)) continue;
         // Deja dedans avant ce pas (pousse ou teleporte) : on le laisse en sortir en marchant
@@ -153,11 +198,13 @@ int chimneyInReach(const World& w)
     return -1;
 }
 
-void interact(World& w)
+void interact(World& w, PlayerEvents& ev)
 {
     if (!w.carryingGift) {
         int i = giftInReach(w);
         if (i < 0) return;
+        ev.picked = true;
+        ev.giftPos = w.entities[i].pos;
         carriedGift = w.entities[i].model;
         w.entities.erase(w.entities.begin() + i);
         w.carryingGift = true;
@@ -167,6 +214,8 @@ void interact(World& w)
     int c = chimneyInReach(w);
     if (c >= 0) {
         w.entities[c].used = true;   // une seule livraison par cheminee
+        ev.delivered = true;
+        ev.chimneyPos = w.entities[c].pos;
         w.carryingGift = false;
         playSfx(SFX_DELIVER);
         spawnGiftAtPile(w);
@@ -274,23 +323,38 @@ void resetPlayerMotion()
     grounded = false;
     airTime = kCoyoteTime;   // pas de saut "coyote" en plein air apres une teleportation
     jumping = false;
-    jumpBuffer = 0.f;
+    jumpBuffer = stepTimer = 0.f;
+    squash = squashVel = 0.f;
+    appear = 0.f;
+    giftSway = giftSwayVel = {};
 }
 
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
 bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
 
-void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
-{
-    Entity& p = w.player;
 
-    // Entrees : ZQSD sur AZERTY = WASD (touches physiques), ou fleches
-    float fwd = 0, side = 0;
-    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) fwd += 1;
-    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) fwd -= 1;
-    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) side += 1;
-    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) side -= 1;
-    if (mirrored) side = -side;
+PlayerInput readPlayerInput(float camYaw, bool mirrored)
+{
+    // ZQSD sur AZERTY = WASD (touches physiques), ou fleches
+    PlayerInput in;
+    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) in.fwd += 1;
+    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) in.fwd -= 1;
+    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) in.side += 1;
+    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) in.side -= 1;
+    if (mirrored) in.side = -in.side;
+    in.jumpPressed = IsKeyPressed(KEY_SPACE);
+    in.jumpDown = IsKeyDown(KEY_SPACE);
+    in.interact = IsKeyPressed(KEY_E);
+    in.camYaw = camYaw;
+    in.mirrored = mirrored;
+    return in;
+}
+
+PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
+{
+    PlayerEvents ev;
+    Entity& p = w.player;
+    const float fwd = in.fwd, side = in.side, camYaw = in.camYaw;
 
     Vec3 forward = { std::sin(camYaw), 0, std::cos(camYaw) };
     Vec3 right = { -std::cos(camYaw), 0, std::sin(camYaw) };
@@ -299,15 +363,19 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     float len = std::sqrt(mx * mx + mz * mz);
     if (len > 0) {
         mx /= len; mz /= len;
-        facing = std::atan2(mx, mz);
+        // Le lutin se tourne vite mais pas instantanement (par le plus court chemin)
+        float d = std::remainder(std::atan2(mx, mz) - facing, 2.f * PI);
+        facing += d * (1.f - std::exp(-kTurnSpeed * dt));
     }
+    // Vitesse et saut proportionnels a la taille du lutin (miniature : petits pas, petits sauts)
+    float scale = p.size.y / kBaseHeight;
     bool wasMoving = moving;
     moving = len > 0;
     if (moving != wasMoving) animTime = 0.f;
-    animTime += dt;
-    // Vitesse et saut proportionnels a la taille du lutin (miniature : petits pas, petits sauts)
-    float scale = p.size.y / kBaseHeight;
+    // Course : l'animation suit la vitesse reelle (pas de patinage au demarrage)
     float speed = kSpeed * std::sqrt(scale);
+    float speedRatio = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z) / speed;
+    animTime += moving && grounded ? dt * std::clamp(speedRatio, 0.35f, 1.f) : dt;
     // Inertie : on accelere vers la vitesse voulue au lieu d'y sauter d'un coup
     float rate = grounded ? (len > 0 ? kGroundAccel : kGroundDecel) : (len > 0 ? kAirAccel : kAirDecel);
     approach(p.vel, mx * speed, mz * speed, rate * dt);
@@ -316,38 +384,71 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     float up = w.gravity >= 0 ? 1.f : -1.f;
     airTime = grounded ? 0.f : airTime + dt;
     if (up != lastUp) { airTime = kCoyoteTime; jumping = false; lastUp = up; }   // gravite retournee : pas de saut "fantome"
-    jumpBuffer = IsKeyPressed(KEY_SPACE) ? kJumpBuffer : std::fmax(0.f, jumpBuffer - dt);
+    jumpBuffer = in.jumpPressed ? kJumpBuffer : std::fmax(0.f, jumpBuffer - dt);
     if (jumpBuffer > 0.f && airTime < kCoyoteTime) {
         p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight * scale);
         jumpBuffer = 0.f;
         airTime = kCoyoteTime;   // un seul saut par contact au sol
         jumping = true;
         jumpTime = 0.f;
+        squash = 0.22f; squashVel = 0.f;
+        ev.jumped = true;
         playSfx(SFX_JUMP);
     }
     jumpTime += dt;
-    bool spaceHeld = IsKeyDown(KEY_SPACE);
 
-    // Mouvement en sous-pas : meme apres un a-coup (dt jusqu'a 0,1 s), pas de traversee des dalles fines
+    // Mouvement en sous-pas : meme apres un a-coup (boss : dt jusqu'a 0,1 s), pas de traversee des dalles fines
+    bool wasGrounded = grounded;
+    float fallSpeed = 0.f;   // vitesse de chute au moment de toucher le sol
     int steps = std::max(1, (int)std::ceil(dt / kMaxStep - 0.01f));
     float h = dt / steps;
     for (int i = 0; i < steps; ++i) {
         if (p.vel.y * up <= 0.f) jumping = false;
         // Espace relache en montee : la gravite s'alourdit, le saut est plus court
-        bool shortJump = jumping && jumpTime > kMinJumpTime && !spaceHeld;
+        bool shortJump = jumping && jumpTime > kMinJumpTime && !in.jumpDown;
         float g = w.gravity * (shortJump ? kJumpReleaseGravity : 1.f);
         p.vel.y -= g * h;
         if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
         if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
 
-        bool wasGrounded = grounded;
+        bool before = grounded;
+        float falling = -p.vel.y * up;
         grounded = false;
-        moveAxis(w, 0, p.vel.x * h, wasGrounded);
-        moveAxis(w, 2, p.vel.z * h, wasGrounded);
+        moveAxis(w, 0, p.vel.x * h, true);
+        moveAxis(w, 2, p.vel.z * h, true);
         moveAxis(w, 1, p.vel.y * h);
+        if (grounded && !before) fallSpeed = std::fmax(fallSpeed, falling);
     }
 
-    if (IsKeyPressed(KEY_E)) interact(w);
+    if (grounded && !wasGrounded && fallSpeed > 2.f) {
+        ev.landed = true;
+        ev.impact = fallSpeed;
+        squash = -std::fmin(0.35f, fallSpeed / 45.f);
+        squashVel = 0.f;
+    }
+    float hspeed = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+    if (grounded && hspeed > 2.f * std::sqrt(scale)) {
+        stepTimer -= dt;
+        if (stepTimer <= 0.f) { ev.footstep = true; stepTimer = kStepInterval; }
+    } else {
+        stepTimer = 0.f;
+    }
+
+    // Ressort d'ecrasement / etirement du sprite
+    squashVel += (-220.f * squash - 16.f * squashVel) * dt;
+    squash += squashVel * dt;
+    appear = std::fmin(1.f, appear + dt / kAppearTime);
+    // Cadeau porte : ressort qui traine un peu derriere le lutin (balance au depart et a l'arret)
+    Vector3 swayTarget = { -p.vel.x * kGiftLag, 0.f, -p.vel.z * kGiftLag };
+    giftSwayVel.x += (kGiftSpring * (swayTarget.x - giftSway.x) - kGiftDamping * giftSwayVel.x) * dt;
+    giftSwayVel.z += (kGiftSpring * (swayTarget.z - giftSway.z) - kGiftDamping * giftSwayVel.z) * dt;
+    giftSway.x += giftSwayVel.x * dt;
+    giftSway.z += giftSwayVel.z * dt;
+    if (shownHeight <= 0.f) shownHeight = p.size.y;
+    shownHeight += (p.size.y - shownHeight) * (1.f - std::exp(-kResizeSpeed * dt));
+
+    if (in.interact) interact(w, ev);
+    return ev;
 }
 
 void loadPlayer()
@@ -358,6 +459,15 @@ void loadPlayer()
 void unloadPlayer()
 {
     for (SpriteSheet& sh : sheets) unloadSpriteSheet(sh);
+}
+
+namespace {
+float easeOutBack(float t)
+{
+    const float c = 1.7f;
+    float u = t - 1.f;
+    return 1.f + (c + 1.f) * u * u * u + c * u * u;
+}
 }
 
 void drawPlayer(const World& w, const Camera3D& cam)
@@ -375,8 +485,18 @@ void drawPlayer(const World& w, const Camera3D& cam)
         Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
         float dx = std::sin(facing), dz = std::cos(facing);
         float away = dx * f.x + dz * f.z, toRight = dx * r.x + dz * r.z;
+        float m = std::sqrt(away * away + toRight * toRight);
+        if (m > 0) { away /= m; toRight /= m; }
         Dir dir = std::fabs(away) >= std::fabs(toRight) ? (away > 0 ? DIR_BACK : DIR_FACE)
                                                         : (toRight > 0 ? DIR_RIGHT : DIR_LEFT);
+        // Marge : on ne change de planche que si la nouvelle direction l'emporte nettement
+        // (pas de clignotement face / profil quand on court en diagonale)
+        auto score = [&](Dir d) {
+            return d == DIR_BACK ? away : d == DIR_FACE ? -away : d == DIR_RIGHT ? toRight : -toRight;
+        };
+        Dir shownDir = (Dir)shownDirIndex;
+        if (dir != shownDir && score(dir) < score(shownDir) + kDirMargin) dir = shownDir;
+        shownDirIndex = dir;
 
         int row = kRowIdle, col = spriteAnimFrame(kIdleAnim, animTime);
         if (!grounded) {
@@ -391,11 +511,28 @@ void drawPlayer(const World& w, const Camera3D& cam)
             col = spriteAnimFrame(kRunAnim, animTime);
         }
         Vector3 feet = { c.x, c.y - up * p.size.y / 2, c.z };
-        drawSpriteBillboard(cam, sheets[dir], col, row, feet, p.size.y, { 0.f, up, 0.f });
+        // Ecrasement / etirement autour des pieds (le volume reste a peu pres constant),
+        // materialisation (petit rebond) et taille qui suit SCALE_NOT_FOUND en douceur
+        float grow = easeOutBack(appear);
+        float sy = (1.f + squash) * grow, sxz = (1.f - squash * 0.6f) * (appear < 1.f ? 2.f - grow : 1.f);
+        Color tint = WHITE;
+        if (w.noclip) {
+            // COLLISION_NOT_FOUND : lutin fantome qui gresille
+            tint = { 140, 255, 255, 255 };
+            if (GetRandomValue(0, 99) < 8) feet.x += GetRandomValue(-10, 10) / 100.f;
+        }
+        bool hidden = (w.noclip && GetRandomValue(0, 99) < 6) || (appear < 1.f && GetRandomValue(0, 99) < 25);
+        rlPushMatrix();
+        rlTranslatef(feet.x, feet.y, feet.z);
+        rlScalef(sxz, sy, sxz);
+        rlTranslatef(-feet.x, -feet.y, -feet.z);
+        if (!hidden) drawSpriteBillboard(cam, sheets[dir], col, row, feet, shownHeight, { 0.f, up, 0.f }, tint);
+        rlPopMatrix();
     }
 
     if (w.carryingGift) {
-        Vector3 head = { c.x, c.y + up * (p.size.y / 2 + 0.35f), c.z };
+        Vector3 head = { c.x + giftSway.x, c.y + up * (p.size.y / 2 * (1.f + squash) * 2.f - p.size.y / 2 + 0.35f),
+                         c.z + giftSway.z };
         if (w.texturesVisible) drawGift(cam, carriedGift, head, { 0.f, up, 0.f });
         else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
     }

@@ -1,7 +1,9 @@
 #pragma once
 #include "core/contract.hpp"
 #include "core/menu.hpp"
+#include "player/player.hpp"
 #include "raylib.h"
+#include <deque>
 #include <string>
 
 enum class GameState {
@@ -30,7 +32,8 @@ private:
     void updateHeat(float dt);     // surchauffe du serveur : le cout des bugs cumules
 
     // Retours visuels : secousse de camera, flash, parasites a l'ecran (reglages en haut de game.cpp)
-    void feedback(float shake, float glitch, Color flash, float flashAlpha);
+    // shakeMeters : amplitude de secousse voulue (m), glitch : parasites 0 a 1, flash : couleur et opacite
+    void feedback(float shakeMeters, float glitch, Color flash, float flashAlpha);
     void updateFx(float dt);
     float glitchAmount() const;    // intensite des parasites cette frame (evenements + surchauffe)
     void drawScene(const Camera3D& cam);
@@ -38,7 +41,10 @@ private:
     bool isActive(const Glitch* g) const;
     int bugsAvailable() const;
     void updatePlaying(float dt);
-    void updateCamera(float dt);
+    void stepPlaying(float h);      // un pas de physique fixe
+    void savePrevPositions();
+    Vec3 interpolated(Vec3 prev, Vec3 cur) const;
+    void updateCamera(float dt, Vec3 focus);
     void orbitCamera(float dt);    // camera qui tourne lentement derriere les menus
 
     // Menus
@@ -51,6 +57,16 @@ private:
     void drawGlitchPanel();
     void drawBanner();
     void drawPlayingHud(bool banner = true);
+
+    // Effets (particules, secousses, flash) : rendent le jeu plus vivant
+    void playerFx(const PlayerEvents& ev);
+    void glitchFx(Vector3 at, Color a, Color b);
+    void deathFx(Vector3 at);
+    void addShake(float amount);
+    void drawScreenFx();
+    void drawOffscreenMarkers();   // fleches au bord de l'ecran vers les objectifs hors champ
+    void spawnFx();
+    void rollbackTrailFx();
 
     World world;
     GameState state = GameState::MainMenu;
@@ -66,13 +82,9 @@ private:
     float heat = 0.f;   // 0 a 1 : charge du serveur, 1 = surchauffe (tous les bugs coupes, retour au depart)
 
     // Etat des retours visuels (tout decroit tout seul)
-    float fxShake = 0.f;           // amplitude de la secousse (m)
     float fxGlitch = 0.f;          // parasites declenches par un evenement (0 a 1)
-    float fxFlash = 0.f;           // opacite du flash plein ecran
-    Color fxFlashColor = WHITE;
     float fxFov = 0.f;             // degres ajoutes au champ de vision (gravite qui s'inverse)
     float lastGravitySign = 1.f;
-    int lastDelivered = 0;         // pour detecter une livraison
     RenderTexture2D sceneTarget{}; // scene 3D, decoupee en bandes quand il y a des parasites
 
     // Bandeau d'information (debut de niveau, chute...)
@@ -84,4 +96,28 @@ private:
     float camYaw = 0.f;
     float camPitch = 0.35f;
     float camUp = 1.f;   // 1 normal, -1 retourne (gravite inversee), interpole
+    float camTargetY = 0.f;   // hauteur visee, lissee (sauts moins secs)
+    float camRoll = 0.f;      // 0 normal, pi retourne : la camera roule pendant le retournement
+    float camDist = 0.f;      // distance reelle (rapprochee par les murs, revient en douceur)
+    float fallZoom = 0.f;     // recul pendant une grande chute
+
+    // Physique a pas fixe : meme ressenti quelle que soit la machine
+    float accumulator = 0.f;
+    float renderAlpha = 1.f;          // position affichee entre le pas precedent et le pas courant
+    PlayerInput pendingInput;         // appuis lus a l'image, consommes au prochain pas
+    Vec3 prevPlayerPos;
+    std::vector<Vec3> prevMovers;     // objets mobiles, dans l'ordre des entites (jamais retires)
+
+    float panelPulse[16] = {};    // ligne du panneau qui s'illumine quand on touche au bug
+    float newBugTime = 0.f;       // le bug tout juste debloque clignote au debut du niveau
+    float hitStop = 0.f;          // micro-pause apres une livraison
+    float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
+    float playTime = 0.f;
+    std::deque<std::pair<float, Vector3>> trail;   // positions recentes (trainee du retour en arriere)
+
+    float shake = 0.f;        // 0 a 1, decroit ; secousse = shake^2
+    float flash = 0.f;        // flash plein ecran (0 a 1)
+    Color flashColor = WHITE;
+    std::string popupText;    // "+1 cheminee" qui monte et s'efface
+    float popupTime = 0.f;
 };

@@ -7,6 +7,9 @@ constexpr int kItemH = 44;
 constexpr int kItemW = 520;
 constexpr int kFont = 26;
 constexpr int kSliderW = 200;
+constexpr float kOpenTime = 0.22f;     // s de fondu a l'ouverture d'un menu
+constexpr float kSlideSpeed = 18.f;    // vitesse du cadre de selection
+constexpr float kHoverGrow = 8.f;      // px de grossissement du bouton selectionne
 
 bool pressedAny(std::initializer_list<int> keys)
 {
@@ -116,16 +119,37 @@ int Menu::update()
 void Menu::draw(int y)
 {
     rects.clear();
+    float dt = GetFrameTime();
+    // Ouverture : fondu et leger glissement vers le haut
+    float open = std::clamp(((float)GetTime() - openTime) / kOpenTime, 0.f, 1.f);
+    float ease = 1.f - (1.f - open) * (1.f - open);
+    y += (int)((1.f - ease) * 24.f);
+    auto fade = [ease](Color c) { c.a = (unsigned char)(c.a * ease); return c; };
     int x = (GetScreenWidth() - kItemW) / 2;
+    if (hover.size() != items.size()) hover.assign(items.size(), 0.f);
+
+    // Cadre de selection qui glisse d'un element a l'autre
+    float wantY = (float)(y + selected * kItemH);
+    if (selY < 0.f) selY = wantY;
+    selY += (wantY - selY) * (1.f - std::exp(-kSlideSpeed * dt));
     for (int i = 0; i < (int)items.size(); ++i) {
-        const MenuItem& it = items[i];
+        hover[i] += ((i == selected ? 1.f : 0.f) - hover[i]) * (1.f - std::exp(-kSlideSpeed * dt));
         Rectangle r = { (float)x, (float)(y + i * kItemH), (float)kItemW, (float)(kItemH - 6) };
         rects.push_back(r);
+        DrawRectangleRec(r, fade({ 0, 0, 0, 140 }));
+    }
+    if (!items.empty()) {
+        float grow = kHoverGrow * hover[selected];
+        Rectangle s = { (float)x - grow, selY - grow / 3.f, (float)kItemW + 2.f * grow, (float)(kItemH - 6) + 2.f * grow / 3.f };
+        DrawRectangleRec(s, fade({ 200, 40, 40, 220 }));
+        DrawRectangleLinesEx(s, 2, fade(GOLD));
+    }
+
+    for (int i = 0; i < (int)items.size(); ++i) {
+        const MenuItem& it = items[i];
+        Rectangle r = rects[i];
         bool sel = i == selected;
-        Color bg = sel ? Color{ 200, 40, 40, 220 } : Color{ 0, 0, 0, 140 };
-        Color fg = !it.enabled ? Color{ 110, 110, 120, 255 } : sel ? WHITE : Color{ 220, 220, 230, 255 };
-        DrawRectangleRec(r, bg);
-        if (sel) DrawRectangleLinesEx(r, 2, GOLD);
+        Color fg = fade(!it.enabled ? Color{ 110, 110, 120, 255 } : sel ? WHITE : Color{ 220, 220, 230, 255 });
 
         int ty = (int)r.y + ((int)r.height - kFont) / 2;
         if (it.type == MenuItem::Type::Button) {
@@ -135,18 +159,18 @@ void Menu::draw(int y)
         DrawText(it.label.c_str(), x + 16, ty, kFont - 4, fg);
         if (it.type == MenuItem::Type::Toggle) {
             const char* v = *it.flag ? "OUI" : "NON";
-            DrawText(v, x + kItemW - 16 - MeasureText(v, kFont - 4), ty, kFont - 4, *it.flag ? GREEN : GRAY);
+            DrawText(v, x + kItemW - 16 - MeasureText(v, kFont - 4), ty, kFont - 4, fade(*it.flag ? GREEN : GRAY));
         } else {
             int bx = x + kItemW - kSliderW - 90, by = (int)r.y + (int)r.height / 2 - 3;
             float t = (*it.value - it.min) / (it.max - it.min);
-            DrawRectangle(bx, by, kSliderW, 6, { 80, 80, 90, 255 });
-            DrawRectangle(bx, by, (int)(kSliderW * t), 6, sel ? GOLD : SKYBLUE);
-            DrawCircle(bx + (int)(kSliderW * t), by + 3, 8, sel ? GOLD : RAYWHITE);
+            DrawRectangle(bx, by, kSliderW, 6, fade({ 80, 80, 90, 255 }));
+            DrawRectangle(bx, by, (int)(kSliderW * t), 6, fade(sel ? GOLD : SKYBLUE));
+            DrawCircle(bx + (int)(kSliderW * t), by + 3, 8, fade(sel ? GOLD : RAYWHITE));
             const char* v = TextFormat(it.format, *it.value * it.scale);
             DrawText(v, x + kItemW - 16 - MeasureText(v, kFont - 6), ty + 2, kFont - 6, fg);
         }
     }
     DrawText("Fleches / souris : choisir    Entree : valider    Echap : retour",
              (GetScreenWidth() - MeasureText("Fleches / souris : choisir    Entree : valider    Echap : retour", 16)) / 2,
-             y + (int)items.size() * kItemH + 14, 16, GRAY);
+             y + (int)items.size() * kItemH + 14, 16, fade(GRAY));
 }
