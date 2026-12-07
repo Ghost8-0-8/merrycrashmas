@@ -662,8 +662,12 @@ void Game::updateCamera(float dt, Vec3 p)
         Vector3 look = { 0.5f * (lo.x + hi.x), lo.y + 0.3f * h, 0.5f * (lo.z + hi.z) };
         Vector3 pose = { lo.x - 4.f, lo.y + 0.85f * h, look.z };
         Vector3 seen = unoccluded(world, look, pose, 0.3f);
-        if (std::fabs(seen.x - pose.x) + std::fabs(seen.y - pose.y) + std::fabs(seen.z - pose.z) > 0.1f)
-            pose = { lo.x + 0.6f, hi.y - 0.6f, lo.z + 0.6f };   // dehors bouche : coin haut de la piece
+        // Dehors bouche par une cloison (histoire 4) : pas de plan d'ensemble, le glissement vers le lutin
+        // traverserait les murs et les lasers
+        if (std::fabs(seen.x - pose.x) + std::fabs(seen.y - pose.y) + std::fabs(seen.z - pose.z) > 0.1f) {
+            introCam = 0.f;
+            return;
+        }
         followPos = camera.position;
         followTarget = camera.target;
         introBlend = true;
