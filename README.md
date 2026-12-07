@@ -17,19 +17,19 @@ Le principe : on ne répare pas les bugs, on les utilise.
 - Lutin miniature : il passe dans les conduits, mais saute moins haut.
 - Tout se fige : presses, lasers et plateformes s'arrêtent.
 
-La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des combinaisons avec les précédents. Une fois les 8 bugs appris, le mode histoire les met tous à l'épreuve en même temps, comme des chambres de test.
+La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des combinaisons avec les précédents. Une fois les 8 bugs appris, le mode histoire les met tous à l'épreuve en même temps, comme des chambres de test. Une finale contre l'écran bleu du serveur central clôt la partie.
 
 ## Structure d'une partie
 
-- 9 niveaux de tutoriel (0 à 8), puis 4 niveaux du mode histoire, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
+- 9 niveaux de tutoriel (0 à 8), puis 4 niveaux du mode histoire et une finale, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
 
   | Niveau | Bug débloqué | Ce qu'il faut faire |
   |---|---|---|
   | 0 Premier jour | aucun | apprendre : ramasser, sauter, livrer |
   | 1 Le premier plantage | 1 Gravité inversée | cheminée au plafond, mur à franchir par le plafond, pilier où retomber |
-  | 2 Fuite de mémoire | 2 Clipping | réserve fermée, salle suspendue et baies serveur indestructibles (gravité + clipping) |
-  | 3 Rennes en double | 3 Rennes dupliqués | gouffre à franchir sur un pont de rennes, puis gravité ou clipping de l'autre côté |
-  | 4 Écran noir | 4 Textures perdues | chemins invisibles au-dessus du vide, au sol et au plafond, combinés avec tous les autres bugs |
+  | 2 Fuite de mémoire | 2 Clipping | réserve fermée en bois ; salle suspendue (gravité + clipping) ; bunker en brique au toit en bois, en haut d'un escalier de caisses (clipping pour tomber dedans) |
+  | 3 Rennes en double | 3 Rennes dupliqués | gouffre à franchir sur un pont de rennes ; pilier à gravir par un escalier de rennes ; réserve fermée de l'autre côté (clipping) |
+  | 4 Écran noir | 4 Textures perdues | chemin invisible au-dessus du gouffre, signalé par des sucres d'orge ; chemin invisible au plafond (gravité + textures) ; corniche par l'escalier de rennes de l'autre rive |
   | 5 Désynchronisation | 5 Retour en arrière | cadeaux au fond d'une cave sans sortie : y sauter, prendre un cadeau, revenir 3 s en arrière ; cheminées flottant au-dessus du vide |
   | 6 Hors limites | 6 Monde qui boucle | sortir par un mur pour revenir par l'autre ; tomber dans le gouffre pour retomber du plafond sur un pilier ; noclip + boucle vers un compartiment fermé |
   | 7 Mise à l'échelle | 7 Lutin miniature | conduit au ras du sol ; armoire serveur ouverte en hauteur (rennes + miniature, retour en arrière pour ressortir) ; coin fermé (miniature au plafond) |
@@ -44,12 +44,17 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 3 Montée en charge | conduit derrière un broyeur (figer + miniature) ; salle noire par un conduit sous le plafond, dalle invisible (gravité + miniature + textures) ; salle suspendue dans une halle balayée par des lasers (figer + gravité + clipping) |
   | 4 Mise en production | pare-feu derrière le mur opposé, deux presses (clipping + boucle + figer deux fois) ; grenier en haut d'un escalier de rennes (rennes + miniature + retour en arrière) ; île invisible au-dessus d'un gouffre, cheminée accrochée dessous (gravité + boucle + textures) |
 
-- Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 8) ; un panneau à droite montre lesquels sont actifs.
-- Surchauffe : un bug seul est gratuit, mais chaque bug cumulé fait chauffer le serveur (jauge « charge serveur »). À 100 %, tous les bugs sont coupés et on repart du départ : on jongle entre les bugs au lieu de tout laisser allumé.
-- Tomber dans un trou ou toucher un piège (presse, laser) ramène au départ du niveau. Chrono écoulé : on recommence le niveau.
+- Finale « Écran bleu » (après l'histoire 4) : la salle du serveur central, un écran bleu géant au mur. Trois cheminées à deux bugs : le cœur du serveur dans une cage de verre (gravité + clipping), la pile qui déborde dans un compartiment fermé (miniature + boucle), le pare-feu sur une corniche derrière une presse (rennes + figer). Une fois tout livré, phase 2 : il faut provoquer volontairement le pire bug possible. Plusieurs bugs allumés à la fois font monter la surchauffe deux fois plus vite, et à 100 % le serveur plante pour de bon : c'est gagné.
+
+- Au début de chaque niveau, un plan d'ensemble montre toute la pièce et ses cheminées, puis la caméra rejoint le lutin (bouger l'écourte). La pièce est vue en coupe, comme une maison de poupée : le mur côté caméra s'efface.
+- Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 8) ; un panneau compact à droite montre lesquels sont actifs, et un message au centre de l'écran confirme chaque bug allumé ou coupé.
+- Surchauffe : un bug seul est gratuit, mais chaque bug cumulé fait chauffer le serveur (jauge au-dessus du lutin et dans le panneau). À 100 %, tous les bugs sont coupés et on repart du départ : on jongle entre les bugs au lieu de tout laisser allumé.
+- Tomber dans un trou ou toucher un piège (presse, laser) ramène au départ du niveau et compte un plantage. Chrono écoulé : « Continuer » rend 60 s en gardant les livraisons, ou on réessaie le niveau.
+- Étoiles : jusqu'à 3 par niveau (niveau fini, temps objectif tenu, aucun plantage). Fin de niveau sur un écran bleu avec le bilan ; « Rejouer » pour battre son record. Meilleur temps et étoiles sont sauvegardés et affichés dans « Choisir un niveau ».
+- Indices : après un moment sans livraison (25 s dans le tutoriel, 60 s dans le mode histoire), l'indice de la cheminée la plus proche s'affiche en bas de l'écran ; il est aussi disponible à tout moment dans le menu pause.
 - La jauge de stabilité suit la progression sur l'ensemble des niveaux.
-- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide), menu pause, paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS).
-- Boss final : un écran bleu de Noël. Pour gagner, il faut provoquer volontairement le pire bug possible.
+- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide, crédits), menu pause (indice, recommencer), paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS, secousses, flashs et clignotements).
+- Victoire : bilan de la tournée (étoiles, temps total des records, rang de « Stagiaire » à « Père Noël du code »).
 
 ## Équipe et répartition
 
@@ -75,12 +80,15 @@ Règle d'or : chacun ne modifie que ses dossiers.
 |---|---|
 | Se déplacer | ZQSD (WASD en QWERTY) ou flèches |
 | Caméra | Souris |
+| Zoom de la caméra | Molette |
+| Replacer la caméra derrière le lutin | Clic droit (ou clic molette) |
 | Sauter | Espace |
 | Ramasser / livrer un cadeau | E |
 | Activer / couper un bug débloqué | 1 à 8 |
-| Recommencer le niveau | R |
-| Pause | Échap ou P |
+| Recommencer le niveau | R maintenu |
+| Pause (indice, recommencer) | Échap ou P |
 | Plein écran | F11 |
+| Mode jury (soutenance) : tous les niveaux ouverts, F5 termine le niveau, rien n'est sauvegardé | F9 |
 | Menus | flèches / ZQSD ou souris, Entrée pour valider, Échap pour revenir |
 
 ## Lancer le jeu

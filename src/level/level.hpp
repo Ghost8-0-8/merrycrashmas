@@ -10,10 +10,13 @@ struct LevelInfo {
     float time;           // secondes avant le crash
     int bugs;             // nombre de bugs utilisables (dans l'ordre de makeGlitches)
     float height;         // hauteur sous plafond
+    bool finale = false;  // finale "Ecran bleu" : cheminees livrees, il faut faire planter le serveur (game.cpp)
 };
 
 int levelCount();
 const LevelInfo& levelInfo(int index);
+// Temps objectif (s) pour l'etoile du chrono (plus court que LevelInfo::time)
+float levelPar(int index);
 // Premier niveau du mode histoire : avant, le tutoriel (un bug de plus par niveau) ; ensuite, les 8 bugs combines
 int firstStoryLevel();
 
@@ -30,6 +33,11 @@ int chimneyCount(const World& world);
 int chimneysDelivered(const World& world);
 // Cheminee accrochee au plafond (ouverture et fleche vers le bas) ?
 bool isCeilingMounted(const Entity& chimney);
+// Indice du mode histoire pour cette cheminee (affiche si le joueur bloque), nullptr s'il n'y en a pas
+const char* chimneyHint(const Entity& chimney);
+// Mur exterieur (boite entierement au-dela d'une face interieure de la piece en x ou en z) : la camera
+// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe)
+bool isOuterShell(const World& world, const Entity& e);
 
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
 // Renvoie true si le lutin est ecrase (pousse contre un solide sans aucune place libre).
@@ -45,3 +53,5 @@ void drawLevel(const World& world, const Camera3D& camera);
 // Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.
 // up : { 0, -1, 0 } pour un cadeau porte la tete en bas (gravite inversee).
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up = { 0.f, 1.f, 0.f });
+// Lueur : halo additif face a la camera (taille en metres), sans ecriture de profondeur. Dans BeginMode3D.
+void drawGlow(const Camera3D& camera, Vector3 pos, float size, Color color);

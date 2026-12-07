@@ -55,17 +55,20 @@ void Particles::burst(Vector3 at, const Burst& b)
 
 void Particles::update(float dt, float gravitySign, bool frozen)
 {
-    if (frozen) return;   // THREAD_DEADLOCK : particules et neige suspendues en l'air
-    clock += dt;
+    // THREAD_DEADLOCK : particules et neige suspendues en l'air. Les particules s'eteignent quand meme
+    // sur place : sinon le nuage d'un bug active pendant le gel cache le lutin tant que le gel dure
+    if (!frozen) clock += dt;
     for (int i = 0; i < count;) {
         P& p = pool[i];
         p.life -= dt;
         if (p.life <= 0.f) { p = pool[--count]; continue; }
+        if (frozen) { ++i; continue; }
         float k = std::exp(-p.drag * dt);
         p.vel = { p.vel.x * k, p.vel.y * k - p.gravity * gravitySign * dt, p.vel.z * k };
         p.pos = { p.pos.x + p.vel.x * dt, p.pos.y + p.vel.y * dt, p.pos.z + p.vel.z * dt };
         ++i;
     }
+    if (frozen) return;   // la neige reste suspendue
     for (int i = 0; i < flakeCount; ++i) {
         Flake& f = flakes[i];
         f.pos.y -= f.speed * gravitySign * dt;
