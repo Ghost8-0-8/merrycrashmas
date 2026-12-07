@@ -1818,22 +1818,30 @@ void texQuadShaded(unsigned int texId, const Vector3 p[4], const Vector2 uv[4], 
 }
 
 // wire : glitch textures, la grille seule. Anime avec l'horloge des objets mobiles (fige en deadlock).
-void drawVoid(const World& w, float t, bool wire)
+void drawVoid(const World& w, const Camera3D& camera, bool wire)
 {
     // Parois depuis le niveau du sol : pas de fente entre le bas des murs et le haut du puits
     const float hx = roomHX, hz = roomHZ, top = 0.f, bot = kVoidBottom, bt = kBrickTile;
     const float clock = moverTime;
+    const Vector3 cam = camera.position;
+    const Vec3 pl = w.player.pos;
     if (!wire) {
         rlDisableBackfaceCulling();
         const Color hi = gray(kVoidTopShade), lo = BLACK;
         const Color cs[4] = { hi, hi, lo, lo };
         for (float s : { -1.f, 1.f }) {
-            Vector3 px[4] = { { s * hx, top, -hz }, { s * hx, top, hz }, { s * hx, bot, hz }, { s * hx, bot, -hz } };
-            Vector2 ux[4] = { { -hz / bt, -top / bt }, { hz / bt, -top / bt }, { hz / bt, -bot / bt }, { -hz / bt, -bot / bt } };
-            texQuadShaded(brick.id, px, ux, cs);
-            Vector3 pz[4] = { { -hx, top, s * hz }, { hx, top, s * hz }, { hx, bot, s * hz }, { -hx, bot, s * hz } };
-            Vector2 uz[4] = { { -hx / bt, -top / bt }, { hx / bt, -top / bt }, { hx / bt, -bot / bt }, { -hx / bt, -bot / bt } };
-            texQuadShaded(brick.id, pz, uz, cs);
+            // Une paroi seulement si la camera et le lutin sont du cote de la piece : sinon (chute pres
+            // d'un mur exterieur, sortie en noclip) elle cacherait le lutin
+            if (s * cam.x < hx && s * pl.x < hx) {
+                Vector3 px[4] = { { s * hx, top, -hz }, { s * hx, top, hz }, { s * hx, bot, hz }, { s * hx, bot, -hz } };
+                Vector2 ux[4] = { { -hz / bt, -top / bt }, { hz / bt, -top / bt }, { hz / bt, -bot / bt }, { -hz / bt, -bot / bt } };
+                texQuadShaded(brick.id, px, ux, cs);
+            }
+            if (s * cam.z < hz && s * pl.z < hz) {
+                Vector3 pz[4] = { { -hx, top, s * hz }, { hx, top, s * hz }, { hx, bot, s * hz }, { -hx, bot, s * hz } };
+                Vector2 uz[4] = { { -hx / bt, -top / bt }, { hx / bt, -top / bt }, { hx / bt, -bot / bt }, { -hx / bt, -bot / bt } };
+                texQuadShaded(brick.id, pz, uz, cs);
+            }
         }
         Vector3 fb[4] = { { -hx, bot, -hz }, { hx, bot, -hz }, { hx, bot, hz }, { -hx, bot, hz } };
         Vector2 uv0[4] = {};
@@ -1866,7 +1874,7 @@ void drawVoid(const World& w, float t, bool wire)
         float p = std::fmod(clock / life + hash01(i), 1.f);
         float y = bot + 0.5f + p * (stop - bot - 0.5f);
         Color c = i % 2 ? Color{ 255, 60, 60, 255 } : Color{ 80, 200, 255, 255 };
-        float a = std::sin(p * PI) * (0.6f + 0.4f * std::sin(t * 9.f + i));
+        float a = std::sin(p * PI) * (0.6f + 0.4f * std::sin(clock * 9.f + i));
         DrawCube({ x, y, z }, kVoidBitSize, kVoidBitSize, kVoidBitSize, ColorAlpha(c, a));
     }
     EndBlendMode();
@@ -2176,10 +2184,10 @@ void drawLevel(const World& w, const Camera3D& camera)
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }
 
-    if (!w.texturesVisible) { drawVoid(w, t, true); return; }   // glitch textures : plus de sprites de decor
+    if (!w.texturesVisible) { drawVoid(w, camera, true); return; }   // glitch textures : plus de sprites de decor
     drawGroundShadows(w, t);
     drawHouse(w, t);
-    drawVoid(w, t, false);
+    drawVoid(w, camera, false);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
     drawDecor(camera, t);
