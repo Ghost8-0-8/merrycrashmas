@@ -2045,7 +2045,8 @@ void Game::drawOffscreenMarkers()
     int w = GetScreenWidth(), h = GetScreenHeight();
     const int ph = panelHeight();
     const float margin = 56.f, panelBottom = 10.f + ph, panelLeft = w - kPanelWidth - 10.f;
-    const float hudRight = 238.f, hudBottom = 110.f;   // chrono, stabilite et etoiles en haut a gauche
+    // Chrono, stabilite et etoiles en haut a gauche, et la ligne du fantome du record dessous (drawGhostHud)
+    const float hudRight = 238.f, hudBottom = settings().showGhost && bestGhost(level) ? 134.f : 110.f;
     const float low = hintBarShown() ? 180.f : 120.f;   // barre du bas, et celle de l'indice au-dessus
     Vector2 center = { w * 0.5f, h * 0.5f };
     Vector3 fwd = { camera.target.x - camera.position.x, camera.target.y - camera.position.y,
