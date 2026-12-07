@@ -72,6 +72,9 @@ private:
     void drawCredits(int y);
     int creditUnderMouse(int y) const;   // auteur survole a l'ecran des credits, ou -1
     void drawGlitchPanel();
+    int panelRows() const;         // lignes de bugs affichees (debloques, ou encore actifs)
+    bool panelRowOpen(int i) const;   // ligne depliee (description) : bug actif ou tout juste debloque
+    int panelHeight() const;       // hauteur du panneau des bugs en px (0 : pas de panneau)
     void drawBanner();
     void drawPlayingHud(bool banner = true);
 
@@ -133,6 +136,7 @@ private:
     std::vector<Vec3> prevMovers;     // objets mobiles, dans l'ordre des entites (jamais retires)
 
     float panelPulse[16] = {};    // ligne du panneau qui s'illumine quand on touche au bug
+    float rowOpen[16] = {};       // ligne du panneau : 0 repliee (nom seul), 1 depliee (description)
     float newBugTime = 0.f;       // le bug tout juste debloque clignote au debut du niveau
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau

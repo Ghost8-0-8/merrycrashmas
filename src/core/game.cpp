@@ -19,6 +19,10 @@ constexpr float kTransitionDuration = 1.5f;   // secondes ; le niveau change au 
 constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un niveau
 constexpr float kFallBannerDuration = 2.f;
 constexpr int kPanelWidth = 330;              // panneau des bugs, a droite
+// Panneau des bugs : hauteurs en px (une ligne depliee montre la description)
+constexpr int kPanelHeader = 42, kRowShort = 28, kRowLong = 48, kLockedRow = 24, kGaugeH = 36, kFooterH = 24;
+constexpr float kFooterTime = 15.f;           // s d'affichage du rappel des touches au debut d'un niveau
+constexpr float kRowOpenSpeed = 14.f;         // 1/s, une ligne qui se deplie ou se replie
 
 // --- Surchauffe du serveur : un bug seul est gratuit, chaque bug en plus fait chauffer ---
 constexpr float kHeatPerExtraBug = 0.08f;     // par seconde et par bug actif au-dela du premier (2 bugs : 12,5 s)
@@ -250,9 +254,25 @@ void drawGuide(const World& w)
     }
 }
 
+// Texte avec une ombre portee (lisible sur le bois clair et la neige)
+void drawShadowed(const char* text, int x, int y, int size, Color c)
+{
+    int o = size >= 24 ? 2 : 1;
+    DrawText(text, x + o, y + o, size, { 0, 0, 0, (unsigned char)(c.a * 0.6f) });
+    DrawText(text, x, y, size, c);
+}
+
 void drawCentered(const char* text, int y, int size, Color c)
 {
-    DrawText(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
+    drawShadowed(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
+}
+
+// Texte (ombre) qui tient dans maxW px : la taille baisse d'un cran a la fois, 10 px au minimum
+void drawFitted(const char* text, int x, int y, int size, int maxW, Color c)
+{
+    int s = size;
+    while (s > 10 && MeasureText(text, s) > maxW) --s;
+    drawShadowed(text, x, y + (size - s) / 2, s, c);
 }
 
 // --- Credits ---
@@ -326,6 +346,7 @@ void Game::startLevel(int index)
     hitStop = completeDelay = playTime = stuckTime = 0.f;
     trail.clear();
     for (float& v : panelPulse) v = 0.f;
+    for (float& v : rowOpen) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
     newBugTime = index > 0 && levelInfo(index).bugs > levelInfo(index - 1).bugs ? kNewBugBlink : 0.f;
     accumulator = 0.f;
@@ -721,6 +742,8 @@ void Game::updatePlaying(float dt)
     rewindTime = std::max(0.f, rewindTime - dt);
     newBugTime = std::max(0.f, newBugTime - dt);
     for (float& v : panelPulse) v = std::max(0.f, v - dt * 2.5f);
+    for (int i = 0; i < 16; ++i)
+        rowOpen[i] += ((panelRowOpen(i) ? 1.f : 0.f) - rowOpen[i]) * (1.f - std::exp(-kRowOpenSpeed * dt));
     // Moins de 10 s : l'ecran gresille de plus en plus
     if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
         fxGlitch = std::max(fxGlitch, 0.25f);
@@ -1194,61 +1217,111 @@ void Game::drawMenuScreen()
     }
 }
 
+int Game::panelRows() const
+{
+    int rows = bugsAvailable();
+    for (int i = rows; i < (int)glitches.size(); ++i)
+        if (isActive(glitches[i].get())) rows = i + 1;   // encore actif apres le debug F6 : reste coupable
+    return std::min(rows, 16);
+}
+
+bool Game::panelRowOpen(int i) const
+{
+    if (i >= panelRows()) return false;
+    bool isNew = i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs;
+    return isNew || isActive(glitches[i].get());
+}
+
+int Game::panelHeight() const
+{
+    int rows = panelRows();
+    if (rows <= 0) return 0;   // niveau 0 : aucun bug, pas de panneau
+    float h = kPanelHeader;
+    for (int i = 0; i < rows; ++i) h += kRowShort + (kRowLong - kRowShort) * rowOpen[i];
+    if (rows < (int)glitches.size()) h += kLockedRow;
+    if (rows >= 2) h += kGaugeH;   // avec un seul bug, la jauge ne bouge jamais
+    if (playTime < kFooterTime) h += kFooterH;
+    return (int)h + 4;
+}
+
 void Game::drawGlitchPanel()
 {
+    const int ph = panelHeight();
+    if (ph <= 0) return;
     const int x = GetScreenWidth() - kPanelWidth - 10, y0 = 10;
-    const int rowH = 46;
-    const int gaugeH = 34;   // jauge de surchauffe sous la liste
-    int h = 46 + rowH * (int)glitches.size() + gaugeH + 26;
-    DrawRectangle(x, y0, kPanelWidth, h, { 0, 0, 30, 170 });
-    DrawRectangleLines(x, y0, kPanelWidth, h, { 80, 140, 255, 200 });
-    DrawText("BUGS DEBLOQUES", x + 12, y0 + 10, 20, SKYBLUE);
+    DrawRectangle(x, y0, kPanelWidth, ph, { 0, 0, 30, 170 });
+    DrawRectangleLines(x, y0, kPanelWidth, ph, { 80, 140, 255, 200 });
+    drawShadowed("BUGS DEBLOQUES", x + 12, y0 + 11, 20, SKYBLUE);
 
-    int available = bugsAvailable();
-    for (int i = 0; i < (int)glitches.size(); ++i) {
+    const int rows = panelRows();
+    const float t = (float)GetTime();
+    const bool warn = heat >= kHeatWarning;
+    const bool blink = warn && std::fmod(t, 0.4f) < 0.2f;
+    int y = y0 + kPanelHeader;
+    for (int i = 0; i < rows; ++i) {
         const Glitch* g = glitches[i].get();
-        int y = y0 + 42 + rowH * i;
-        if (i >= available) {
-            DrawText(TextFormat("[%d] ????????", i + 1), x + 12, y, 18, { 70, 70, 90, 255 });
-            DrawText("Verrouille", x + 12, y + 22, 14, { 70, 70, 90, 255 });
-            continue;
-        }
-        bool on = isActive(g);
-        Color c = on ? Color{ 255, 90, 70, 255 } : Color{ 190, 190, 210, 255 };
-        Rectangle row = { (float)x + 4, (float)y - 4, (float)kPanelWidth - 8, (float)rowH - 4 };
-        if (on) DrawRectangleRec(row, { 120, 20, 20, 140 });
+        const float open = rowOpen[i];
+        const int rh = (int)(kRowShort + (kRowLong - kRowShort) * open);
+        const bool on = isActive(g);
+        const Color bc = bugColor(i);
+        Rectangle row = { (float)x + 4, (float)y - 3, (float)kPanelWidth - 8, (float)rh - 2 };
+        if (on) DrawRectangleRec(row, ColorAlpha(bc, 0.3f));
         // Eclair quand on vient d'activer / couper ce bug
-        float pulse = i < 16 ? panelPulse[i] : 0.f;
+        float pulse = panelPulse[i];
         if (pulse > 0.f) {
-            Color glow = g->instant() ? GOLD : on ? Color{ 255, 120, 90, 255 } : Color{ 160, 200, 255, 255 };
+            Color glow = g->instant() ? GOLD : on ? bc : Color{ 160, 200, 255, 255 };
             DrawRectangleRec(row, ColorAlpha(glow, 0.45f * pulse));
             DrawRectangleLinesEx(row, 2, ColorAlpha(glow, pulse));
         }
-        // Bug tout juste debloque : cadre dore qui clignote et etiquette NOUVEAU
-        if (i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs) {
-            float blink = 0.5f + 0.5f * std::sin((float)GetTime() * 8.f);
-            DrawRectangleLinesEx(row, 2, ColorAlpha(GOLD, 0.4f + 0.6f * blink));
-            DrawText("NOUVEAU", x + kPanelWidth - 12 - MeasureText("NOUVEAU", 14), y + 22, 14,
-                     ColorAlpha(GOLD, 0.5f + 0.5f * blink));
+        // Surchauffe imminente : les bugs actifs clignotent en rouge (ceux qu'il faut couper)
+        if (on && blink) DrawRectangleLinesEx(row, 2, { 255, 60, 50, 255 });
+        // Bug tout juste debloque : cadre dore qui clignote, NOUVEAU a la place de l'etat
+        const bool isNew = i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs;
+        const float nb = 0.5f + 0.5f * std::sin(t * 8.f);
+        if (isNew) DrawRectangleLinesEx(row, 2, ColorAlpha(GOLD, 0.4f + 0.6f * nb));
+
+        // Touche : carre a la couleur du bug, chiffre en noir
+        DrawRectangle(x + 12, y, 22, 22, on ? bc : ColorBrightness(bc, -0.3f));
+        const char* key = TextFormat("%d", i + 1);
+        DrawText(key, x + 12 + (22 - MeasureText(key, 20)) / 2, y + 1, 20, BLACK);
+
+        const char* tag = isNew ? "NOUVEAU" : g->instant() ? "INSTANT" : on ? "ON" : "OFF";
+        Color tc = isNew ? ColorAlpha(GOLD, 0.5f + 0.5f * nb) : g->instant() ? GOLD : on ? bc : DARKGRAY;
+        int tw = MeasureText(tag, 14);
+        DrawText(tag, x + kPanelWidth - 12 - tw, y + 4, 14, tc);
+        Color nc = on ? WHITE : Color{ 190, 190, 210, 255 };
+        int nameX = x + 42, nameW = x + kPanelWidth - 12 - tw - 8 - nameX;
+        drawFitted(g->name(), nameX, y + 2, 18, nameW, nc);
+        // Description : seulement sur une ligne depliee (apparait une fois la ligne assez haute)
+        if (open > 0.6f) {
+            float a = (open - 0.6f) / 0.4f;
+            drawFitted(g->description(), x + 12, y + 27, 14, kPanelWidth - 24,
+                       ColorAlpha(on ? RAYWHITE : Color{ 170, 170, 190, 255 }, a));
         }
-        DrawText(TextFormat("[%d] %s", i + 1, g->name()), x + 12, y, 18, c);
-        DrawText(g->description(), x + 12, y + 22, 14, on ? RAYWHITE : GRAY);
-        const char* tag = g->instant() ? "INSTANT" : on ? "ON" : "OFF";
-        DrawText(tag, x + kPanelWidth - 12 - MeasureText(tag, 14), y + 2, 14, g->instant() ? GOLD : on ? c : DARKGRAY);
+        y += rh;
+    }
+    if (rows < (int)glitches.size()) {
+        int locked = (int)glitches.size() - rows;
+        DrawText(TextFormat("+%d bug%s verrouille%s", locked, locked > 1 ? "s" : "", locked > 1 ? "s" : ""),
+                 x + 12, y + 3, 16, { 100, 100, 125, 255 });
+        y += kLockedRow;
     }
     // Jauge de surchauffe : verte, orange, puis rouge qui clignote avant la coupure
-    int gy = y0 + 42 + rowH * (int)glitches.size();
-    bool warn = heat >= kHeatWarning;
-    bool blink = warn && std::fmod((float)GetTime(), 0.4f) < 0.2f;
-    Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
-    int n = (int)active.size();
-    DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
-    const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
-    DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
-    DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
-    DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
-    DrawText(available > 0 ? TextFormat("Touches 1-%d : activer / couper", (int)glitches.size()) : "Aucun bug... pour l'instant",
-             x + 12, y0 + h - 22, 14, GRAY);
+    if (rows >= 2) {
+        int gy = y + 4;
+        Color gc = heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
+        int n = (int)active.size();
+        DrawText(TextFormat("CHARGE SERVEUR %3.0f%%", heat * 100.f), x + 12, gy, 14, blink ? WHITE : gc);
+        const char* rate = n >= 2 ? TextFormat("+%.0f%%/s", (n - 1) * kHeatPerExtraBug * 100.f) : "1 bug : gratuit";
+        DrawText(rate, x + kPanelWidth - 12 - MeasureText(rate, 14), gy, 14, n >= 2 ? gc : GRAY);
+        DrawRectangle(x + 12, gy + 18, kPanelWidth - 24, 8, { 30, 30, 50, 255 });
+        DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
+        y += kGaugeH;
+    }
+    if (playTime < kFooterTime) {
+        const char* keys = rows > 1 ? TextFormat("Touches 1-%d : activer / couper", rows) : "Touche 1 : activer / couper";
+        DrawText(keys, x + 12, y + 4, 14, GRAY);
+    }
 }
 
 void Game::drawBanner()
@@ -1267,10 +1340,16 @@ void Game::drawBanner()
 void Game::drawOffscreenMarkers()
 {
     int w = GetScreenWidth(), h = GetScreenHeight();
-    const float margin = 56.f, panelBottom = 10.f + 46.f * (glitches.size() + 1) + 40.f;
+    const int ph = panelHeight();
+    const float margin = 56.f, panelBottom = 10.f + ph, panelLeft = w - kPanelWidth - 10.f;
     Vector2 center = { w * 0.5f, h * 0.5f };
     Vector3 fwd = { camera.target.x - camera.position.x, camera.target.y - camera.position.y,
                     camera.target.z - camera.position.z };
+    // Droite de l'ecran dans le monde (marche aussi camera retournee)
+    const Vector3 up = camera.up;
+    const Vector3 right = { fwd.y * up.z - fwd.z * up.y, fwd.z * up.x - fwd.x * up.z, fwd.x * up.y - fwd.y * up.x };
+    // Le lutin a l'ecran : une pastille ne se pose jamais sur lui
+    const Vector2 elf = GetWorldToScreen(toV(world.player.pos), camera);
     std::vector<const Entity*> targets;
     if (world.carryingGift) targets = objectives(world);              // toutes les cheminees restantes
     else if (const Entity* g = nearestObjective(world)) targets.push_back(g);   // le cadeau le plus proche
@@ -1286,23 +1365,33 @@ void Game::drawOffscreenMarkers()
         bool onScreen = !behind && s.x > margin && s.x < w - margin && s.y > margin && s.y < h - 110.f;
         if (onScreen) continue;   // visible : la fleche 3D suffit
         Vector2 v = { s.x - center.x, s.y - center.y };
-        if (behind) v = { -v.x, -v.y };
+        // Derriere la camera : sur le bord gauche ou droit, du cote ou il faut tourner (pas en bas, sur le lutin)
+        if (behind) v = { rel.x * right.x + rel.y * right.y + rel.z * right.z >= 0.f ? 1.f : -1.f, 0.15f };
         if (v.x == 0.f && v.y == 0.f) v = { 0.f, 1.f };
         // Ramene sur le bord de l'ecran (en evitant le panneau des bugs et la barre du bas)
-        float right = w - margin, top = margin, bottom = h - 120.f, left = margin;
+        float rightEdge = w - margin, top = margin, bottom = h - 120.f, left = margin;
         float k = 1e9f;
-        if (v.x > 0) k = std::min(k, (right - center.x) / v.x);
+        if (v.x > 0) k = std::min(k, (rightEdge - center.x) / v.x);
         if (v.x < 0) k = std::min(k, (left - center.x) / v.x);
         if (v.y > 0) k = std::min(k, (bottom - center.y) / v.y);
         if (v.y < 0) k = std::min(k, (top - center.y) / v.y);
         Vector2 p = { center.x + v.x * k, center.y + v.y * k };
-        if (p.y < panelBottom && p.x > w - kPanelWidth - 70) p.x = w - kPanelWidth - 70.f;
 
         float len = std::sqrt(v.x * v.x + v.y * v.y);
         Vector2 d = { v.x / len, v.y / len }, n = { -d.y, d.x };
         Color c = e->kind == Kind::Gift ? kGiftColor : kChimneyColor;
         float pulse = e == nearest ? 1.f + 0.12f * std::sin(t * 6.f) : 0.85f;
         float r = 22.f * pulse;
+        // Pastille (pointe et distance comprises, ~r + 26 px) hors du panneau des bugs :
+        // sur le bord droit, elle descend sous le panneau ; en haut, elle passe a sa gauche
+        const float reach = 22.f * 1.12f + 26.f;
+        if (ph > 0 && p.y - reach < panelBottom && p.x + reach > panelLeft) {
+            if (p.x >= rightEdge - 1.f) p.y = panelBottom + reach;
+            else p.x = panelLeft - reach;
+        }
+        // Pas sur le lutin (rectangle de 180 x 200 px autour de lui)
+        if (std::fabs(p.x - elf.x) < 90.f + reach && std::fabs(p.y - elf.y) < 100.f + reach)
+            p.x = elf.x + (p.x < elf.x ? -1.f : 1.f) * (90.f + reach);
         // Pastille + pointe vers la cible
         Vector2 tip = { p.x + d.x * (r + 20.f), p.y + d.y * (r + 20.f) };
         Vector2 b1 = { p.x + d.x * (r - 4.f) + n.x * 15.f, p.y + d.y * (r - 4.f) + n.y * 15.f };
