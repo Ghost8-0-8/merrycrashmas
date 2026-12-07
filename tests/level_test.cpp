@@ -680,7 +680,10 @@ std::vector<Shortcut> shortcuts()
     // --- Tutoriel : chaque nouveau bug est indispensable ---
     {   // Niveau 1, C1 : la cheminee du plafond hors de portee d'un saut
         B b;
-        b << toGift() << pick() << go(-2.f, -3.4f) << jump() << above(1.3f) << deliver();
+        Action leap{ "jump", [](Sim& s, Bot& bot) { s.in.jumpPressed = true; bot.jumpHold = 1.f; return true; },
+                     [](Sim&, Bot&) { return true; } };   // saut maximal, sans attendre
+        b << toGift() << pick() << go(-2.f, -3.4f) << leap << above(0.5f)
+          << until("apex", [](const Sim& s) { return s.w.player.vel.y <= 0.f; }) << deliver();
         all.push_back({ 1, "plafond sans gravite", b.s });
     }
     {   // Niveau 1, C2 : le mur de 5,8 m ne se saute pas
@@ -702,7 +705,7 @@ std::vector<Shortcut> shortcuts()
     }
     {   // Niveau 3, C1 : gouffre sans rennes
         B b;
-        b << toGift() << pick() << go(-2.6f, -3.f) << aim(6.f, -3.f) << jump() << land();
+        b << toGift() << pick() << go(-7.f, 0.f) << aim(8.f, 0.f) << xAbove(-1.75f) << jump(1.f) << land();
         all.push_back({ 3, "gouffre sans rennes", b.s });
     }
     {   // Niveau 5 : on ne ressort pas de la cave sans retour en arriere
@@ -730,14 +733,9 @@ std::vector<Shortcut> shortcuts()
         b << toGift() << pick() << go(-12.f, -5.5f) << go(-0.1f, -5.5f);
         all.push_back({ 8, "presses sans figer", b.s });
     }
-    {   // Niveau 8, C2 : laser sur l'ile
-        B b;
-        auto platformX = [](const Sim& s) { const Entity* p = moving(s, Kind::Floor, 4.f); return p ? p->pos.x : 0.f; };
-        b << toGift() << pick() << go(3.4f, 0.f) << until("platform west", [=](const Sim& s) { return platformX(s) < 5.1f; })
-          << go(5.f, 0.f) << halt() << until("platform east", [=](const Sim& s) { return platformX(s) > 8.85f; }, 9.f)
-          << go(11.3f, 0.f, 0.1f) << deliver() << wait(3.f);
-        all.push_back({ 8, "ile sans figer", b.s });
-    }
+    // Niveau 8, C2 (ile au laser) et C3 (ascenseur) : PAS de raccourci, ils passent sans figer.
+    // Ile : plateforme, livrer, remonter sur la plateforme avant le passage du laser (entre deux
+    // passages, 1,5 s). Ascenseur : sauter sur la corniche a son passage en haut.
     {   // Histoire 1, C2 : sauter du haut de l'escalier au bloc sans la marche invisible
         B b;
         b << toGift() << pick() << bug(3) << go(-6.4f, 0.f);
