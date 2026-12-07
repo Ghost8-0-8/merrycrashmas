@@ -14,6 +14,7 @@ struct Settings {
     // Affichage
     bool fullscreen = false;        // plein ecran fenetre sans bordure
     bool showFps = false;
+    bool screenFx = true;           // secousses, flashs et parasites a l'ecran (a couper si genant)
     // Progression
     int maxLevelReached = 0;        // dernier niveau atteint (menu Continuer / Choisir un niveau)
 };
