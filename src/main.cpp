@@ -3,6 +3,7 @@
 #include "ui/ui.hpp"
 #include "player/player.hpp"
 #include "level/level.hpp"
+#include "core/settings.hpp"
 
 int main()
 {
@@ -15,13 +16,16 @@ int main()
     InitWindow(1280, 720, "Merry Crash Mass");
     InitAudioDevice();
     SetTargetFPS(60);
+    SetExitKey(KEY_NULL);   // Echap ouvre le menu pause au lieu de quitter
+    loadSettings();
+    applySettings();
     loadAssets();
     loadPlayer();
     loadLevel();
 
     {
         Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
-        while (!WindowShouldClose()) {
+        while (!WindowShouldClose() && !game.shouldQuit()) {
             game.update(GetFrameTime());
             game.draw();
         }
@@ -29,6 +33,7 @@ int main()
 
     unloadLevel();
     unloadPlayer();
+    saveSettings();
     unloadAssets();
     CloseAudioDevice();
     CloseWindow();

@@ -2,7 +2,6 @@
 #include "core/contract.hpp"
 #include "raylib.h"
 
-constexpr float kStabilityPerGift = 0.2f;   // 5 cadeaux livres = stabilite 100 % = boss
 
 // Deplacement, saut, gravite, collisions et interaction (E) du lutin.
 // camYaw : orientation de la camera (radians), les deplacements lui sont relatifs.

@@ -5,12 +5,20 @@
 #include <cmath>
 #include <vector>
 
+// Conventions des niveaux :
+// - Kind::Floor = indestructible (sol, plafond, baies serveur) : jamais traversable, meme en noclip.
+// - Kind::Wall  = mur normal : traversable avec COLLISION_NOT_FOUND.
+// - Un trou dans le sol ou le plafond = on sort du niveau = retour au depart.
+// - Entite solide et invisible = plateforme cachee, revelee par TEXTURE_NOT_FOUND.
+// - Renne : vel = direction de l'escalier cree par REINDEER_OVERFLOW (+0,8 m par copie).
+
 namespace {
-// --- Dimensions de l'atelier (metres) ---
-constexpr float kHalfX = 15.f;   // largeur 30 m
-constexpr float kHalfZ = 10.f;   // profondeur 20 m
-constexpr float kHeight = 8.f;   // hauteur sous plafond
-constexpr float kThick = 1.f;    // epaisseur des murs, sol, plafond
+constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
+
+// --- Etat du niveau courant ---
+int current = 0;
+Vec3 spawn{};
+std::vector<Vec3> pile;
 
 Entity box(Kind kind, Vec3 pos, Vec3 size)
 {
@@ -22,26 +30,237 @@ Entity box(Kind kind, Vec3 pos, Vec3 size)
     return e;
 }
 
+// Boite definie par ses bornes : plus simple pour dessiner un plan
+void add(std::vector<Entity>& E, Kind kind, float x0, float x1, float y0, float y1, float z0, float z1, bool visible = true)
+{
+    Entity e = box(kind, { (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2 }, { x1 - x0, y1 - y0, z1 - z0 });
+    e.visible = visible;
+    E.push_back(e);
+}
+
+void floorRect(std::vector<Entity>& E, float x0, float x1, float z0, float z1, bool visible = true)
+{
+    add(E, Kind::Floor, x0, x1, -kThick, 0.f, z0, z1, visible);
+}
+
+void ceilingRect(std::vector<Entity>& E, float h, float x0, float x1, float z0, float z1, bool visible = true)
+{
+    add(E, Kind::Floor, x0, x1, h, h + kThick, z0, z1, visible);
+}
+
+// Taille de la piece du niveau courant (donnee par shell), pour placer le foyer et la deco
+float roomHX = 10.f, roomHZ = 7.f, roomH = 6.f;
+
+// Murs exterieurs (normaux : en noclip on peut sortir... et tomber dans le vide)
+void shell(std::vector<Entity>& E, float hx, float hz, float h)
+{
+    roomHX = hx; roomHZ = hz; roomH = h;
+    add(E, Kind::Wall, -hx - kThick, -hx, 0, h, -hz, hz);
+    add(E, Kind::Wall, hx, hx + kThick, 0, h, -hz, hz);
+    add(E, Kind::Wall, -hx, hx, 0, h, -hz - kThick, -hz);
+    add(E, Kind::Wall, -hx, hx, 0, h, hz, hz + kThick);
+}
+
 // --- Cheminees de livraison : rangee "Variantes" de up-piped.png (5 modeles) ---
 SpriteSheet chimneySheet;
 const std::vector<Rectangle> kChimneyRegions = {   // zones approximatives, resserrees au chargement
     { 26, 670, 300, 270 }, { 326, 670, 288, 270 }, { 618, 670, 292, 270 },
     { 914, 670, 288, 270 }, { 1202, 670, 298, 270 },
 };
+const Color kDeliveredTint = { 140, 210, 140, 255 };   // cheminee deja livree : teinte verte
 
-// Cheminee = corps solide (collision) + zone de livraison de meme taille (dessinee).
-// variant : modele de cheminee (Entity::model de la zone)
-void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size, int variant)
+// Cheminee = corps solide invisible (collision) + zone de livraison de meme taille (dessinee).
+// Les modeles de sprite tournent d'une cheminee a l'autre (Entity::model de la zone).
+void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size)
 {
+    int n = 0;
+    for (const Entity& e : E) n += e.kind == Kind::Chimney;
     Entity body = box(Kind::Wall, pos, size);
-    body.visible = false;            // dessinee via la zone Chimney
+    body.visible = false;
     E.push_back(body);
     Entity zone = box(Kind::Chimney, pos, size);
-    zone.model = variant;
+    zone.model = n % (int)kChimneyRegions.size();
     E.push_back(zone);
 }
 
-// --- Foyer et decoration : piped.png ---
+// --- Cadeaux : planche de 6 x 4 modeles, un modele au hasard par cadeau (dans Entity::model) ---
+constexpr int kGiftCols = 6, kGiftRows = 4;
+constexpr float kGiftSpriteHeight = 0.6f;   // m, un peu plus que la boite de collision (0,5 m)
+SpriteSheet giftSheet;
+
+// Renne pose au sol, son escalier part dans la direction (dx, dz)
+void reindeer(std::vector<Entity>& E, float x, float z, float dx, float dz)
+{
+    Vec3 size = dx != 0 ? Vec3{ 1.6f, 1.f, 1.2f } : Vec3{ 1.2f, 1.f, 1.6f };
+    Entity r = box(Kind::Reindeer, { x, 0.5f, z }, size);
+    r.vel = { dx, 0.f, dz };
+    E.push_back(r);
+}
+
+Entity gift(Vec3 s)
+{
+    Entity e = box(Kind::Gift, { s.x, s.y + 0.25f, s.z }, { 0.5f, 0.5f, 0.5f });
+    e.model = GetRandomValue(0, kGiftCols * kGiftRows - 1);
+    return e;
+}
+
+void begin(World& w, Vec3 start, std::vector<Vec3> giftPile)
+{
+    w.entities.clear();
+    spawn = start;
+    pile = std::move(giftPile);
+    for (const Vec3& s : pile) w.entities.push_back(gift(s));
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 0 : premier jour (aucun bug). Apprendre a ramasser, sauter, livrer.
+// ---------------------------------------------------------------------------
+void level0(World& w)
+{
+    auto& E = w.entities;
+    const float h = 6.f;
+    begin(w, { -7.f, 0.6f, 0.f }, { { -7.f, 0, 4.5f }, { -8.f, 0, 5.5f }, { -6.f, 0, 5.5f } });
+    floorRect(E, -10, 10, -7, 7);
+    ceilingRect(E, h, -10, 10, -7, 7);
+    shell(E, 10, 7, h);
+
+    add(E, Kind::Wall, -3.5f, -0.5f, 0, 1, -4, -2);           // etabli
+    chimney(E, { 8.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });     // au sol
+
+    // Escalier de caisses vers un gros bloc
+    add(E, Kind::Wall, 0.75f, 2.25f, 0, 1.0f, 3, 5);
+    add(E, Kind::Wall, 2.25f, 3.75f, 0, 1.8f, 3, 5);
+    add(E, Kind::Wall, 3.75f, 8.75f, 0, 2.6f, 2.75f, 5.25f);
+    chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f });      // sur le bloc
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 1 : GRAVITY_OVERFLOW. Plafond, mur infranchissable, pilier.
+// ---------------------------------------------------------------------------
+void level1(World& w)
+{
+    auto& E = w.entities;
+    const float h = 8.f;
+    begin(w, { -10.f, 0.6f, 0.f }, { { -10.f, 0, 5.f }, { -11.f, 0, 6.f }, { -9.f, 0, 6.5f } });
+    floorRect(E, -12, 12, -8, 8);
+    ceilingRect(E, h, -12, 12, -8, 8);
+    shell(E, 12, 8, h);
+
+    chimney(E, { -2.f, 7.f, -5.f }, { 2.f, 2.f, 2.f });        // C1 : accrochee au plafond
+
+    // Mur de 5,8 m sans porte : on passe par le plafond (2,2 m de vide au-dessus)
+    add(E, Kind::Wall, 3.75f, 4.25f, 0, 5.8f, -8, 8);
+    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });       // C2 : derriere le mur
+
+    // Pilier de 5 m : marcher au plafond au-dessus, couper la gravite, retomber dessus
+    add(E, Kind::Wall, 6.5f, 9.5f, 0, 5.f, -7, -4);
+    chimney(E, { 8.9f, 6.f, -6.4f }, { 1.2f, 2.f, 1.2f });     // C3 : sur le pilier
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 2 : + COLLISION_NOT_FOUND. Reserve fermee, salle suspendue, baies serveur.
+// ---------------------------------------------------------------------------
+void level2(World& w)
+{
+    auto& E = w.entities;
+    const float h = 8.f;
+    begin(w, { -10.f, 0.6f, 0.f }, { { -10.f, 0, 5.f }, { -11.f, 0, 6.f }, { -9.f, 0, 6.5f } });
+    floorRect(E, -12, 12, -8, 8);
+    ceilingRect(E, h, -12, 12, -8, 8);
+    shell(E, 12, 8, h);
+
+    // C1 : reserve fermee jusqu'au plafond -> noclip
+    add(E, Kind::Wall, 5.75f, 6.25f, 0, h, -8, -2);
+    add(E, Kind::Wall, 6.f, 12.f, 0, h, -2.25f, -1.75f);
+    chimney(E, { 9.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });
+
+    // C2 : salle suspendue (sol indestructible a 4 m, murs normaux jusqu'au plafond)
+    // -> gravite pour monter au plafond, noclip pour entrer, gravite coupee pour atterrir
+    add(E, Kind::Floor, -4.f, 2.f, 3.8f, 4.2f, -8, -3);
+    add(E, Kind::Wall, -4.25f, -3.75f, 4.2f, h, -8, -3);
+    add(E, Kind::Wall, 1.75f, 2.25f, 4.2f, h, -8, -3);
+    add(E, Kind::Wall, -4.f, 2.f, 4.2f, h, -3.25f, -2.75f);
+    chimney(E, { -1.f, 5.2f, -6.f }, { 1.5f, 2.f, 1.5f });
+
+    // C3 : coin ferme par des baies serveur indestructibles (0-3 m) surmontees de murs normaux
+    // -> passer en haut : gravite + noclip
+    add(E, Kind::Floor, 4.f, 12.f, 0, 3.f, 2.75f, 3.25f);
+    add(E, Kind::Wall, 4.f, 12.f, 3.f, h, 2.75f, 3.25f);
+    add(E, Kind::Floor, 3.75f, 4.25f, 0, 3.f, 3.25f, 8.f);
+    add(E, Kind::Wall, 3.75f, 4.25f, 3.f, h, 3.25f, 8.f);
+    chimney(E, { 9.f, 1.f, 6.f }, { 1.5f, 2.f, 1.5f });
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 3 : + REINDEER_OVERFLOW. Gouffre sans plafond au-dessus : les rennes font le pont.
+// ---------------------------------------------------------------------------
+void level3(World& w)
+{
+    auto& E = w.entities;
+    const float h = 9.f;
+    begin(w, { -11.f, 0.6f, 0.f }, { { -11.f, 0, 5.f }, { -12.f, 0, 6.f }, { -10.f, 0, 6.5f } });
+    // Gouffre de 6 m entre x = -2 et x = 4, ni sol ni plafond
+    floorRect(E, -14, -2, -8, 8);
+    floorRect(E, 4, 14, -8, 8);
+    ceilingRect(E, h, -14, -2, -8, 8);
+    ceilingRect(E, h, 4, 14, -8, 8);
+    shell(E, 14, 8, h);
+
+    reindeer(E, -3.f, -3.f, 1, 0);    // aller : escalier vers +x au-dessus du gouffre
+    reindeer(E, 5.f, 3.f, -1, 0);     // retour : escalier vers -x
+
+    chimney(E, { 11.f, 1.f, -5.f }, { 1.5f, 2.f, 1.5f });      // C1 : de l'autre cote
+
+    // C2 : pilier de 5 m -> traverser + plafond
+    add(E, Kind::Wall, 8.f, 11.f, 0, 5.f, 0.5f, 3.5f);
+    chimney(E, { 10.4f, 6.f, 2.9f }, { 1.2f, 2.f, 1.2f });
+
+    // C3 : reserve fermee -> traverser + noclip
+    add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 5.5f, 8.f);
+    add(E, Kind::Wall, 10.f, 14.f, 0, h, 5.25f, 5.75f);
+    chimney(E, { 12.f, 1.f, 7.f }, { 1.5f, 2.f, 1.5f });
+}
+
+// ---------------------------------------------------------------------------
+// Niveau 4 : + TEXTURE_NOT_FOUND. Gouffre geant, chemins invisibles au sol et au plafond.
+// ---------------------------------------------------------------------------
+void level4(World& w)
+{
+    auto& E = w.entities;
+    const float h = 9.f;
+    begin(w, { -11.f, 0.6f, 0.f }, { { -11.f, 0, 5.f }, { -12.f, 0, 6.f }, { -10.f, 0, 6.5f } });
+    floorRect(E, -14, -6, -8, 8);
+    floorRect(E, 10, 14, -8, 8);
+    ceilingRect(E, h, -14, -6, -8, 8);
+    ceilingRect(E, h, 10, 14, -8, 8);
+    shell(E, 14, 8, h);
+
+    // Chemin invisible au sol (dalles de 2 m) jusqu'a l'autre rive
+    const float floorPath[][2] = { { -5, 0 }, { -3, 0 }, { -1, 0 }, { -1, 2 }, { -1, 4 }, { 1, 4 }, { 3, 4 },
+                                   { 5, 4 }, { 5, 2 }, { 5, 0 }, { 5, -2 }, { 7, -2 }, { 9, -2 } };
+    for (auto& t : floorPath) floorRect(E, t[0] - 1, t[0] + 1, t[1] - 1, t[1] + 1, false);
+
+    // Chemin invisible au plafond jusqu'a une cheminee suspendue au-dessus du vide
+    const float ceilPath[][2] = { { -5, -4 }, { -3, -4 }, { -1, -4 }, { 1, -4 }, { 1, -6 } };
+    for (auto& t : ceilPath) ceilingRect(E, h, t[0] - 1, t[0] + 1, t[1] - 1, t[1] + 1, false);
+    chimney(E, { 1.f, h - 1.f, -6.6f }, { 1.2f, 2.f, 1.2f });   // C2 : gravite + textures
+
+    chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f });        // C1 : textures
+
+    // C3 : reserve fermee sur l'autre rive -> textures + noclip
+    add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 4.f, 8.f);
+    add(E, Kind::Wall, 10.f, 14.f, 0, h, 3.75f, 4.25f);
+    chimney(E, { 12.f, 1.f, 6.f }, { 1.5f, 2.f, 1.5f });
+
+    // C4 : corniche a 4,2 m -> textures + rennes (escalier vers +z)
+    reindeer(E, 11.f, -7.2f, 0, 1);
+    add(E, Kind::Wall, 10.f, 14.f, 3.8f, 4.2f, 0.f, 3.f);
+    chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f });
+}
+
+// ---------------------------------------------------------------------------
+// Foyer et decoration (piped.png), places dans chaque niveau d'apres sa taille et son depart
+// ---------------------------------------------------------------------------
 // Le halo lumineux de cette planche est semi-transparent (alpha < 0,95), les objets non
 constexpr float kDecorAlphaCut = 0.95f;
 SpriteSheet decorSheet;   // atlas : une frame par element de DecorSprite
@@ -61,11 +280,12 @@ const std::vector<Rectangle> kDecorRegions = {   // meme ordre que DecorSprite
 const Rectangle kFireArea = { 40, 440, 1040, 240 };   // rangee des flammes animees
 const SpriteAnim kFireAnim = { 0, 6, 10.f, true };
 
-// Foyer contre le mur du fond (z-), avec un corps solide
+// Foyer contre le mur du fond (z-), en face du depart ; corps solide = Wall avec ce modele
+constexpr int kFireplaceModel = -1;
 constexpr float kFireplaceHeight = 2.6f;
 constexpr float kFireplaceWidth = 1.7f;              // largeur du sprite a cette hauteur
 constexpr float kFireplaceDepth = 0.8f;
-const Vector3 kFireplaceFeet = { -7.f, 0.f, -kHalfZ + kFireplaceDepth };   // bas-centre de la face avant
+Vector3 fireplaceFeet{};                             // bas-centre de la face avant
 // Ouverture du foyer dans le sprite, en fraction de sa hauteur (mesure sur piped.png)
 constexpr float kFireBottom = 0.137f;
 constexpr float kFireHeight = 0.31f;
@@ -91,35 +311,133 @@ Vector3 rightOf(Facing f)
     }
 }
 
-void buildDecor()
+// Foyer (solide) et decoration du niveau qui vient d'etre construit
+void addDecor(World& w)
 {
+    const float hx = roomHX, hz = roomHZ, h = roomH;
     decors.clear();
-    const float fz = kFireplaceFeet.z;
-    // Autour du foyer
-    decors.push_back({ D_LOGS, { kFireplaceFeet.x - 1.4f, 0.f, fz - 0.3f }, 0.45f, FACE_POS_Z });
-    decors.push_back({ D_GIFTS, { kFireplaceFeet.x + 1.5f, 0.f, fz - 0.2f }, 0.75f, FACE_POS_Z });
-    // Sucres d'orge geants autour de la pile de cadeaux du depart
-    decors.push_back({ D_CANDY, { -12.6f, 0.f, 8.6f }, 1.1f, FACE_CAMERA });
-    decors.push_back({ D_CANDY, { -7.8f, 0.f, 8.8f }, 1.1f, FACE_CAMERA });
-    // Chaussettes accrochees au mur au-dessus de la pile
-    for (float x : { -12.f, -10.5f, -9.f })
-        decors.push_back({ D_STOCKING, { x, 1.7f, kHalfZ - 0.02f }, 0.6f, FACE_NEG_Z });
-    // Neige sur la pile de caisses
-    decors.push_back({ D_SNOW, { -0.8f, 3.f, -6.3f }, 0.25f, FACE_CAMERA });
-    decors.push_back({ D_SNOW, { 0.9f, 3.f, -5.6f }, 0.2f, FACE_CAMERA });
-    // Guirlande en haut des murs : noeud, houx, cloche
+
+    // Foyer contre le mur du fond, a la verticale du depart
+    fireplaceFeet = { spawn.x, 0.f, -hz + kFireplaceDepth };
+    Entity hearth = box(Kind::Wall, { spawn.x, kFireplaceHeight / 2, -hz + kFireplaceDepth / 2 },
+                        { kFireplaceWidth, kFireplaceHeight, kFireplaceDepth });
+    hearth.model = kFireplaceModel;
+    w.entities.push_back(hearth);
+    const float fz = fireplaceFeet.z;
+    decors.push_back({ D_LOGS, { spawn.x - 1.4f, 0.f, fz - 0.3f }, 0.45f, FACE_POS_Z });
+    decors.push_back({ D_GIFTS, { spawn.x + 1.5f, 0.f, fz - 0.2f }, 0.75f, FACE_POS_Z });
+
+    // Sucres d'orge de part et d'autre de la pile de cadeaux, chaussettes au mur derriere
+    if (!pile.empty()) {
+        float px = 0, pz = 0;
+        for (const Vec3& s : pile) { px += s.x; pz += s.z; }
+        px /= pile.size(); pz /= pile.size();
+        decors.push_back({ D_CANDY, { px - 2.2f, 0.f, pz + 0.6f }, 1.1f, FACE_CAMERA });
+        decors.push_back({ D_CANDY, { px + 2.2f, 0.f, pz + 0.6f }, 1.1f, FACE_CAMERA });
+        for (float dx : { -1.5f, 0.f, 1.5f })
+            decors.push_back({ D_STOCKING, { px + dx, 1.7f, hz - 0.02f }, 0.6f, FACE_NEG_Z });
+    }
+
+    // Guirlande en haut des murs exterieurs : noeud, houx, cloche
     const DecorSprite garland[] = { D_BOW, D_HOLLY, D_BELL, D_HOLLY };
     const float heights[] = { 0.6f, 0.45f, 0.5f, 0.45f };
-    constexpr float y = 5.2f, wall = 0.02f;
+    const float y = h - 1.6f, wall = 0.02f;
     int k = 0;
-    for (float x = -13.f; x <= 13.f; x += 2.f, ++k) {
-        decors.push_back({ garland[k % 4], { x, y, -kHalfZ + wall }, heights[k % 4], FACE_POS_Z });
-        decors.push_back({ garland[(k + 2) % 4], { x, y, kHalfZ - wall }, heights[(k + 2) % 4], FACE_NEG_Z });
+    for (float x = -hx + 2.f; x <= hx - 2.f; x += 2.f, ++k) {
+        decors.push_back({ garland[k % 4], { x, y, -hz + wall }, heights[k % 4], FACE_POS_Z });
+        decors.push_back({ garland[(k + 2) % 4], { x, y, hz - wall }, heights[(k + 2) % 4], FACE_NEG_Z });
     }
-    for (float z = -8.f; z <= 8.f; z += 2.f, ++k) {
-        decors.push_back({ garland[k % 4], { -kHalfX + wall, y, z }, heights[k % 4], FACE_POS_X });
-        decors.push_back({ garland[(k + 2) % 4], { kHalfX - wall, y, z }, heights[(k + 2) % 4], FACE_NEG_X });
+    for (float z = -hz + 2.f; z <= hz - 2.f; z += 2.f, ++k) {
+        decors.push_back({ garland[k % 4], { -hx + wall, y, z }, heights[k % 4], FACE_POS_X });
+        decors.push_back({ garland[(k + 2) % 4], { hx - wall, y, z }, heights[(k + 2) % 4], FACE_NEG_X });
     }
+}
+
+const LevelInfo kLevels[] = {
+    { "Premier jour au service colis",
+      "Ramasse les cadeaux et livre-les dans les cheminees.", 60.f, 0, 6.f },
+    { "Le premier plantage",
+      "Touche 1 : la gravite s'inverse. Le plafond devient le sol.", 75.f, 1, 8.f },
+    { "Fuite de memoire",
+      "Touche 2 : les murs se traversent. Pas les baies serveur, ni le sol.", 90.f, 2, 8.f },
+    { "Rennes en double",
+      "Touche 3 : les rennes se dupliquent en escalier. Attention au vide.", 110.f, 3, 9.f },
+    { "Ecran noir",
+      "Touche 4 : sans textures, les chemins invisibles apparaissent.", 150.f, 4, 9.f },
+};
+void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4 };
+}
+
+int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
+const LevelInfo& levelInfo(int index) { return kLevels[index]; }
+
+void buildLevel(World& w, int index)
+{
+    current = index;
+    kBuilders[index](w);
+    addDecor(w);
+    w.player = Entity{};
+    w.player.pos = spawn;
+    w.player.size = { 0.6f, 1.2f, 0.6f };
+    w.carryingGift = false;
+    w.timeLeft = kLevels[index].time;
+}
+
+void respawnPlayer(World& w)
+{
+    w.player.pos = spawn;
+    w.player.vel = {};
+    if (w.carryingGift) {
+        w.carryingGift = false;
+        spawnGiftAtPile(w);
+    }
+}
+
+bool isOutOfLevel(const World& w)
+{
+    const Vec3& p = w.player.pos;
+    float h = kLevels[current].height;
+    return p.y < -10.f || p.y > h + 10.f || std::fabs(p.x) > 40.f || std::fabs(p.z) > 40.f;
+}
+
+void spawnGiftAtPile(World& w)
+{
+    if (pile.empty()) return;
+    const Vec3& s = pile[GetRandomValue(0, (int)pile.size() - 1)];
+    // Leger decalage pour ne pas empiler deux cadeaux exactement au meme endroit
+    w.entities.push_back(gift({ s.x + GetRandomValue(-5, 5) / 10.f, s.y, s.z + GetRandomValue(-5, 5) / 10.f }));
+}
+
+int chimneyCount(const World& w)
+{
+    int n = 0;
+    for (const Entity& e : w.entities) n += e.kind == Kind::Chimney;
+    return n;
+}
+
+int chimneysDelivered(const World& w)
+{
+    int n = 0;
+    for (const Entity& e : w.entities) n += e.kind == Kind::Chimney && e.used;
+    return n;
+}
+
+bool isCeilingMounted(const Entity& c)
+{
+    return c.pos.y + c.size.y / 2 >= kLevels[current].height - 0.01f;
+}
+
+namespace {
+Color colorOf(Kind k)
+{
+    switch (k) {
+    case Kind::Floor:    return { 70, 60, 75, 255 };    // indestructible : gris violace
+    case Kind::Wall:     return { 150, 120, 90, 255 };
+    case Kind::Gift:     return { 40, 200, 90, 255 };
+    case Kind::Chimney:  return { 170, 60, 45, 255 };   // glitch textures seulement
+    case Kind::Reindeer: return { 140, 90, 50, 255 };
+    }
+    return MAGENTA;
 }
 
 // Pseudo-aleatoire stable (0..1) : les particules n'ont pas d'etat, tout depend du temps
@@ -169,13 +487,13 @@ void drawSmoke(Vector3 top, float t)
 void drawFireplace(float t)
 {
     Vector3 right = rightOf(FACE_POS_Z);
-    const Vector3& f = kFireplaceFeet;
+    const Vector3& f = fireplaceFeet;
     drawSpriteQuad(decorSheet, D_FIREPLACE, 0, { f.x, f.y, f.z + 0.01f }, kFireplaceHeight, right);
     // Flammes animees par-dessus celles du dessin
     Vector3 fire = { f.x, f.y + kFireplaceHeight * kFireBottom, f.z + 0.03f };
     drawSpriteQuad(fireSheet, spriteAnimFrame(kFireAnim, t), 0, fire, kFireplaceHeight * kFireHeight, right);
     drawSparks({ fire.x, fire.y + 0.15f, fire.z }, t);
-    drawSmoke({ f.x, f.y + kFireplaceHeight - 0.1f, -kHalfZ + kFireplaceDepth / 2 }, t);
+    drawSmoke({ f.x, f.y + kFireplaceHeight - 0.1f, f.z - kFireplaceDepth / 2 }, t);
 }
 
 void drawDecor(const Camera3D& camera)
@@ -186,91 +504,27 @@ void drawDecor(const Camera3D& camera)
     }
 }
 
-// --- Cadeaux : planche de 6 x 4 modeles, un modele au hasard par cadeau (dans Entity::model) ---
-constexpr int kGiftCols = 6, kGiftRows = 4;
-constexpr float kGiftSpriteHeight = 0.6f;   // m, un peu plus que la boite de collision (0,5 m)
-SpriteSheet giftSheet;
-
-Entity gift(float x, float y, float z)
+// Corps invisible d'une cheminee (pas une plateforme cachee) ?
+bool isChimneyBody(const World& w, const Entity& e)
 {
-    Entity e = box(Kind::Gift, { x, y + 0.25f, z }, { 0.5f, 0.5f, 0.5f });
-    e.model = GetRandomValue(0, kGiftCols * kGiftRows - 1);
-    return e;
+    for (const Entity& c : w.entities)
+        if (c.kind == Kind::Chimney && c.pos.x == e.pos.x && c.pos.y == e.pos.y && c.pos.z == e.pos.z) return true;
+    return false;
 }
 
-// Pile de cadeaux pres du depart (un nouveau cadeau y reapparait a chaque livraison)
-const Vec3 kPileSpawns[] = { { -10.f, 0.f, 6.f }, { -11.f, 0.f, 7.f }, { -9.f, 0.f, 7.5f } };
-// Reserve fermee : il faut traverser les murs (glitch clipping)
-const Vec3 kVaultSpawns[] = { { 12.f, 0.f, -7.f }, { 13.f, 0.f, -5.f }, { 11.f, 0.f, -8.5f } };
-
-Color colorOf(Kind k)
+void drawReindeer(Vector3 p, const Entity& e, Color c)
 {
-    switch (k) {
-    case Kind::Floor:    return { 90, 60, 40, 255 };
-    case Kind::Wall:     return { 150, 120, 90, 255 };
-    case Kind::Gift:     return { 40, 200, 90, 255 };
-    case Kind::Chimney:  return { 170, 60, 45, 255 };   // glitch textures seulement
-    case Kind::Reindeer: return { 140, 90, 50, 255 };
-    }
-    return MAGENTA;
+    DrawCube(p, e.size.x, e.size.y, e.size.z, c);
+    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
+    float dx = e.vel.x, dz = e.vel.z;
+    if (dx == 0 && dz == 0) dx = 1;
+    float half = std::fabs(dx) * e.size.x / 2 + std::fabs(dz) * e.size.z / 2;
+    Vector3 head = { p.x + dx * half, p.y + e.size.y * 0.6f, p.z + dz * half };
+    DrawCube(head, 0.5f, 0.5f, 0.5f, c);
+    DrawSphere({ head.x + dx * 0.28f, head.y, head.z + dz * 0.28f }, 0.1f, RED);   // nez
+    DrawCube({ head.x - dz * 0.2f, head.y + 0.4f, head.z - dx * 0.2f }, 0.06f, 0.4f, 0.06f, BEIGE);   // bois
+    DrawCube({ head.x + dz * 0.2f, head.y + 0.4f, head.z + dx * 0.2f }, 0.06f, 0.4f, 0.06f, BEIGE);
 }
-}
-
-void buildWorkshop(World& w)
-{
-    auto& E = w.entities;
-    E.clear();
-
-    // Sol et plafond
-    E.push_back(box(Kind::Floor, { 0, -kThick / 2, 0 }, { 2 * kHalfX, kThick, 2 * kHalfZ }));
-    E.push_back(box(Kind::Floor, { 0, kHeight + kThick / 2, 0 }, { 2 * kHalfX, kThick, 2 * kHalfZ }));
-
-    // Murs exterieurs
-    E.push_back(box(Kind::Wall, { -kHalfX - kThick / 2, kHeight / 2, 0 }, { kThick, kHeight, 2 * kHalfZ }));
-    E.push_back(box(Kind::Wall, {  kHalfX + kThick / 2, kHeight / 2, 0 }, { kThick, kHeight, 2 * kHalfZ }));
-    E.push_back(box(Kind::Wall, { 0, kHeight / 2, -kHalfZ - kThick / 2 }, { 2 * kHalfX, kHeight, kThick }));
-    E.push_back(box(Kind::Wall, { 0, kHeight / 2,  kHalfZ + kThick / 2 }, { 2 * kHalfX, kHeight, kThick }));
-
-    // Reserve fermee (coin x+, z-) : sans porte, accessible seulement en noclip
-    E.push_back(box(Kind::Wall, { 9.5f, kHeight / 2, -6.5f }, { 0.5f, kHeight, 7.f }));
-    E.push_back(box(Kind::Wall, { 12.25f, kHeight / 2, -3.25f }, { 5.5f, kHeight, 0.5f }));
-
-    // Etabli et caisses (obstacles)
-    E.push_back(box(Kind::Wall, { -4.f, 0.5f, 0.f }, { 4.f, 1.f, 2.f }));      // etabli
-    E.push_back(box(Kind::Wall, { 0.f, 1.5f, -6.f }, { 3.f, 3.f, 2.f }));      // pile de caisses
-
-    // Escalier de caisses colle a l'etagere (marches de 1 m max, sans trou)
-    E.push_back(box(Kind::Wall, { -0.75f, 0.5f, 4.f }, { 1.5f, 1.0f, 2.f }));
-    E.push_back(box(Kind::Wall, {  0.75f, 0.9f, 4.f }, { 1.5f, 1.8f, 2.f }));
-    E.push_back(box(Kind::Wall, {  2.25f, 1.3f, 4.f }, { 1.5f, 2.6f, 2.f }));
-    E.push_back(box(Kind::Wall, {  4.f, 3.f, 4.f }, { 2.f, 0.4f, 6.f }));      // etagere haute (dessus a 3,2 m)
-
-    // Cheminees (livraison)
-    chimney(E, { -14.f, 1.f, -9.f }, { 1.5f, 2.f, 1.5f }, 0);          // au sol : facile
-    chimney(E, { 4.f, 4.2f, 6.f }, { 1.5f, 2.f, 1.5f }, 3);            // sur l'etagere : par l'escalier
-    chimney(E, { 0.f, kHeight - 1.f, 8.f }, { 2.f, 2.f, 2.f }, 4);     // au plafond : gravite inversee
-
-    // Foyer decoratif (solide), dessine dans drawLevel
-    Entity hearth = box(Kind::Wall, { kFireplaceFeet.x, kFireplaceHeight / 2, -kHalfZ + kFireplaceDepth / 2 },
-                        { kFireplaceWidth, kFireplaceHeight, kFireplaceDepth });
-    hearth.visible = false;
-    E.push_back(hearth);
-
-    for (const Vec3& s : kPileSpawns) E.push_back(gift(s.x, s.y, s.z));
-    for (const Vec3& s : kVaultSpawns) E.push_back(gift(s.x, s.y, s.z));
-
-    w.player = Entity{};
-    w.player.kind = Kind::Reindeer;   // sans importance pour le lutin
-    w.player.pos = { -10.f, 0.6f, 2.f };
-    w.player.size = { 0.6f, 1.2f, 0.6f };
-    w.carryingGift = false;
-}
-
-void spawnGiftAtPile(World& w)
-{
-    const Vec3& s = kPileSpawns[GetRandomValue(0, 2)];
-    // Leger decalage pour ne pas empiler deux cadeaux exactement au meme endroit
-    w.entities.push_back(gift(s.x + GetRandomValue(-5, 5) / 10.f, s.y, s.z + GetRandomValue(-5, 5) / 10.f));
 }
 
 void loadLevel()
@@ -279,7 +533,6 @@ void loadLevel()
     chimneySheet = loadSpriteAtlas("assets/piped/up-piped.png", kChimneyRegions);
     decorSheet = loadSpriteAtlas("assets/piped/piped.png", kDecorRegions, kDecorAlphaCut);
     fireSheet = loadSpriteSheet("assets/piped/piped.png", 6, 1, kDecorAlphaCut, kFireArea);
-    buildDecor();
 }
 
 void unloadLevel()
@@ -299,36 +552,38 @@ void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 void drawLevel(const World& w, const Camera3D& camera)
 {
     for (const Entity& e : w.entities) {
-        if (!e.visible) continue;
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
         if (!w.texturesVisible) {
-            // Glitch textures : plus que des aretes
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, LIME);
+            // Glitch textures : plus que des aretes... et la geometrie cachee apparait
+            if (!e.visible) {
+                if (e.solid && !isChimneyBody(w, e))
+                    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, SKYBLUE);
+                continue;
+            }
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, e.kind == Kind::Floor ? VIOLET : LIME);
             continue;
         }
+        if (!e.visible) continue;
         if (e.kind == Kind::Gift) {
             drawGift(camera, e.model, { p.x, p.y - e.size.y / 2, p.z });
             continue;
         }
         if (e.kind == Kind::Chimney) {
-            // Sprite pose sur sa base, ou la tete en bas si la cheminee pend du plafond
-            bool hanging = e.pos.y + e.size.y / 2 >= kHeight - 0.01f;
-            float side = hanging ? -1.f : 1.f;
+            // Sprite pose sur sa base, ou la tete en bas si la cheminee pend du plafond ; vert une fois livree
+            float side = isCeilingMounted(e) ? -1.f : 1.f;
             Vector3 base = { p.x, p.y - side * (e.size.y / 2), p.z };
-            drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f });
+            drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f },
+                                e.used ? kDeliveredTint : WHITE);
             continue;
         }
+        if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
+        if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         DrawCube(p, e.size.x, e.size.y, e.size.z, c);
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }
 
-    if (!w.texturesVisible) {
-        // Glitch textures : le foyer (invisible, dessine en sprite) garde ses aretes
-        Vector3 hearth = { kFireplaceFeet.x, kFireplaceHeight / 2, -kHalfZ + kFireplaceDepth / 2 };
-        DrawCubeWires(hearth, kFireplaceWidth, kFireplaceHeight, kFireplaceDepth, LIME);
-        return;
-    }
+    if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
     float t = (float)GetTime();
     drawFireplace(t);
     drawDecor(camera);

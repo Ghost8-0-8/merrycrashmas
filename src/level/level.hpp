@@ -2,14 +2,37 @@
 #include "core/contract.hpp"
 #include "raylib.h"
 
-// Construit l'atelier du Pere Noel et place le lutin au depart.
-void buildWorkshop(World& world);
+// Un niveau = une piece de l'usine. Le niveau i donne acces aux i premiers bugs
+// de makeGlitches() ; le terminer debloque le bug suivant.
+struct LevelInfo {
+    const char* name;     // titre affiche
+    const char* intro;    // consigne affichee au debut du niveau
+    float time;           // secondes avant le crash
+    int bugs;             // nombre de bugs utilisables (dans l'ordre de makeGlitches)
+    float height;         // hauteur sous plafond
+};
+
+int levelCount();
+const LevelInfo& levelInfo(int index);
+
+// Construit le niveau et place le lutin au depart.
+void buildLevel(World& world, int index);
+// Chute dans un trou ou hors du monde : retour au depart, le cadeau porte retourne sur la pile.
+void respawnPlayer(World& world);
+// Vrai si le lutin est sorti du niveau (tombe dans un trou, aspire par un trou du plafond...).
+bool isOutOfLevel(const World& world);
 // Fait reapparaitre un cadeau sur la pile de depart (apres chaque livraison).
 void spawnGiftAtPile(World& world);
-// Planche des cadeaux : a charger apres InitWindow, a liberer avant CloseWindow.
+
+int chimneyCount(const World& world);
+int chimneysDelivered(const World& world);
+// Cheminee accrochee au plafond (ouverture et fleche vers le bas) ?
+bool isCeilingMounted(const Entity& chimney);
+
+// Planches de sprites du niveau : a charger apres InitWindow, a liberer avant CloseWindow.
 void loadLevel();
 void unloadLevel();
-// Dessine toutes les entites (appele dans BeginMode3D). Les cadeaux sont des sprites face a la camera.
+// Dessine toutes les entites (appele dans BeginMode3D). Cadeaux, cheminees et decor sont des sprites.
 void drawLevel(const World& world, const Camera3D& camera);
 // Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.
 // up : { 0, -1, 0 } pour un cadeau porte la tete en bas (gravite inversee).

@@ -52,7 +52,7 @@ CMakeLists.txt
 assets/            modèles .glb, textures, sons, police (Tâche 3)
 src/
   main.cpp         boucle principale (Tâche 1)
-  core/            contract.hpp, game.cpp : états de jeu, caméra, planificateur de glitchs (Tâche 1)
+  core/            contract.hpp, game.cpp (états, progression, caméra, panneau des bugs), menu.cpp, settings.cpp (Tâche 1)
   player/          lutin, mouvement, collisions (Tâche 1)
   level/           niveau de l'atelier (Tâche 1)
   glitches/        un fichier par glitch, registry (Tâche 2)
@@ -74,11 +74,11 @@ struct Vec3 { float x = 0, y = 0, z = 0; };
 
 // Ce qu'est une entite : decide des collisions et des interactions
 enum class Kind {
-    Floor,      // sol et plafond : toujours solides, meme en noclip
+    Floor,      // indestructible (sol, plafond, baies serveur) : toujours solide, meme en noclip
     Wall,       // murs, etageres, etablis : traversables en noclip
     Gift,       // cadeau a ramasser (non solide)
     Chimney,    // zone de livraison (non solide)
-    Reindeer,   // renne : solide, sert de plateforme
+    Reindeer,   // renne : solide, sert de plateforme ; vel = direction de son escalier (REINDEER_OVERFLOW)
 };
 
 // pos = centre de la boite, size = dimensions completes
@@ -86,7 +86,8 @@ struct Entity {
     Vec3 pos, vel, size;
     Kind kind = Kind::Wall;
     bool solid = true;
-    bool visible = true;
+    bool visible = true;        // false + solid = plateforme cachee (revelee par le glitch textures)
+    bool used = false;          // cheminee deja livree (une seule livraison par cheminee)
     int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
 };
 
@@ -97,19 +98,20 @@ struct World {
     Entity player;
     std::vector<Entity> entities;   // niveau, cadeaux, cheminees, rennes
     float gravity = 20.f;           // m/s^2, positif = vers le bas (vel.y -= gravity * dt)
-    float stability = 0.f;          // 0 a 1, monte quand on livre ; 1 = boss
-    float timeLeft = 120.f;         // compte a rebours avant crash total
+    float stability = 0.f;          // 0 a 1 : progression sur l'ensemble des niveaux ; 1 = boss
+    float timeLeft = 120.f;         // compte a rebours du niveau avant crash
     bool noclip = false;            // glitch clipping
     bool texturesVisible = true;    // glitch textures
     bool carryingGift = false;      // le lutin porte un cadeau
     std::vector<const char*> activeGlitches;   // noms des glitchs actifs (pour le HUD)
 };
 
-// Duree et frequence des glitchs : gerees par le moteur (src/core/game.cpp)
+// Les glitchs sont actives et coupes par le joueur (touches 1-4), une fois debloques par les niveaux
 class Glitch {
 public:
     virtual ~Glitch() = default;
     virtual const char* name() const = 0;
+    virtual const char* description() const { return ""; }   // ce que le joueur peut en faire (panneau des bugs)
     virtual void start(World&) = 0;
     virtual void update(World&, float dt) = 0;
     virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D
@@ -123,18 +125,19 @@ public:
 |---|---|---|
 | Glitchs | `src/glitches/registry.hpp` | `std::vector<std::unique_ptr<Glitch>> makeGlitches();` |
 | UI | `src/ui/ui.hpp` | `bool loadAssets(); void unloadAssets(); void drawHUD(const World&); void playSfx(int id);` |
+| Paramètres | `src/core/settings.hpp` | `Settings& settings();` : `musicVolume` et `sfxVolume` (0 à 1) sont à appliquer par l'UI à ses sons ; le volume général est appliqué par le moteur |
 | Boss | `src/boss/boss.hpp` | `void bossStart(World&); void bossUpdate(World&, float dt); void bossDraw(const World&); bool bossDone();` |
 
 La Tâche 1 appelle tout depuis `main.cpp`. Chaque module livre un stub vide dès la première heure pour que le projet compile en permanence.
 
 ## Cycle de vie d'un glitch
 
-1. Toutes les 20 secondes, le moteur prend au hasard un glitch de `makeGlitches()` qui n'est pas déjà actif. Il reste actif 30 secondes : deux glitchs se chevauchent donc souvent. Ces durées sont des constantes en haut de `src/core/game.cpp`, gérées par le moteur et non par le glitch.
-2. `start(world)` modifie l'état du monde.
-3. `update(world, dt)` est appelé à chaque frame, `draw(world)` pour les effets visuels (en 3D, entre `BeginMode3D` et `EndMode3D`).
-4. À la fin de sa durée, `stop(world)` annule exactement ce que `start` a fait. Le moteur tient à jour `world.activeGlitches` (noms affichables par le HUD).
+1. Le niveau `i` donne accès aux `i` premiers glitchs de `makeGlitches()` (l'ordre du registre est donc l'ordre de déblocage).
+2. Le joueur appuie sur la touche du glitch : le moteur appelle `start(world)`. Il appuie de nouveau : `stop(world)`.
+3. Tant qu'il est actif, `update(world, dt)` est appelé à chaque frame et `draw(world)` pour les effets visuels (en 3D, entre `BeginMode3D` et `EndMode3D`).
+4. En fin de niveau (réussi ou chrono écoulé), le moteur arrête tous les glitchs actifs. Le moteur tient à jour `world.activeGlitches` (noms affichables par le HUD).
 
-Règles : un glitch ne connaît jamais les autres, ses constantes (durée, intensité) sont en haut de son fichier, et `start`/`stop` sont symétriques.
+Règles : un glitch ne connaît jamais les autres, ses constantes (durée, intensité) sont en haut de son fichier, et `start`/`stop` sont symétriques. `description()` dit en quelques mots ce que le joueur peut en faire : elle s'affiche dans le panneau et sur l'écran de déblocage.
 
 Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des changements **relatifs** (`gravity = -gravity` au début, puis de nouveau à la fin) au lieu de sauvegarder puis restaurer une valeur absolue, qui écraserait l'effet d'un autre glitch.
 
@@ -148,13 +151,41 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 
 ## Moteur (Tâche 1)
 
-- **États** (`src/core/game.cpp`) : Titre → Partie → Boss → Victoire, ou Défaite quand le chrono atteint 0. Entrée lance ou relance. Les glitchs sont tous arrêtés en fin de partie et à l'entrée du boss.
-- **Partie** : 120 s. Chaque cadeau livré dans une cheminée ajoute 0,2 de stabilité (5 livraisons) ; à 1, le boss démarre. Après chaque livraison, un nouveau cadeau réapparaît sur la pile de départ : on ne peut jamais être bloqué faute de cadeau.
-- **Guidage** : l'écran titre explique le but. En partie, une barre en bas affiche l'objectif courant et le compteur de cadeaux, des flèches jaunes montrent les cadeaux (flèches rouges et colonne de lumière vers les cheminées quand on porte un cadeau), et « [E] Ramasser / Livrer » s'affiche quand l'action est possible.
-- **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
-- **Gravité** : le saut part toujours à l'opposé de la gravité et sa hauteur ne dépend pas de son intensité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
-- **Atelier** (`src/level/level.cpp`) : pièce de 30 × 20 × 8 m avec un établi, des caisses, un escalier de caisses (marches de 1 m max) qui mène à une étagère haute, une réserve fermée sans porte (cadeaux bonus accessibles en noclip) et trois cheminées en brique, solides : au sol (facile), sur l'étagère (par l'escalier), au plafond (gravité inversée). Chaque cheminée est un corps `Wall` invisible (collision) et une zone `Chimney` de même taille (dessin, livraison).
-- **Touches de debug** (en partie) : F1 déclenche un glitch, F2 inverse la gravité, F3 active le noclip, F4 ajoute 0,2 de stabilité.
+- **États** (`src/core/game.cpp`) : Menu principal → Niveau ⇄ Pause → Niveau terminé (écran bleu qui annonce le bug débloqué) → niveau suivant… → Boss → Victoire. Chrono écoulé : Défaite (réessayer ou menu). Sous-menus Paramètres, Comment jouer et Choisir un niveau, accessibles depuis le menu principal ou la pause ; on revient à l'écran d'origine.
+- **Menus** (`src/core/menu.cpp`) : widget générique, boutons, curseurs et cases, au clavier (flèches / ZQSD, Entrée, Échap) et à la souris (survol, clic, glisser un curseur). En jeu la souris est capturée, elle est libérée dans les menus. Échap ne quitte plus le jeu (`SetExitKey(KEY_NULL)`), il ouvre la pause ; tout est figé pendant la pause.
+- **Paramètres** (`src/core/settings.cpp`) : sauvegardés dans `settings.cfg` (une ligne `clé valeur`, ignoré par git) dans le dossier de lancement, à la sortie du menu Paramètres, à chaque niveau atteint et en quittant. Contient aussi `maxLevelReached` (Continuer, niveaux ouverts dans Choisir un niveau).
+- **Niveau** : livrer un cadeau dans chaque cheminée (`Entity::used`, ouverture verte une fois livrée). Un nouveau cadeau réapparaît sur la pile après chaque livraison. `world.stability` = progression sur l'ensemble des niveaux.
+- **Chutes** : sortir du niveau (trou dans le sol, trou dans le plafond en gravité inversée, sortie par les murs extérieurs en noclip) ramène au départ ; le cadeau porté retourne sur la pile. Bandeau « SEGMENTATION FAULT ».
+- **Guidage** : écran titre, bandeau de titre et de consigne au début de chaque niveau, barre d'objectif en bas (objectif, niveau, cheminées), flèches jaunes vers les cadeaux, flèches rouges et colonnes de lumière vers les cheminées à livrer, invite « [E] Ramasser / Livrer ».
+- **Panneau des bugs** (à droite) : bugs débloqués avec leur touche, leur description et leur état ON/OFF ; les autres sont « Verrouillé ».
+- **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond, baies serveur : indestructible, gris violacé) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
+- **Gravité** : le saut (1,4 m) part toujours à l'opposé de la gravité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
+- **Touches** : R recommence le niveau, F11 bascule le plein écran (fenêtre sans bordure). Debug : F5 termine le niveau, F6 rend tous les bugs disponibles.
+
+## Niveaux (`src/level/level.cpp`)
+
+Chaque niveau est une fonction `levelN()` qui pose ses boîtes avec `add(kind, x0, x1, y0, y1, z0, z1)` (bornes), plus des aides : `floorRect`, `ceilingRect` (avec ou sans trou), `shell` (murs extérieurs), `chimney`, `reindeer` (avec la direction de son escalier), plateformes invisibles (`visible = false`). Les réglages (nom, consigne, chrono, nombre de bugs, hauteur) sont dans `kLevels`.
+
+| Niveau | Chrono | Bugs | Cheminées et ce qu'elles demandent |
+|---|---|---|---|
+| 0 Premier jour au service colis | 60 s | aucun | au sol ; sur un bloc par un escalier de caisses |
+| 1 Le premier plantage | 75 s | gravité | au plafond ; derrière un mur de 5,8 m (passer par le plafond) ; sur un pilier de 5 m (couper la gravité au-dessus) |
+| 2 Fuite de mémoire | 90 s | + clipping | réserve fermée (clipping) ; salle suspendue à 4 m (gravité + clipping) ; coin fermé par des baies serveur indestructibles surmontées de murs (gravité + clipping) |
+| 3 Rennes en double | 110 s | + rennes | gouffre de 6 m sans plafond, deux rennes font le pont aller et retour ; cheminée de l'autre rive ; pilier (rennes + gravité) ; réserve (rennes + clipping) |
+| 4 Écran noir | 150 s | + textures | gouffre géant : chemin invisible au sol jusqu'à l'autre rive (textures) ; cheminée suspendue au bout d'un chemin invisible au plafond (gravité + textures) ; réserve (textures + clipping) ; corniche (textures + rennes) |
+
+Toutes ces solutions sont vérifiées par un scénario automatique : chaque cheminée est atteinte avec ses bugs, et bloquée sans eux.
+
+## Glitchs livrés (`src/glitches/`)
+
+| Touche | Nom | Effet | Fichier |
+|---|---|---|---|
+| 1 | `GRAVITY_OVERFLOW` | gravité inversée (relatif : `gravity = -gravity`) | `inverted_gravity.cpp` |
+| 2 | `COLLISION_NOT_FOUND` | `noclip` : murs traversables, sol et plafond restent solides | `noclip.cpp` |
+| 3 | `REINDEER_OVERFLOW` | chaque renne est copié 4 fois en escalier dans la direction de son `vel` (+0,8 m par copie) ; les copies sont retirées à l'arrêt | `duplicated_reindeer.cpp` |
+| 4 | `TEXTURE_NOT_FOUND` | rendu fil de fer, révèle les plateformes cachées | `missing_textures.cpp` |
+
+L'ordre du registre est l'ordre de déblocage (niveau 1 → touche 1, etc.). Écrits par la Tâche 1 pour rendre le level design jouable : la Tâche 2 les reprend, les améliore (effets visuels dans `draw()`, sons) et en ajoute d'autres.
 
 ## Conventions
 

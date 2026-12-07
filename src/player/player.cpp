@@ -80,13 +80,16 @@ int giftInReach(const World& w)
     return -1;
 }
 
-bool chimneyInReach(const World& w)
+// Index de la cheminee pas encore livree a portee, ou -1
+int chimneyInReach(const World& w)
 {
     Entity reach = w.player;   // zone d'interaction un peu plus large que le lutin
     reach.size = { reach.size.x + 1.f, reach.size.y + 1.f, reach.size.z + 1.f };
-    for (const Entity& e : w.entities)
-        if (e.kind == Kind::Chimney && overlaps(reach, e)) return true;
-    return false;
+    for (size_t i = 0; i < w.entities.size(); ++i) {
+        const Entity& e = w.entities[i];
+        if (e.kind == Kind::Chimney && !e.used && overlaps(reach, e)) return (int)i;
+    }
+    return -1;
 }
 
 void interact(World& w)
@@ -100,10 +103,10 @@ void interact(World& w)
         playSfx(SFX_PICKUP);
         return;
     }
-    if (chimneyInReach(w)) {
+    int c = chimneyInReach(w);
+    if (c >= 0) {
+        w.entities[c].used = true;   // une seule livraison par cheminee
         w.carryingGift = false;
-        w.stability += kStabilityPerGift;
-        if (w.stability > 1.f) w.stability = 1.f;
         playSfx(SFX_DELIVER);
         spawnGiftAtPile(w);
     }
@@ -111,7 +114,7 @@ void interact(World& w)
 }
 
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
-bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w); }
+bool canDeliver(const World& w) { return w.carryingGift && chimneyInReach(w) >= 0; }
 
 void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
 {
@@ -155,12 +158,6 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     moveAxis(w, 0, p.vel.x * dt);
     moveAxis(w, 2, p.vel.z * dt);
     moveAxis(w, 1, p.vel.y * dt);
-
-    // Filet de securite : sorti du monde, retour au depart
-    if (p.pos.y < -20.f || p.pos.y > 30.f || std::fabs(p.pos.x) > 40.f || std::fabs(p.pos.z) > 40.f) {
-        p.pos = { -10.f, 0.6f, 2.f };
-        p.vel = {};
-    }
 
     if (IsKeyPressed(KEY_E)) interact(w);
 }
