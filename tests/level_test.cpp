@@ -297,7 +297,8 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
                 break;
             }
             steer(s, b);
-            if (!s.step()) break;
+            // Serveur plante (finale) : le temps ne s'ecoule plus, une action qui attendrait tournerait sans fin
+            if (!s.step() || s.serverDown) break;
         }
         const Vec3& p = s.w.player.pos;
         if (verbose)
