@@ -68,6 +68,7 @@ private:
     void drawScreenFx();
     void drawOffscreenMarkers();   // fleches au bord de l'ecran vers les objectifs hors champ
     void spawnFx();
+    const char* currentHint() const;   // indice de la cheminee non livree la plus proche, si le joueur bloque
     void rollbackTrailFx();
 
     World world;
@@ -77,6 +78,8 @@ private:
     Menu menu;
     int level = 0;
     bool debugAllBugs = false;   // F6 : tous les bugs disponibles
+    bool juryMode = false;       // F9 (soutenance) : tous les niveaux ouverts, F5 passe le niveau ; non sauvegarde
+    int lastUnlocked() const;    // dernier niveau jouable (progression, ou tous en mode jury)
     bool quitRequested = false;
     bool nextLevelPending = false;   // transition en cours : le niveau change au pic du glitch
 
@@ -116,6 +119,7 @@ private:
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
     float playTime = 0.f;
+    float stuckTime = 0.f;        // s depuis le debut du niveau ou la derniere livraison (indice a kHintDelay)
     std::deque<std::pair<float, Vector3>> trail;   // positions recentes (trainee du retour en arriere)
 
     float shake = 0.f;        // 0 a 1, decroit ; secousse = shake^2

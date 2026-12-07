@@ -30,6 +30,8 @@ int chimneyCount(const World& world);
 int chimneysDelivered(const World& world);
 // Cheminee accrochee au plafond (ouverture et fleche vers le bas) ?
 bool isCeilingMounted(const Entity& chimney);
+// Indice du mode histoire pour cette cheminee (affiche si le joueur bloque), nullptr s'il n'y en a pas
+const char* chimneyHint(const Entity& chimney);
 
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
 // Renvoie true si le lutin est ecrase (pousse contre un solide sans aucune place libre).

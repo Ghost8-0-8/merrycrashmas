@@ -81,6 +81,7 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Recommencer le niveau | R |
 | Pause | Échap ou P |
 | Plein écran | F11 |
+| Mode jury (soutenance) : tous les niveaux ouverts, F5 termine le niveau | F9 |
 | Menus | flèches / ZQSD ou souris, Entrée pour valider, Échap pour revenir |
 
 ## Lancer le jeu
