@@ -20,6 +20,31 @@ constexpr float kCoolOneBug = 0.05f;          // par seconde avec un seul bug ac
 constexpr float kCoolNoBug = 0.2f;            // par seconde sans aucun bug actif
 constexpr float kHeatWarning = 0.75f;         // la jauge clignote au-dela
 
+// --- Retours visuels ---
+constexpr float kShakeDecay = 10.f;           // 1/s, amortissement de la secousse
+constexpr float kGlitchDecay = 2.5f;          // par seconde, parasites d'un evenement
+constexpr float kFlashDecay = 3.f;            // par seconde, opacite du flash
+constexpr float kFovKick = 14.f;              // degres en plus quand la gravite s'inverse
+constexpr float kFovDecay = 5.f;              // 1/s
+constexpr float kGlitchRate = 10.f;           // motifs de parasites par seconde (bas : pas de clignotement agressif)
+constexpr float kGlitchMaxShift = 80.f;       // px, decalage max d'une bande d'ecran
+constexpr float kHeatGlitchStart = 0.5f;      // la surchauffe brouille l'ecran au-dela
+const Color kCrashColor = { 255, 40, 40, 255 };
+// Une couleur par bug (dans l'ordre du registre) pour le flash d'activation
+const Color kBugColors[] = {
+    { 80, 200, 255, 255 }, { 255, 80, 200, 255 }, { 120, 255, 120, 255 }, { 255, 220, 80, 255 },
+    { 160, 120, 255, 255 }, { 255, 140, 60, 255 }, { 80, 255, 220, 255 }, { 255, 110, 110, 255 },
+};
+Color bugColor(size_t i) { return kBugColors[i % (sizeof(kBugColors) / sizeof(kBugColors[0]))]; }
+
+// Pseudo-aleatoire stable (0..1) : un motif de parasites tient 1/kGlitchRate s
+float hash01(int i)
+{
+    unsigned h = (unsigned)i * 2654435761u;
+    h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+    return (h & 0xFFFF) / 65535.f;
+}
+
 // --- Camera troisieme personne ---
 constexpr float kCamDistance = 7.f;
 constexpr float kCamTargetHeight = 1.f;
@@ -104,7 +129,11 @@ Game::Game()
     openMenu(GameState::MainMenu);
 }
 
-Game::~Game() { stopAllGlitches(); }
+Game::~Game()
+{
+    stopAllGlitches();
+    if (sceneTarget.id != 0) UnloadRenderTexture(sceneTarget);
+}
 
 int Game::bugsAvailable() const
 {
@@ -118,6 +147,9 @@ void Game::startLevel(int index)
     glitches = makeGlitches();   // etat interne des glitchs remis a zero (historique du rollback...)
     level = index;
     heat = 0.f;
+    fxShake = fxGlitch = fxFlash = fxFov = 0.f;
+    lastGravitySign = 1.f;
+    lastDelivered = 0;
     world = World{};
     world.stability = (float)index / levelCount();
     buildLevel(world, index);
@@ -176,6 +208,7 @@ void Game::toggleGlitch(size_t index)
             return;
         }
         resetPlayerMotion();
+        feedback(0.1f, 0.45f, bugColor(index), 0.3f);
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH instant : %s", g->name());
         return;
@@ -196,6 +229,7 @@ void Game::toggleGlitch(size_t index)
             unstickPlayer(world);   // deja coince avant : on le sort
         }
         active.erase(it);
+        feedback(0.06f, 0.2f, bugColor(index), 0.1f);
         auto& names = world.activeGlitches;
         names.erase(std::find(names.begin(), names.end(), g->name()));
         TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
@@ -210,6 +244,7 @@ void Game::toggleGlitch(size_t index)
         }
         active.push_back(g);
         world.activeGlitches.push_back(g->name());
+        feedback(0.12f, 0.35f, bugColor(index), 0.25f);
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
     }
@@ -228,6 +263,7 @@ void Game::updateHeat(float dt)
     heat = 0.f;
     playSfx(SFX_CRASH);
     showBanner("CPU OVERHEAT", "Trop de bugs en meme temps : tout est coupe, retour au depart");
+    feedback(0.4f, 1.f, kCrashColor, 0.45f);   // plus fort qu'un plantage ordinaire
     TraceLog(LOG_INFO, "GLITCH surchauffe : tous les bugs coupes");
 }
 
@@ -236,6 +272,38 @@ void Game::showBanner(const char* title, const char* text)
     bannerTitle = title;
     bannerText = text;
     bannerTime = kFallBannerDuration;
+    // Ces bandeaux annoncent tous un plantage (chute, piege, bug refuse) : flash rouge et parasites
+    feedback(0.25f, 0.6f, kCrashColor, 0.35f);
+}
+
+void Game::feedback(float shake, float glitch, Color flash, float flashAlpha)
+{
+    fxShake = std::max(fxShake, shake);
+    fxGlitch = std::max(fxGlitch, glitch);
+    if (flashAlpha >= fxFlash) {
+        fxFlash = flashAlpha;
+        fxFlashColor = flash;
+    }
+}
+
+void Game::updateFx(float dt)
+{
+    fxShake *= std::exp(-kShakeDecay * dt);
+    fxFov *= std::exp(-kFovDecay * dt);
+    fxGlitch = std::max(0.f, fxGlitch - kGlitchDecay * dt);
+    fxFlash = std::max(0.f, fxFlash - kFlashDecay * dt);
+}
+
+float Game::glitchAmount() const
+{
+    float g = fxGlitch;
+    if (state == GameState::Playing || state == GameState::Paused) {
+        // Surchauffe : l'ecran se brouille de plus en plus, avec des pics une fois dans le rouge
+        float h = std::clamp((heat - kHeatGlitchStart) / (1.f - kHeatGlitchStart), 0.f, 1.f);
+        g = std::max(g, 0.35f * h);
+        if (heat >= kHeatWarning && hash01((int)(GetTime() * 4.f)) > 0.6f) g = std::max(g, 0.7f);
+    }
+    return std::min(g, 1.f);
 }
 
 void Game::updateCamera(float dt)
@@ -307,6 +375,13 @@ void Game::updatePlaying(float dt)
     updateCamera(dt);
     updateHeat(dt);
 
+    // Gravite qui s'inverse : le champ de vision s'ouvre d'un coup puis revient
+    float gravitySign = world.gravity >= 0 ? 1.f : -1.f;
+    if (gravitySign != lastGravitySign) {
+        fxFov = kFovKick;
+        lastGravitySign = gravitySign;
+    }
+
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
         playSfx(SFX_CRASH);
@@ -318,6 +393,8 @@ void Game::updatePlaying(float dt)
     }
 
     int total = chimneyCount(world), done = chimneysDelivered(world);
+    if (done > lastDelivered) feedback(0.05f, 0.f, GOLD, 0.2f);   // livraison : flash dore
+    lastDelivered = done;
     world.stability = (level + (total ? (float)done / total : 1.f)) / levelCount();
 
     if (total > 0 && done == total) {
@@ -374,6 +451,7 @@ void Game::openMenu(GameState s)
         menu.slider("Volume effets", &st.sfxVolume, 0.f, 1.f, 0.05f);
         menu.toggle("Plein ecran (F11)", &st.fullscreen);
         menu.toggle("Afficher les FPS", &st.showFps);
+        menu.toggle("Effets de glitch a l'ecran", &st.screenFx);
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Controls:
@@ -457,6 +535,7 @@ void Game::update(float dt)
 
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
     camera.fovy = settings().fov;
+    if (state != GameState::Paused) updateFx(dt);   // en pause, tout est fige
 
     if (IsKeyPressed(KEY_F11)) {
         settings().fullscreen = !settings().fullscreen;
@@ -662,20 +741,86 @@ void Game::drawPlayingHud(bool banner)
     if (banner) drawBanner();
 }
 
-void Game::draw()
+void Game::drawScene(const Camera3D& cam)
 {
-    BeginDrawing();
     ClearBackground({ 20, 24, 40, 255 });
-
-    BeginMode3D(camera);
-    drawLevel(world, camera);
-    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
+    BeginMode3D(cam);
+    drawLevel(world, cam);
+    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
     if (state == GameState::Playing) drawMarkers(world);
     for (Glitch* g : active) g->draw(world);
     if (state == GameState::Playing)   // apercu des glitchs instantanes (ex. ou ramene le retour en arriere)
         for (int i = 0; i < bugsAvailable(); ++i)
             if (glitches[i]->instant()) glitches[i]->draw(world);
     EndMode3D();
+}
+
+// Scene rendue dans sceneTarget, redessinee en bandes decalees, couleurs separees, lignes de balayage
+void Game::drawGlitchedScene(float g)
+{
+    const Texture2D& tex = sceneTarget.texture;
+    const float W = (float)tex.width, H = (float)tex.height;
+    const int seed = (int)(GetTime() * kGlitchRate);
+    ClearBackground(BLACK);   // visible dans l'espace laisse par une bande decalee
+
+    // Bandes horizontales, certaines decalees (la texture d'un rendu est a l'envers : hauteur negative)
+    float y = 0.f;
+    for (int i = 0; y < H; ++i) {
+        float bh = std::min(H - y, H * (0.04f + 0.14f * hash01(seed * 31 + i * 7)));
+        bool shifted = hash01(seed * 17 + i * 13 + 5) > 0.55f;
+        float dx = shifted ? (hash01(seed * 7 + i * 3 + 1) - 0.5f) * 2.f * g * kGlitchMaxShift : 0.f;
+        DrawTextureRec(tex, { 0.f, H - y - bh, W, -bh }, { dx, y }, WHITE);
+        y += bh;
+    }
+    // Separation des couleurs (rouge d'un cote, bleu de l'autre)
+    if (g > 0.25f) {
+        float k = g * 6.f;
+        unsigned char a = (unsigned char)(90.f * g);
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawTextureRec(tex, { 0.f, 0.f, W, -H }, { k, 0.f }, { 255, 0, 0, a });
+        DrawTextureRec(tex, { 0.f, 0.f, W, -H }, { -k, 0.f }, { 0, 60, 255, a });
+        EndBlendMode();
+    }
+    // Lignes de balayage et quelques blocs de couleur (pixels morts)
+    for (int ly = 0; ly < (int)H; ly += 3) DrawRectangle(0, ly, (int)W, 1, { 0, 0, 0, (unsigned char)(60.f * g) });
+    int blocks = (int)(g * 10.f);
+    for (int i = 0; i < blocks; ++i) {
+        Color c = ColorAlpha(bugColor((size_t)(hash01(seed * 5 + i) * 8.f)), 0.5f * g);
+        DrawRectangle((int)(hash01(seed * 11 + i * 3) * W), (int)(hash01(seed * 13 + i * 5) * H),
+                      (int)(20.f + 120.f * hash01(seed * 3 + i)), (int)(4.f + 14.f * hash01(seed * 19 + i)), c);
+    }
+}
+
+void Game::draw()
+{
+    BeginDrawing();
+    const bool fx = settings().screenFx;
+
+    // Camera de rendu : secousse (translation) et champ de vision elargi, sans toucher a la camera suivie
+    Camera3D cam = camera;
+    cam.fovy = camera.fovy + fxFov;
+    if (fx && fxShake > 0.001f) {
+        float t = (float)GetTime();
+        Vector3 o = { fxShake * std::sin(t * 53.f), fxShake * std::sin(t * 61.f + 1.f), fxShake * std::sin(t * 47.f + 2.f) };
+        cam.position = { cam.position.x + o.x, cam.position.y + o.y, cam.position.z + o.z };
+        cam.target = { cam.target.x + o.x, cam.target.y + o.y, cam.target.z + o.z };
+    }
+
+    float g = fx ? glitchAmount() : 0.f;
+    if (g > 0.01f) {
+        int w = GetScreenWidth(), h = GetScreenHeight();
+        if (sceneTarget.id == 0 || sceneTarget.texture.width != w || sceneTarget.texture.height != h) {
+            if (sceneTarget.id != 0) UnloadRenderTexture(sceneTarget);
+            sceneTarget = LoadRenderTexture(w, h);
+        }
+        BeginTextureMode(sceneTarget);
+        drawScene(cam);
+        EndTextureMode();
+        drawGlitchedScene(g);
+    } else {
+        drawScene(cam);   // rendu direct (garde l'anticrenelage MSAA)
+    }
+    if (fx && fxFlash > 0.01f) DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), ColorAlpha(fxFlashColor, fxFlash));
 
     switch (state) {
     case GameState::Playing: drawPlayingHud(); break;

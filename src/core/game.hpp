@@ -26,6 +26,13 @@ private:
     void toggleGlitch(size_t glitchIndex);
     void showBanner(const char* title, const char* text);   // bandeau court (chute, bug refuse)
     void updateHeat(float dt);     // surchauffe du serveur : le cout des bugs cumules
+
+    // Retours visuels : secousse de camera, flash, parasites a l'ecran (reglages en haut de game.cpp)
+    void feedback(float shake, float glitch, Color flash, float flashAlpha);
+    void updateFx(float dt);
+    float glitchAmount() const;    // intensite des parasites cette frame (evenements + surchauffe)
+    void drawScene(const Camera3D& cam);
+    void drawGlitchedScene(float amount);
     bool isActive(const Glitch* g) const;
     int bugsAvailable() const;
     void updatePlaying(float dt);
@@ -54,6 +61,16 @@ private:
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
     float heat = 0.f;   // 0 a 1 : charge du serveur, 1 = surchauffe (tous les bugs coupes, retour au depart)
+
+    // Etat des retours visuels (tout decroit tout seul)
+    float fxShake = 0.f;           // amplitude de la secousse (m)
+    float fxGlitch = 0.f;          // parasites declenches par un evenement (0 a 1)
+    float fxFlash = 0.f;           // opacite du flash plein ecran
+    Color fxFlashColor = WHITE;
+    float fxFov = 0.f;             // degres ajoutes au champ de vision (gravite qui s'inverse)
+    float lastGravitySign = 1.f;
+    int lastDelivered = 0;         // pour detecter une livraison
+    RenderTexture2D sceneTarget{}; // scene 3D, decoupee en bandes quand il y a des parasites
 
     // Bandeau d'information (debut de niveau, chute...)
     std::string bannerTitle;
