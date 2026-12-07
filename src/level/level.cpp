@@ -1706,6 +1706,84 @@ void drawGroundShadows(const World& w, float t)
     rlEnableDepthMask();
 }
 
+// --- Abime sous les gouffres : puits de brique qui s'enfonce dans le noir, fond "segfault" ---
+// Les dalles de sol cachent tout sauf les trous : rien a calculer par niveau.
+constexpr float kVoidBottom = -10.5f;        // isOutOfLevel coupe a -10 m
+constexpr float kVoidTopShade = 0.45f;       // parois : gris en haut, noir en bas
+const Color kVoidGrid = { 140, 20, 40, 255 };
+constexpr int kVoidBits = 60;                // donnees qui remontent du fond
+constexpr float kVoidBitSize = 0.06f;
+constexpr float kVoidBitTop = -1.5f;
+
+// Quad texture avec une couleur par sommet (degrade)
+void texQuadShaded(unsigned int texId, const Vector3 p[4], const Vector2 uv[4], const Color c[4])
+{
+    rlSetTexture(texId);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < 4; ++i) {
+        rlColor4ub(c[i].r, c[i].g, c[i].b, c[i].a);
+        rlTexCoord2f(uv[i].x, uv[i].y);
+        rlVertex3f(p[i].x, p[i].y, p[i].z);
+    }
+    rlEnd();
+}
+
+// wire : glitch textures, la grille seule. Anime avec l'horloge des objets mobiles (fige en deadlock).
+void drawVoid(const World& w, float t, bool wire)
+{
+    // Parois depuis le niveau du sol : pas de fente entre le bas des murs et le haut du puits
+    const float hx = roomHX, hz = roomHZ, top = 0.f, bot = kVoidBottom, bt = kBrickTile;
+    const float clock = moverTime;
+    if (!wire) {
+        rlDisableBackfaceCulling();
+        const Color hi = gray(kVoidTopShade), lo = BLACK;
+        const Color cs[4] = { hi, hi, lo, lo };
+        for (float s : { -1.f, 1.f }) {
+            Vector3 px[4] = { { s * hx, top, -hz }, { s * hx, top, hz }, { s * hx, bot, hz }, { s * hx, bot, -hz } };
+            Vector2 ux[4] = { { -hz / bt, -top / bt }, { hz / bt, -top / bt }, { hz / bt, -bot / bt }, { -hz / bt, -bot / bt } };
+            texQuadShaded(brick.id, px, ux, cs);
+            Vector3 pz[4] = { { -hx, top, s * hz }, { hx, top, s * hz }, { hx, bot, s * hz }, { -hx, bot, s * hz } };
+            Vector2 uz[4] = { { -hx / bt, -top / bt }, { hx / bt, -top / bt }, { hx / bt, -bot / bt }, { -hx / bt, -bot / bt } };
+            texQuadShaded(brick.id, pz, uz, cs);
+        }
+        Vector3 fb[4] = { { -hx, bot, -hz }, { hx, bot, -hz }, { hx, bot, hz }, { -hx, bot, hz } };
+        Vector2 uv0[4] = {};
+        texQuad(rlGetTextureIdDefault(), fb, uv0, BLACK);
+        rlSetTexture(0);
+        rlDrawRenderBatchActive();
+        rlEnableBackfaceCulling();
+    }
+    // Grille du fond qui pulse, lignes en z qui defilent
+    const Color grid = ColorAlpha(kVoidGrid, 0.55f + 0.3f * std::sin(clock * 2.5f));
+    const float gy = bot + 0.01f;
+    for (float x = std::ceil(-hx); x <= hx; x += 1.f) DrawLine3D({ x, gy, -hz }, { x, gy, hz }, grid);
+    for (float z = -hz + std::fmod(clock * 0.6f, 1.f); z <= hz; z += 1.f) DrawLine3D({ -hx, gy, z }, { hx, gy, z }, grid);
+
+    // Petits cubes de donnees qui remontent et s'effacent ; sous un solide enterre (cave du niveau 5,
+    // puits) ils s'arretent avant
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    for (int i = 0; i < kVoidBits; ++i) {
+        float x = -hx + 2.f * hx * hash01(i * 13 + 1), z = -hz + 2.f * hz * hash01(i * 17 + 5);
+        float stop = kVoidBitTop;
+        for (const Entity& e : w.entities) {
+            float eTop = e.pos.y + e.size.y / 2;
+            if (!e.solid || eTop > -0.5f) continue;
+            if (std::fabs(x - e.pos.x) * 2 < e.size.x + 0.2f && std::fabs(z - e.pos.z) * 2 < e.size.z + 0.2f)
+                stop = std::fmin(stop, e.pos.y - e.size.y / 2 - 0.3f);
+        }
+        if (stop <= bot + 1.f) continue;
+        float life = 4.f + 3.f * hash01(i * 7 + 2);
+        float p = std::fmod(clock / life + hash01(i), 1.f);
+        float y = bot + 0.5f + p * (stop - bot - 0.5f);
+        Color c = i % 2 ? Color{ 255, 60, 60, 255 } : Color{ 80, 200, 255, 255 };
+        float a = std::sin(p * PI) * (0.6f + 0.4f * std::sin(t * 9.f + i));
+        DrawCube({ x, y, z }, kVoidBitSize, kVoidBitSize, kVoidBitSize, ColorAlpha(c, a));
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
 // --- Pieges et plateformes mobiles : acier, rayures jaune / noir ---
 constexpr float kStripeTile = 0.4f;          // m couverts par le motif de rayures
 const Color kStripeYellow = { 240, 190, 30, 255 };
@@ -2002,9 +2080,10 @@ void drawLevel(const World& w, const Camera3D& camera)
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }
 
-    if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
+    if (!w.texturesVisible) { drawVoid(w, t, true); return; }   // glitch textures : plus de sprites de decor
     drawGroundShadows(w, t);
     drawHouse(w, t);
+    drawVoid(w, t, false);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
     drawDecor(camera, t);
