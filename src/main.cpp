@@ -54,6 +54,7 @@ Capture readCapture()
         else if (k == "pitch" && !f.empty()) c.setup.pitch = f[0];
         else if (k == "move" && f.size() == 2) { c.setup.fwd = f[0]; c.setup.side = f[1]; }
         else if (k == "banner") c.setup.banner = v != "0";
+        else if (k == "jury") c.setup.jury = v != "0";
         else if (k == "menu") c.menu = v;
     }
     if (c.times.empty()) c.times.push_back(1.f);

@@ -40,6 +40,8 @@ public:
     bool hovered() const { return selectionChanged; }
     // Dessine le menu centre horizontalement, premier element a la hauteur y.
     void draw(int y);
+    // Aide du bas : "Echap : retour" seulement si Echap fait quelque chose sur cet ecran
+    void showBackHint(bool on) { backHint = on; }
 
 private:
     int handleInput();              // entrees clavier / souris, appele par update()
@@ -54,6 +56,7 @@ private:
     bool selectionChanged = false;
     bool fresh = true;              // premier update apres clear() : pas de son de survol
     bool dragging = false;
+    bool backHint = true;
     // Animation : fondu a l'ouverture, cadre de selection qui glisse, bouton survole qui grossit
     float openTime = 0.f;
     float selY = -1.f;

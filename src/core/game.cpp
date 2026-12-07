@@ -282,6 +282,28 @@ void drawVignette(Color edge, int b)
     DrawRectangleGradientH(w - b, 0, b, h, none, edge);
 }
 
+// Titre du menu principal : couleurs decalees (rouge / cyan), et de temps en temps
+// le titre se decoupe en bandes qui glissent (pas si les flashs sont coupes)
+void drawGlitchTitle(const char* text, int y, int size)
+{
+    int w = GetScreenWidth(), x = (w - MeasureText(text, size)) / 2;
+    float t = (float)GetTime();
+    DrawText(text, x + 4, y + 5, size, { 0, 0, 0, 120 });
+    DrawText(text, x - 3, y, size, { 255, 40, 120, 150 });
+    DrawText(text, x + 3, y, size, { 40, 255, 255, 150 });
+    if (!settings().screenFlashes || std::fmod(t, 2.7f) > 0.12f) {
+        DrawText(text, x, y, size, RAYWHITE);
+        return;
+    }
+    const int bands = 3, bh = size / bands + 1, seed = (int)(t * 25.f);
+    for (int i = 0; i < bands; ++i) {
+        int dx = (int)((hash01(seed * 7 + i * 13) - 0.5f) * 28.f);
+        BeginScissorMode(0, y + i * bh, w, bh);
+        DrawText(text, x + dx, y, size, RAYWHITE);
+        EndScissorMode();
+    }
+}
+
 // Texte (ombre) qui tient dans maxW px : la taille baisse d'un cran a la fois, 10 px au minimum
 void drawFitted(const char* text, int x, int y, int size, int maxW, Color c)
 {
@@ -716,9 +738,10 @@ void Game::orbitCamera(float dt)
     // Vue d'ensemble du niveau qui tourne lentement, en restant dans la piece
     static float angle = 0.f;
     angle += dt * 0.12f;
+    // Assez bas et vise vers le fond pour montrer le decor (sapin, cheminees, fenetres) plutot que la moquette
     float h = levelInfo(level).height;
-    camera.target = { 0.f, h * 0.2f, 0.f };
-    camera.position = { std::sin(angle) * 7.5f, h * 0.8f, std::cos(angle) * 5.f };
+    camera.target = { 0.f, h * 0.3f, -2.f };
+    camera.position = { std::sin(angle) * 7.5f, h * 0.55f, std::cos(angle) * 5.f };
     camera.up = { 0.f, 1.f, 0.f };
 }
 
@@ -890,7 +913,7 @@ void Game::openMenu(GameState s)
     switch (s) {
     case GameState::MainMenu: {
         int cont = std::min(lastUnlocked(), levelCount() - 1);
-        menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)), cont > 0);
+        if (cont > 0) menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)));   // rien a continuer au premier lancement
         menu.button(ID_NEW_GAME, "Nouvelle partie");
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
         menu.button(ID_SETTINGS, "Parametres");
@@ -1196,12 +1219,19 @@ void Game::drawLevelCompleteText(int y)
 void Game::drawMenuScreen()
 {
     int h = GetScreenHeight();
+    // Echap ne fait quelque chose que la ou handleMenu le traite (pause, sous-menus)
+    menu.showBackHint(state == GameState::Paused || state == GameState::LevelSelect || state == GameState::Settings
+                      || state == GameState::Controls || state == GameState::Credits);
     switch (state) {
     case GameState::MainMenu:
         drawOverlay({ 10, 20, 40, 170 });
-        drawCentered("MERRY CRASH MASS", h / 2 - 260, 72, RAYWHITE);
-        drawCentered("Le serveur du Pere Noel plante. Sers-toi de ses bugs.", h / 2 - 170, 22, GOLD);
+        drawGlitchTitle("MERRY CRASH MASS", h / 2 - 268, 80);
+        drawCentered("Le serveur du Pere Noel plante. Sers-toi de ses bugs.", h / 2 - 170, 20, GOLD);
         menu.draw(h / 2 - 110);
+        {
+            const char* jam = "Game Jam Epitech 2026";
+            DrawText(jam, GetScreenWidth() - MeasureText(jam, 20) - 14, h - 32, 20, { 150, 150, 170, 200 });
+        }
         break;
     case GameState::LevelSelect:
         drawOverlay({ 10, 20, 40, 200 });
@@ -1759,8 +1789,12 @@ void Game::draw()
     }
     if (settings().showFps) DrawFPS(10, GetScreenHeight() - 100);
     if (juryMode) {
-        const char* t = "MODE JURY   F5 : niveau termine   F9 : couper";
-        DrawText(t, GetScreenWidth() - MeasureText(t, 18) - 12, GetScreenHeight() - 28, 18, { 255, 200, 0, 200 });
+        // Petit badge en haut a gauche, sous le chrono : ne touche plus la ligne du bas
+        const char* t = "JURY   F5 : finir   F9 : couper";
+        int tw = MeasureText(t, 16);
+        DrawRectangle(8, 62, tw + 12, 24, { 0, 0, 0, 150 });
+        DrawRectangleLines(8, 62, tw + 12, 24, { 255, 200, 0, 200 });
+        DrawText(t, 14, 66, 16, { 255, 200, 0, 230 });
     }
     if (transition) endScreenGlitch();
     if (!shotPath.empty()) {   // mode capture : l'image qu'on vient de dessiner
@@ -1781,6 +1815,7 @@ void Game::captureStart(const CaptureSetup& c)
     captureMode = true;
     captureFwd = c.fwd;
     captureSide = c.side;
+    juryMode = c.jury;
     if (c.level >= 0) {
         play(std::min(c.level, levelCount() - 1));
         for (int k : c.bugs) toggleGlitch((size_t)(k - 1));

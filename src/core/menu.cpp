@@ -178,7 +178,7 @@ void Menu::draw(int y)
             DrawText(v, x + kItemW - 16 - MeasureText(v, kFont - 6), ty + 2, kFont - 6, fg);
         }
     }
-    DrawText("Fleches / souris : choisir    Entree : valider    Echap : retour",
-             (GetScreenWidth() - MeasureText("Fleches / souris : choisir    Entree : valider    Echap : retour", 16)) / 2,
-             y + (int)items.size() * itemH + 14, 16, fade(GRAY));
+    const char* help = backHint ? "Fleches / souris : choisir    Entree : valider    Echap : retour"
+                                : "Fleches / souris : choisir    Entree : valider";
+    DrawText(help, (GetScreenWidth() - MeasureText(help, 16)) / 2, y + (int)items.size() * itemH + 14, 16, fade(GRAY));
 }
