@@ -14,6 +14,8 @@ struct Settings {
     // Affichage
     bool fullscreen = false;        // plein ecran fenetre sans bordure
     bool showFps = false;
+    float shakeIntensity = 1.f;     // secousses de camera, 0 a 1
+    bool screenFlashes = true;      // flashs, bandes de glitch, ecran qui gresille (photosensibilite)
     // Progression
     int maxLevelReached = 0;        // dernier niveau atteint (menu Continuer / Choisir un niveau)
 };

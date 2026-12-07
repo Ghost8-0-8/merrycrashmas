@@ -29,7 +29,10 @@ private:
     bool isActive(const Glitch* g) const;
     int bugsAvailable() const;
     void updatePlaying(float dt);
-    void updateCamera(float dt);
+    void stepPlaying(float h);      // un pas de physique fixe
+    void savePrevPositions();
+    Vec3 interpolated(Vec3 prev, Vec3 cur) const;
+    void updateCamera(float dt, Vec3 focus);
     void orbitCamera(float dt);    // camera qui tourne lentement derriere les menus
 
     // Menus
@@ -74,6 +77,16 @@ private:
     float camUp = 1.f;   // 1 normal, -1 retourne (gravite inversee), interpole
     float camTargetY = 0.f;   // hauteur visee, lissee (sauts moins secs)
     float camRoll = 0.f;      // 0 normal, pi retourne : la camera roule pendant le retournement
+    float camDist = 0.f;      // distance reelle (rapprochee par les murs, revient en douceur)
+    Vector3 lookAhead{};      // decalage vers ou court le lutin
+    float fallZoom = 0.f;     // recul pendant une grande chute
+
+    // Physique a pas fixe : meme ressenti quelle que soit la machine
+    float accumulator = 0.f;
+    float renderAlpha = 1.f;          // position affichee entre le pas precedent et le pas courant
+    PlayerInput pendingInput;         // appuis lus a l'image, consommes au prochain pas
+    Vec3 prevPlayerPos;
+    std::vector<Vec3> prevMovers;     // objets mobiles, dans l'ordre des entites (jamais retires)
 
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau

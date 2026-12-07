@@ -32,6 +32,15 @@ constexpr float kHitStop = 0.07f;             // s de pause a chaque livraison
 constexpr float kCompleteDelay = 1.1f;        // s de crash anime avant l'ecran bleu
 constexpr float kTrailSeconds = 3.6f;
 constexpr float kTensionTime = 10.f;          // s restantes : le chrono s'affole
+constexpr float kFixedStep = 1.f / 120.f;     // pas de physique
+constexpr float kSnapDistance = 1.5f;         // au-dela (teleportation), pas d'interpolation
+
+// --- Camera (suite) ---
+constexpr float kCamPullIn = 25.f;            // un mur passe devant : la camera se rapproche vite
+constexpr float kCamEaseOut = 3.f;            // ... et revient doucement
+constexpr float kLookAhead = 0.3f;            // s d'anticipation dans la direction de course
+constexpr float kLookAheadMax = 1.5f;         // m
+constexpr float kFallZoomMax = 2.5f;          // m de recul en chute rapide
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
@@ -142,6 +151,13 @@ void Game::startLevel(int index)
     camRoll = 0.f;
     hitStop = completeDelay = playTime = 0.f;
     trail.clear();
+    accumulator = 0.f;
+    renderAlpha = 1.f;
+    pendingInput = PlayerInput{};
+    camDist = kCamDistance;
+    lookAhead = {};
+    fallZoom = 0.f;
+    savePrevPositions();
     camera.position = { world.player.pos.x - kCamDistance, world.player.pos.y + 4.f, world.player.pos.z };
     if (index > settings().maxLevelReached) {
         settings().maxLevelReached = index;
@@ -208,7 +224,7 @@ void Game::toggleGlitch(size_t index)
     }
 }
 
-void Game::updateCamera(float dt)
+void Game::updateCamera(float dt, Vec3 p)
 {
     // Camera retournee quand la gravite est inversee
     float targetRoll = world.gravity >= 0 ? 0.f : PI;
@@ -225,19 +241,40 @@ void Game::updateCamera(float dt)
 
     // Camera rapprochee quand le lutin est miniature
     float scale = std::clamp(world.player.size.y / 1.2f, 0.3f, 1.f);
-    float dist = kCamDistance * std::max(scale, 0.4f);
-    const Vec3& p = world.player.pos;
+    // Recul pendant une grande chute (on voit ou on va tomber)
+    float fall = -world.player.vel.y * (world.gravity >= 0 ? 1.f : -1.f);
+    float wantZoom = std::clamp((fall - 8.f) / 15.f, 0.f, 1.f) * kFallZoomMax;
+    fallZoom += (wantZoom - fallZoom) * (1.f - std::exp(-3.f * dt));
+    float dist = kCamDistance * std::max(scale, 0.4f) + fallZoom * scale;
+
+    // Anticipation : la camera regarde un peu devant le lutin quand il court
+    const Vec3& v = world.player.vel;
+    Vector3 ahead = { v.x * kLookAhead, 0.f, v.z * kLookAhead };
+    float al = std::sqrt(ahead.x * ahead.x + ahead.z * ahead.z);
+    if (al > kLookAheadMax * scale) { ahead.x *= kLookAheadMax * scale / al; ahead.z *= kLookAheadMax * scale / al; }
+    float ka = 1.f - std::exp(-3.f * dt);
+    lookAhead.x += (ahead.x - lookAhead.x) * ka;
+    lookAhead.z += (ahead.z - lookAhead.z) * ka;
+
     float wantedY = p.y + camUp * kCamTargetHeight * scale;
     camTargetY += (wantedY - camTargetY) * (1.f - std::exp(-kCamHeightSmoothing * dt));
     if (std::fabs(wantedY - camTargetY) > 4.f) camTargetY = wantedY;   // teleportation : pas de long travelling
-    Vector3 target = { p.x, camTargetY, p.z };
-    float horiz = std::cos(camPitch) * dist;
-    Vector3 wanted = {
-        target.x - std::sin(camYaw) * horiz,
-        target.y + camUp * std::sin(camPitch) * dist,
-        target.z - std::cos(camYaw) * horiz,
-    };
-    wanted = unoccluded(world, target, wanted);
+    Vector3 target = { p.x + lookAhead.x, camTargetY, p.z + lookAhead.z };
+    // La camera ne doit pas voir a travers un mur a cause de l'anticipation : on la garde dans la piece
+    if (insideSolid(world, target)) target = { p.x, camTargetY, p.z };
+
+    // Distance libre derriere le lutin : rapprochement rapide, eloignement doux
+    float dirX = -std::sin(camYaw) * std::cos(camPitch), dirY = camUp * std::sin(camPitch),
+          dirZ = -std::cos(camYaw) * std::cos(camPitch);
+    Vector3 full = { target.x + dirX * dist, target.y + dirY * dist, target.z + dirZ * dist };
+    Vector3 free = unoccluded(world, target, full);
+    float freeDist = std::sqrt((free.x - target.x) * (free.x - target.x) + (free.y - target.y) * (free.y - target.y)
+                               + (free.z - target.z) * (free.z - target.z));
+    if (camDist <= 0.f) camDist = freeDist;
+    float rate = freeDist < camDist ? kCamPullIn : kCamEaseOut;
+    camDist += (freeDist - camDist) * (1.f - std::exp(-rate * dt));
+    camDist = std::min(camDist, freeDist + 0.05f);   // jamais derriere le mur
+    Vector3 wanted = { target.x + dirX * camDist, target.y + dirY * camDist, target.z + dirZ * camDist };
     float k = 1.f - std::exp(-kCamSmoothing * dt);
     camera.position.x += (wanted.x - camera.position.x) * k;
     camera.position.y += (wanted.y - camera.position.y) * k;
@@ -250,7 +287,7 @@ void Game::updateCamera(float dt)
     // Secousse : bruit lisse (sommes de sinus), amplitude en shake^2
     shake = std::max(0.f, shake - kShakeDecay * dt);
     if (shake > 0.f) {
-        float t = (float)GetTime() * 25.f, a = shake * shake * kShakeAmplitude;
+        float t = (float)GetTime() * 25.f, a = shake * shake * kShakeAmplitude * settings().shakeIntensity;
         Vector3 off = { a * (std::sin(t) + 0.5f * std::sin(t * 2.3f + 1.f)) / 1.5f,
                         a * (std::sin(t * 1.3f + 2.f) + 0.5f * std::sin(t * 3.1f)) / 1.5f,
                         a * (std::sin(t * 0.9f + 4.f) + 0.5f * std::sin(t * 2.7f + 3.f)) / 1.5f };
@@ -284,7 +321,7 @@ void Game::rollbackTrailFx()
     trail.clear();
 }
 
-void Game::addShake(float amount) { shake = std::min(1.f, shake + amount); }
+void Game::addShake(float amount) { shake = std::min(1.f, shake + amount); }   // intensite : voir updateCamera
 
 void Game::glitchFx(Vector3 at, Color a, Color b)
 {
@@ -377,7 +414,7 @@ void Game::updatePlaying(float dt)
         // Crash anime de fin de niveau : ralenti, puis ecran bleu
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
-        updateCamera(dt * 0.35f);
+        updateCamera(dt * 0.35f, world.player.pos);
         glitchTime = 0.3f;
         if (completeDelay <= 0.f) openMenu(GameState::LevelComplete);
         return;
@@ -393,17 +430,64 @@ void Game::updatePlaying(float dt)
     if (IsKeyPressed(KEY_F5))   // termine le niveau
         for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
     if (IsKeyPressed(KEY_F6)) debugAllBugs = !debugAllBugs;
-    // Micro-pause apres une livraison : le monde s'arrete un instant (les touches restent lues)
-    if (hitStop > 0.f) { hitStop -= dt; return; }
+    // Commandes lues une fois par image ; les appuis attendent le prochain pas de physique
+    PlayerInput in = readPlayerInput(camYaw, camUp < 0);
+    in.jumpPressed = in.jumpPressed || pendingInput.jumpPressed;
+    in.interact = in.interact || pendingInput.interact;
+    pendingInput = in;
+    if (bannerTime > 0.f) bannerTime -= dt;
 
+    // Micro-pause apres une livraison : le monde s'arrete un instant (les touches restent lues)
+    if (hitStop > 0.f) {
+        hitStop -= dt;
+    } else {
+        accumulator += dt;
+        while (accumulator >= kFixedStep) {
+            savePrevPositions();
+            stepPlaying(kFixedStep);
+            pendingInput.jumpPressed = pendingInput.interact = false;   // un appui = un seul pas
+            accumulator -= kFixedStep;
+            if (state != GameState::Playing || completeDelay > 0.f || hitStop > 0.f) { accumulator = 0.f; break; }
+        }
+    }
+    renderAlpha = accumulator / kFixedStep;
+    if (state != GameState::Playing) return;
+
+    updateCamera(dt, interpolated(prevPlayerPos, world.player.pos));
+    particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
+    flash = std::max(0.f, flash - dt * 2.5f);
+    glitchTime = std::max(0.f, glitchTime - dt);
+    popupTime = std::max(0.f, popupTime - dt);
+    // Moins de 10 s : l'ecran gresille de plus en plus
+    if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
+        glitchTime = std::max(glitchTime, 0.08f);
+}
+
+void Game::savePrevPositions()
+{
+    prevPlayerPos = world.player.pos;
+    prevMovers.clear();
+    for (const Entity& e : world.entities)
+        if (e.period > 0.f) prevMovers.push_back(e.pos);
+}
+
+Vec3 Game::interpolated(Vec3 a, Vec3 b) const
+{
+    float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    if (dx * dx + dy * dy + dz * dz > kSnapDistance * kSnapDistance) return b;   // teleportation
+    float t = renderAlpha;
+    return { a.x + dx * t, a.y + dy * t, a.z + dz * t };
+}
+
+void Game::stepPlaying(float dt)
+{
     world.timeLeft -= dt;
     playTime += dt;
-    if (bannerTime > 0.f) bannerTime -= dt;
     Vector3 before = toV(world.player.pos);
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
     for (Glitch* g : active) g->update(world, dt);
     updateMovers(world, dt);
-    PlayerEvents ev = updatePlayer(world, dt, camYaw, camUp < 0);
+    PlayerEvents ev = updatePlayer(world, dt, pendingInput);
     playerFx(ev);
     // Teleportation par le monde qui boucle : eclat au bord de sortie et au bord d'arrivee
     Vector3 after = toV(world.player.pos);
@@ -414,14 +498,6 @@ void Game::updatePlaying(float dt)
     }
     trail.push_back({ playTime, after });
     while (!trail.empty() && playTime - trail.front().first > kTrailSeconds) trail.pop_front();
-    // Moins de 10 s : l'ecran gresille de plus en plus
-    if (world.timeLeft < kTensionTime && GetRandomValue(0, 1000) < (int)(30 * (kTensionTime - world.timeLeft)))
-        glitchTime = std::max(glitchTime, 0.08f);
-    updateCamera(dt);
-    particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);
-    flash = std::max(0.f, flash - dt * 2.5f);
-    glitchTime = std::max(0.f, glitchTime - dt);
-    popupTime = std::max(0.f, popupTime - dt);
 
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
@@ -511,6 +587,8 @@ void Game::openMenu(GameState s)
         menu.slider("Volume effets", &st.sfxVolume, 0.f, 1.f, 0.05f);
         menu.toggle("Plein ecran (F11)", &st.fullscreen);
         menu.toggle("Afficher les FPS", &st.showFps);
+        menu.slider("Secousses", &st.shakeIntensity, 0.f, 1.f, 0.1f);
+        menu.toggle("Flashs et clignotements", &st.screenFlashes);
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Controls:
@@ -601,8 +679,8 @@ void Game::update(float dt)
         return;
 
     case GameState::Boss:
-        updatePlayer(world, dt, camYaw, camUp < 0);
-        updateCamera(dt);
+        updatePlayer(world, dt, readPlayerInput(camYaw, camUp < 0));
+        updateCamera(dt, world.player.pos);
         bossUpdate(world, dt);
         if (bossDone()) {
             playSfx(SFX_WIN);
@@ -797,7 +875,8 @@ void Game::drawScreenFx()
     }
     // Bandes de glitch : tranches decalees et colorees, quelques frames
     float crash = playing && completeDelay > 0.f ? 1.f - completeDelay / kCompleteDelay : 0.f;   // 0 -> 1
-    if (glitchTime > 0.f) {
+    bool flashes = settings().screenFlashes;   // desactivables (photosensibilite)
+    if (glitchTime > 0.f && flashes) {
         float k = glitchTime / 0.3f;
         int bars = 7 + (int)(40 * crash);
         for (int i = 0; i < bars; ++i) {
@@ -809,7 +888,7 @@ void Game::drawScreenFx()
     }
     // Fin de niveau : l'ecran bleu monte par-dessus le crash
     if (crash > 0.5f) DrawRectangle(0, 0, w, h, ColorAlpha({ 0, 0, 120, 255 }, (crash - 0.5f) * 2.f));
-    if (flash > 0.f) DrawRectangle(0, 0, w, h, ColorAlpha(flashColor, std::min(0.6f, flash)));
+    if (flash > 0.f && flashes) DrawRectangle(0, 0, w, h, ColorAlpha(flashColor, std::min(0.6f, flash)));
     // Chrono sous tension
     if (playing && completeDelay <= 0.f && world.timeLeft < kTensionTime) {
         float t = (float)GetTime();
@@ -839,6 +918,21 @@ void Game::draw()
     BeginDrawing();
     ClearBackground({ 20, 24, 40, 255 });
 
+    // Affichage entre deux pas de physique : positions interpolees, remises en place apres le dessin
+    bool lerp = state == GameState::Playing || state == GameState::Paused;
+    Vec3 realPlayer = world.player.pos;
+    std::vector<Vec3> realMovers;
+    if (lerp) {
+        world.player.pos = interpolated(prevPlayerPos, realPlayer);
+        size_t i = 0;
+        for (Entity& e : world.entities) {
+            if (e.period <= 0.f) continue;
+            realMovers.push_back(e.pos);
+            if (i < prevMovers.size()) e.pos = interpolated(prevMovers[i], e.pos);
+            ++i;
+        }
+    }
+
     BeginMode3D(camera);
     drawLevel(world, camera);
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
@@ -849,6 +943,12 @@ void Game::draw()
         for (int i = 0; i < bugsAvailable(); ++i)
             if (glitches[i]->instant()) glitches[i]->draw(world);
     EndMode3D();
+    if (lerp) {
+        world.player.pos = realPlayer;
+        size_t i = 0;
+        for (Entity& e : world.entities)
+            if (e.period > 0.f && i < realMovers.size()) e.pos = realMovers[i++];
+    }
     drawScreenFx();
 
     switch (state) {

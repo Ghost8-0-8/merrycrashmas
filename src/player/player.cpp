@@ -4,6 +4,7 @@
 #include "utils/spritesheet.hpp"
 #include "raylib.h"
 #include "rlgl.h"
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -20,6 +21,7 @@ constexpr float kCoyoteTime = 0.1f;   // s : on peut encore sauter juste apres a
 constexpr float kJumpBuffer = 0.12f;  // s : saut appuye un peu avant d'atterrir, garde en memoire
 constexpr float kJumpCut = 0.45f;     // relacher Espace en montant coupe le saut (saut court)
 constexpr float kStepInterval = 0.22f;// s entre deux nuages de poussiere en courant
+constexpr float kTurnSpeed = 20.f;     // rotation du lutin (1/s)
 constexpr float kStep = 0.3f;         // petite marche franchie sans sauter (bord d'une plateforme mobile)
 
 // --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
@@ -45,6 +47,8 @@ bool jumpHeld = false;  // Espace encore tenu depuis le saut
 float squash = 0.f, squashVel = 0.f;   // > 0 etire, < 0 ecrase (ressort)
 float shownHeight = 0.f;   // taille affichee : suit la vraie taille en douceur (SCALE_NOT_FOUND)
 float appear = 1.f;        // 0 -> 1 : le lutin se materialise (debut de niveau, reapparition)
+constexpr float kDirMargin = 0.25f;
+int shownDirIndex = 0;     // planche affichee (voir drawPlayer)
 constexpr float kAppearTime = 0.45f;
 constexpr float kResizeSpeed = 14.f;
 
@@ -194,18 +198,28 @@ void resetPlayerMotion()
     appear = 0.f;
 }
 
-PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
+PlayerInput readPlayerInput(float camYaw, bool mirrored)
+{
+    // ZQSD sur AZERTY = WASD (touches physiques), ou fleches
+    PlayerInput in;
+    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) in.fwd += 1;
+    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) in.fwd -= 1;
+    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) in.side += 1;
+    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) in.side -= 1;
+    if (mirrored) in.side = -in.side;
+    in.jumpPressed = IsKeyPressed(KEY_SPACE);
+    in.jumpDown = IsKeyDown(KEY_SPACE);
+    in.interact = IsKeyPressed(KEY_E);
+    in.camYaw = camYaw;
+    in.mirrored = mirrored;
+    return in;
+}
+
+PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
 {
     PlayerEvents ev;
     Entity& p = w.player;
-
-    // Entrees : ZQSD sur AZERTY = WASD (touches physiques), ou fleches
-    float fwd = 0, side = 0;
-    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) fwd += 1;
-    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) fwd -= 1;
-    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) side += 1;
-    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) side -= 1;
-    if (mirrored) side = -side;
+    const float fwd = in.fwd, side = in.side, camYaw = in.camYaw;
 
     Vec3 forward = { std::sin(camYaw), 0, std::cos(camYaw) };
     Vec3 right = { -std::cos(camYaw), 0, std::sin(camYaw) };
@@ -214,14 +228,18 @@ PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     float len = std::sqrt(mx * mx + mz * mz);
     if (len > 0) {
         mx /= len; mz /= len;
-        facing = std::atan2(mx, mz);
+        // Le lutin se tourne vite mais pas instantanement (par le plus court chemin)
+        float d = std::remainder(std::atan2(mx, mz) - facing, 2.f * PI);
+        facing += d * (1.f - std::exp(-kTurnSpeed * dt));
     }
+    // Vitesse et saut proportionnels a la taille du lutin (miniature : petits pas, petits sauts)
+    float scale = p.size.y / kBaseHeight;
     bool wasMoving = moving;
     moving = len > 0;
     if (moving != wasMoving) animTime = 0.f;
-    animTime += dt;
-    // Vitesse et saut proportionnels a la taille du lutin (miniature : petits pas, petits sauts)
-    float scale = p.size.y / kBaseHeight;
+    // Course : l'animation suit la vitesse reelle (pas de patinage au demarrage)
+    float speedRatio = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z) / (kSpeed * std::sqrt(scale));
+    animTime += moving && grounded ? dt * std::clamp(speedRatio, 0.35f, 1.f) : dt;
     // Acceleration vers la vitesse voulue (plus douce en l'air)
     float accel = (grounded ? kGroundAccel : kAirAccel) * std::sqrt(scale) * dt;
     auto approach = [accel](float v, float target) {
@@ -233,7 +251,7 @@ PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     // Gravite et saut (le saut part toujours a l'oppose de la gravite)
     float up = w.gravity >= 0 ? 1.f : -1.f;
     coyote = grounded ? kCoyoteTime : coyote - dt;
-    jumpBuffer = IsKeyPressed(KEY_SPACE) ? kJumpBuffer : jumpBuffer - dt;
+    jumpBuffer = in.jumpPressed ? kJumpBuffer : jumpBuffer - dt;
     if (jumpBuffer > 0.f && coyote > 0.f) {
         p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight * scale);
         jumpBuffer = coyote = 0.f;
@@ -242,7 +260,7 @@ PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
         ev.jumped = true;
         playSfx(SFX_JUMP);
     }
-    if (jumpHeld && (!IsKeyDown(KEY_SPACE) || p.vel.y * up <= 0.f)) {
+    if (jumpHeld && (!in.jumpDown || p.vel.y * up <= 0.f)) {
         if (p.vel.y * up > 0.f) p.vel.y *= kJumpCut;   // saut court
         jumpHeld = false;
     }
@@ -278,7 +296,7 @@ PlayerEvents updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     if (shownHeight <= 0.f) shownHeight = p.size.y;
     shownHeight += (p.size.y - shownHeight) * (1.f - std::exp(-kResizeSpeed * dt));
 
-    if (IsKeyPressed(KEY_E)) interact(w, ev);
+    if (in.interact) interact(w, ev);
     return ev;
 }
 
@@ -341,8 +359,18 @@ void drawPlayer(const World& w, const Camera3D& cam)
         Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
         float dx = std::sin(facing), dz = std::cos(facing);
         float away = dx * f.x + dz * f.z, toRight = dx * r.x + dz * r.z;
+        float m = std::sqrt(away * away + toRight * toRight);
+        if (m > 0) { away /= m; toRight /= m; }
         Dir dir = std::fabs(away) >= std::fabs(toRight) ? (away > 0 ? DIR_BACK : DIR_FACE)
                                                         : (toRight > 0 ? DIR_RIGHT : DIR_LEFT);
+        // Marge : on ne change de planche que si la nouvelle direction l'emporte nettement
+        // (pas de clignotement face / profil quand on court en diagonale)
+        auto score = [&](Dir d) {
+            return d == DIR_BACK ? away : d == DIR_FACE ? -away : d == DIR_RIGHT ? toRight : -toRight;
+        };
+        Dir shownDir = (Dir)shownDirIndex;
+        if (dir != shownDir && score(dir) < score(shownDir) + kDirMargin) dir = shownDir;
+        shownDirIndex = dir;
 
         int row = kRowIdle, col = spriteAnimFrame(kIdleAnim, animTime);
         if (!grounded) {
