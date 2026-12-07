@@ -930,7 +930,7 @@ void Game::handleMenu(int id)
 void Game::nextLevel()
 {
     if (nextLevelPending) return;
-    if (!settings().screenFlashes) { goToNextLevel(); return; }   // effets coupes : transition directe
+    if (!settings().screenFlashes) { goToNextLevel(); return; }   // flashs coupes (photosensibilite) : transition directe
     nextLevelPending = true;
     startScreenGlitch(kTransitionDuration);
     playGlitchSfx(GLITCH_SFX_2, 0.7f);   // l'image decroche
@@ -1004,8 +1004,12 @@ void Game::update(float dt)
             if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) OpenURL(kAuthors[a].url);
         }
         int id = menu.update();
+        if (menu.hovered()) playMenuHover();
         if (menu.changed()) applySettings();
-        if (id != Menu::kNone) handleMenu(id);
+        if (id != Menu::kNone) {
+            playMenuClick();   // bouton active (ou retour) ; pas les curseurs, qui sonneraient a chaque cran
+            handleMenu(id);
+        }
         return;
     }
     }

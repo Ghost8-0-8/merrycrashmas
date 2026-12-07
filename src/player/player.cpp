@@ -31,7 +31,6 @@ constexpr float kMaxUnstick = 1.2f;    // m, sortie directe par une face ; au-de
 constexpr float kShadowRadius = 0.45f;     // m, au contact du sol
 constexpr float kShadowMaxDist = 12.f;     // m, au-dela plus d'ombre
 constexpr float kShadowTolerance = 0.05f;  // m, surface a peine au-dessus des pieds acceptee
-constexpr float kStepInterval = 0.22f;// s entre deux nuages de poussiere en courant
 constexpr float kTurnSpeed = 20.f;     // rotation du lutin (1/s)
 constexpr float kCorner = 0.22f;       // m : la tete qui accroche un bord de moins que ca glisse a cote
 constexpr float kGiftSpring = 140.f;   // cadeau porte : raideur et amortissement du balancement
@@ -64,7 +63,7 @@ bool moving = false;
 int carriedGift = 0;       // modele (Entity::model) du cadeau porte
 float facing = 0.f;        // direction du lutin (radians, 0 = +z)
 float animTime = 0.f;      // temps passe dans l'animation courante
-float stepTimer = 0.f;     // poussiere des pas
+int lastFootfall = -1;     // dernier appui de pied (son et poussiere des pas)
 float squash = 0.f, squashVel = 0.f;   // > 0 etire, < 0 ecrase (ressort)
 float shownHeight = 0.f;   // taille affichee : suit la vraie taille en douceur (SCALE_NOT_FOUND)
 Vector3 giftSway{}, giftSwayVel{};   // decalage du cadeau porte (inertie)
@@ -323,7 +322,8 @@ void resetPlayerMotion()
     grounded = false;
     airTime = kCoyoteTime;   // pas de saut "coyote" en plein air apres une teleportation
     jumping = false;
-    jumpBuffer = stepTimer = 0.f;
+    jumpBuffer = 0.f;
+    lastFootfall = -1;
     squash = squashVel = 0.f;
     appear = 0.f;
     giftSway = giftSwayVel = {};
@@ -423,16 +423,20 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
     if (grounded && !wasGrounded && fallSpeed > 2.f) {
         ev.landed = true;
         ev.impact = fallSpeed;
+        playFootstep(std::fmin(1.f, 0.6f + fallSpeed / 25.f));   // plus fort apres une grosse chute
         squash = -std::fmin(0.35f, fallSpeed / 45.f);
         squashVel = 0.f;
     }
     float hspeed = std::sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
-    if (grounded && hspeed > 2.f * std::sqrt(scale)) {
-        stepTimer -= dt;
-        if (stepTimer <= 0.f) { ev.footstep = true; stepTimer = kStepInterval; }
-    } else {
-        stepTimer = 0.f;
+    // Appuis de pied cales sur l'animation de course : deux par cycle (frames 0 et 4)
+    int footfall = (int)(animTime * kRunAnim.fps / (kRunAnim.frames / 2));
+    if (grounded && moving && hspeed > 2.f * std::sqrt(scale)) {
+        if (footfall != lastFootfall) {
+            ev.footstep = true;
+            playFootstep();
+        }
     }
+    lastFootfall = footfall;
 
     // Ressort d'ecrasement / etirement du sprite
     squashVel += (-220.f * squash - 16.f * squashVel) * dt;
@@ -470,6 +474,29 @@ float easeOutBack(float t)
 }
 }
 
+// Le sprite est une image plate : droite, on la voit par la tranche quand la camera plonge
+// (lutin ecrase). Il s'incline donc vers la camera a mesure qu'elle regarde vers le bas.
+constexpr float kTiltStart = 0.35f;   // rad de plongee (20 deg) : debut de l'inclinaison
+constexpr float kTiltFull = 1.f;      // rad (57 deg) : sprite entierement face a la camera
+
+// "Haut" du sprite : vertical (cote gravite), incline vers la camera quand elle plonge
+Vector3 spriteUp(const Camera3D& cam, float up)
+{
+    Vector3 f = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
+    float fl = std::sqrt(f.x * f.x + f.y * f.y + f.z * f.z);
+    if (fl <= 0.f) return { 0.f, up, 0.f };
+    f = { f.x / fl, f.y / fl, f.z / fl };
+    float down = -f.y * up;                                  // > 0 : la camera regarde vers les pieds
+    float k = (std::asin(down < -1 ? -1 : down > 1 ? 1 : down) - kTiltStart) / (kTiltFull - kTiltStart);
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    if (k <= 0.f) return { 0.f, up, 0.f };
+    // Haut perpendiculaire a la vue (face camera), puis melange avec la verticale
+    Vector3 o = { -f.x * (f.y * up), up - f.y * (f.y * up), -f.z * (f.y * up) };
+    Vector3 u = { o.x * k, up * (1.f - k) + o.y * k, o.z * k };
+    float ul = std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
+    return ul > 0.f ? Vector3{ u.x / ul, u.y / ul, u.z / ul } : Vector3{ 0.f, up, 0.f };
+}
+
 namespace {
 Camera3D lastCam{};      // camera du dernier drawPlayer (pour les fantomes dessines par les glitchs)
 bool haveCam = false;
@@ -482,6 +509,7 @@ void drawPlayer(const World& w, const Camera3D& cam)
     const Entity& p = w.player;
     Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
     float up = w.gravity >= 0 ? 1.f : -1.f;
+    const Vector3 sUp = spriteUp(cam, up);
     drawShadow(w);
     if (!w.texturesVisible) {
         // Glitch textures : plus de sprite, juste la boite de collision
@@ -533,14 +561,16 @@ void drawPlayer(const World& w, const Camera3D& cam)
         rlTranslatef(feet.x, feet.y, feet.z);
         rlScalef(sxz, sy, sxz);
         rlTranslatef(-feet.x, -feet.y, -feet.z);
-        if (!hidden) drawSpriteBillboard(cam, sheets[dir], col, row, feet, shownHeight, { 0.f, up, 0.f }, tint);
+        if (!hidden) drawSpriteBillboard(cam, sheets[dir], col, row, feet, shownHeight, sUp, tint);
         rlPopMatrix();
     }
 
     if (w.carryingGift) {
-        Vector3 head = { c.x + giftSway.x, c.y + up * (p.size.y / 2 * (1.f + squash) * 2.f - p.size.y / 2 + 0.35f),
-                         c.z + giftSway.z };
-        if (w.texturesVisible) drawGift(cam, carriedGift, head, { 0.f, up, 0.f });
+        // Au-dessus de la tete, en suivant l'inclinaison du sprite
+        float above = p.size.y * (1.f + squash) + 0.35f;
+        Vector3 feet = { c.x, c.y - up * p.size.y / 2, c.z };
+        Vector3 head = { feet.x + sUp.x * above + giftSway.x, feet.y + sUp.y * above, feet.z + sUp.z * above + giftSway.z };
+        if (w.texturesVisible) drawGift(cam, carriedGift, head, sUp);
         else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
     }
 }
