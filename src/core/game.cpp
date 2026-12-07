@@ -513,7 +513,11 @@ void Game::startLevel(int index)
     autoPitch = autoPitchWant = camDip = camDipVel = recenter = introCam = 0.f;
     introSkip = introBlend = false;
     savePrevPositions();
-    if (index > settings().maxLevelReached && !juryMode) {   // mode jury : la sauvegarde n'est pas touchee
+    // Mode jury : la sauvegarde n'est pas touchee, meme si F9 est coupe pendant le niveau (R, Reessayer et
+    // Niveau suivant gardent la marque tant qu'on reste au-dela de la progression sauvegardee)
+    if (juryMode) juryRun = true;
+    else if (index <= settings().maxLevelReached) juryRun = false;
+    if (index > settings().maxLevelReached && !juryRun) {
         settings().maxLevelReached = index;
         saveSettings();
     }
@@ -701,7 +705,7 @@ void Game::finishRun()
         sessionStars[level] = std::max(sessionStars[level], runStars);
         if (sessionBest[level] <= 0.f || playTime < sessionBest[level]) sessionBest[level] = playTime;
     }
-    if (juryMode) return;   // soutenance : la sauvegarde n'est pas touchee
+    if (juryMode || juryRun) return;   // soutenance : la sauvegarde n'est pas touchee
     Settings& st = settings();
     bool save = false;
     if (level + 1 < levelCount() && level + 1 > st.maxLevelReached) {
@@ -908,7 +912,9 @@ void Game::updateCamera(float dt, Vec3 p)
     // Plan d'ensemble du debut de niveau : toute la piece (cheminees et fleches) vue de dehors, cote
     // depart (vue en coupe), puis glissement vers la camera de suivi. Le jeu tourne normalement.
     if (introCam > 0.f) {
-        introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
+        // Glitch de transition (Niveau suivant) encore a l'ecran : le plan d'ensemble attend qu'il se dissipe
+        if (introSkip || !screenGlitchActive())
+            introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
         float s = std::min(introCam, 1.f), b = s * s * (3.f - 2.f * s);
         Vector3 lo = toV(world.boundsMin), hi = toV(world.boundsMax);
         float h = hi.y - lo.y;
@@ -1080,6 +1086,7 @@ void Game::updatePlaying(float dt)
         // Crash anime de fin de niveau : ralenti, puis ecran bleu
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
+        popupTime = std::max(0.f, popupTime - dt);   // "Toutes les cheminees !" monte et s'efface (pas fige)
         camYaw += 2.4f * dt;   // plan de victoire : la camera tourne autour du lutin (temps reel)
         if (introCam > 0.f) { introSkip = true; introCam = std::min(introCam, 1.f); }   // F5 pendant le plan d'ensemble
         updateCamera(dt * 0.35f, world.player.pos);
@@ -1245,7 +1252,7 @@ void Game::stepPlaying(float dt)
         crashPhase = true;
         stuckTime = 0.f;
         showBanner("PHASE 2 : FAIS PLANTER LE SERVEUR", "Allume plusieurs bugs a la fois : la surchauffe fait gagner", false);
-        bannerTime = kIntroBannerDuration;
+        bannerTime = bannerDuration = kIntroBannerDuration;   // les deux : sinon le bandeau ne glisse qu'au bout de 3 s
         feedback(0.25f, 0.6f, { 60, 120, 255, 255 }, 0.35f);
         playSfx(SFX_GLITCH);
     }
@@ -2030,9 +2037,11 @@ void Game::drawPlayingHud(bool banner)
                      : carry ? "Livre le cadeau dans une cheminee (fleche rouge)" : "Ramasse un cadeau (fleche jaune)";
     const Color gc = crashPhase ? SKYBLUE : carry ? Color{ 255, 120, 100, 255 } : kGiftColor;
     DrawRectangleGradientV(0, h - 90, w, 90, { 0, 0, 0, 0 }, { 0, 0, 0, 170 });
-    int gw = MeasureText(goal, 20), gx = (w - gw - 32) / 2;
-    drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
-    drawShadowed(goal, gx + 32, h - 63, 20, gc);
+    // Icone cadeau ou cheminee ; pas en phase 2 de la finale (plus rien a ramasser)
+    const int icon = crashPhase ? 0 : 32;
+    int gw = MeasureText(goal, 20), gx = (w - gw - icon) / 2;
+    if (!crashPhase) drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
+    drawShadowed(goal, gx + icon, h - 63, 20, gc);
     drawCentered(TextFormat("%s  -  Cheminees : %d / %d%s", levelLabel(level), chimneysDelivered(world), chimneyCount(world),
                             playTime < 20.f ? "  -  Echap : pause" : ""),
                  h - 30, 16, { 230, 230, 240, 255 });
@@ -2048,7 +2057,9 @@ void Game::drawPlayingHud(bool banner)
         drawCentered(hint, h - 104, size, { 255, 255, 255, a });
     }
     drawGlitchPanel();
-    if (banner) drawBanner();
+    // Pas pendant le crash de fin de niveau : bannerTime y est fige (bandeau d'intro a moitie entre apres
+    // un F5 du mode jury, bandeau de la phase 2 quand le serveur de la finale plante)
+    if (banner && completeDelay <= 0.f) drawBanner();
 }
 
 void Game::drawHeatGauge()
@@ -2120,7 +2131,7 @@ void Game::drawRunHud()
 
     // R maintenu : barre qui se remplit avant de recommencer
     if (restartHold > 0.f) {
-        const int cx = (GetScreenWidth() - kPanelWidth) / 2, by = GetScreenHeight() / 2 + 40, bw = 320;
+        const int cx = playCenterX(), by = GetScreenHeight() / 2 + 40, bw = 320;   // niveau 0 : pas de panneau
         const char* txt = "Maintiens R : recommencer";
         DrawRectangle(cx - bw / 2 - 14, by - 36, bw + 28, 66, { 0, 0, 0, 170 });
         DrawText(txt, cx - MeasureText(txt, 20) / 2, by - 26, 20, RAYWHITE);
