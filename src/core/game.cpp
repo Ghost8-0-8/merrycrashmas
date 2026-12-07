@@ -1350,7 +1350,8 @@ void Game::drawGlitchPanel()
     const int rows = panelRows();
     const float t = (float)GetTime();
     const bool warn = heat >= kHeatWarning;
-    const bool blink = warn && std::fmod(t, 0.4f) < 0.2f;
+    const bool flashes = settings().screenFlashes;   // clignotements coupes : alerte fixe
+    const bool blink = warn && flashes && std::fmod(t, 0.4f) < 0.2f;
     int y = y0 + kPanelHeader;
     for (int i = 0; i < rows; ++i) {
         const Glitch* g = glitches[i].get();
@@ -1368,7 +1369,7 @@ void Game::drawGlitchPanel()
             DrawRectangleLinesEx(row, 2, ColorAlpha(glow, pulse));
         }
         // Surchauffe imminente : les bugs actifs clignotent en rouge (ceux qu'il faut couper)
-        if (on && blink) DrawRectangleLinesEx(row, 2, { 255, 60, 50, 255 });
+        if (on && (blink || (warn && !flashes))) DrawRectangleLinesEx(row, 2, { 255, 60, 50, 255 });
         // Bug tout juste debloque : cadre dore qui clignote, NOUVEAU a la place de l'etat
         const bool isNew = i == levelInfo(level).bugs - 1 && newBugTime > 0.f && !debugAllBugs;
         const float nb = 0.5f + 0.5f * std::sin(t * 8.f);
@@ -1561,7 +1562,8 @@ void Game::drawHeatGauge()
     const int n = (int)active.size();
     const bool heating = n >= 2, warn = heat >= kHeatWarning;
     const float t = (float)GetTime();
-    const bool blink = warn && std::fmod(t, 0.4f) < 0.2f;
+    const bool flashes = settings().screenFlashes;   // clignotements coupes : barre et texte rouges fixes
+    const bool blink = warn && flashes && std::fmod(t, 0.4f) < 0.2f;
     Color gc = !heating ? Color{ 90, 170, 255, 255 }   // un bug ou moins : la charge redescend
              : heat < 0.5f ? Color{ 80, 200, 110, 255 } : warn ? Color{ 255, 60, 50, 255 } : Color{ 255, 170, 40, 255 };
     const int bw = 120, bh = 10;
@@ -1580,7 +1582,7 @@ void Game::drawHeatGauge()
             label = TextFormat("COUPE UN BUG !  %.1f s", secs);
             size = 20;
             lc = blink ? WHITE : Color{ 255, 70, 60, 255 };
-            if (settings().screenFlashes) shakeX = std::sin(t * 60.f) * 2.f;
+            if (flashes) shakeX = std::sin(t * 60.f) * 2.f;
         } else {
             label = TextFormat("SURCHAUFFE DANS %.1f s", secs);
         }
