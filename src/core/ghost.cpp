@@ -12,6 +12,7 @@ namespace {
 constexpr float kSnap = 1.5f;   // m entre deux echantillons : teleportation, pas d'interpolation
 constexpr size_t kMaxFrames = (size_t)(kGhostMaxSeconds * kGhostRate) + 1;
 constexpr float kMaxTime = 5999.f;   // 99:59, comme les records de settings.cfg
+constexpr float kRecordMatch = 0.011f;   // s : settings.cfg garde le record au centieme pres
 
 // Fichier : en-tete puis echantillons, petit-boutiste (x86, x64 et ARM : l'ordre natif)
 //   "MCMG", version, niveau, frequence (Hz), chrono (float), nombre d'echantillons
@@ -100,8 +101,17 @@ const GhostRun* bestGhost(int level)
     if (!loaded[level]) {
         loaded[level] = true;
         std::string path = ghostPath(level);
-        if (loadGhostFile(path.c_str(), level, saved[level]))
-            TraceLog(LOG_INFO, "GHOST niveau %d : fantome du record charge (%s)", level, path.c_str());
+        if (loadGhostFile(path.c_str(), level, saved[level])) {
+            // Ecrit avec le record de settings.cfg : sans ce record (settings.cfg efface, abime ou remplace),
+            // fantome perime, ignore. Mode capture : pris tel quel (fantome de test)
+            float best = settings().bestTime[level];
+            if (!settingsReadOnly() && std::fabs(saved[level].time - best) > kRecordMatch) {
+                TraceLog(LOG_WARNING, "GHOST %s ignore : record de settings.cfg different (%.2f s)", path.c_str(), best);
+                saved[level] = GhostRun{};
+            } else {
+                TraceLog(LOG_INFO, "GHOST niveau %d : fantome du record charge (%s)", level, path.c_str());
+            }
+        }
     }
     return saved[level].empty() ? nullptr : &saved[level];
 }

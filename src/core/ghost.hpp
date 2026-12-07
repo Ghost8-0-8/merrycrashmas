@@ -54,7 +54,8 @@ private:
     GhostRun run;
 };
 
-// Fantome du record du niveau : celui de la session, sinon ghost<N>.dat (lu une seule fois) ; nullptr si aucun
+// Fantome du record du niveau : celui de la session, sinon ghost<N>.dat (lu une seule fois, garde s'il va
+// avec le record de settings.cfg) ; nullptr si aucun
 const GhostRun* bestGhost(int level);
 // Nouveau record de la session : devient le fantome du niveau, en memoire seulement (comme le mode jury)
 void keepGhost(int level, const GhostRun& run);
