@@ -1080,6 +1080,7 @@ void Game::updatePlaying(float dt)
         // Crash anime de fin de niveau : ralenti, puis ecran bleu
         completeDelay -= dt;
         particles().update(dt * 0.35f, world.gravity >= 0 ? 1.f : -1.f, false);
+        popupTime = std::max(0.f, popupTime - dt);   // "Toutes les cheminees !" monte et s'efface (pas fige)
         camYaw += 2.4f * dt;   // plan de victoire : la camera tourne autour du lutin (temps reel)
         if (introCam > 0.f) { introSkip = true; introCam = std::min(introCam, 1.f); }   // F5 pendant le plan d'ensemble
         updateCamera(dt * 0.35f, world.player.pos);
@@ -2048,7 +2049,9 @@ void Game::drawPlayingHud(bool banner)
         drawCentered(hint, h - 104, size, { 255, 255, 255, a });
     }
     drawGlitchPanel();
-    if (banner) drawBanner();
+    // Pas pendant le crash de fin de niveau : bannerTime y est fige (bandeau d'intro a moitie entre apres
+    // un F5 du mode jury, bandeau de la phase 2 quand le serveur de la finale plante)
+    if (banner && completeDelay <= 0.f) drawBanner();
 }
 
 void Game::drawHeatGauge()
