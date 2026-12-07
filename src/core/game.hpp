@@ -124,6 +124,13 @@ private:
     float camRoll = 0.f;      // 0 normal, pi retourne : la camera roule pendant le retournement
     float camDist = 0.f;      // distance reelle (rapprochee par les murs, revient en douceur)
     float fallZoom = 0.f;     // recul pendant une grande chute
+    bool camSnap = true;      // camera posee net a la prochaine image (debut de niveau)
+    Vec3 camFocus;            // point suivi a l'image precedente (detecte les teleportations)
+    float autoPitch = 0.f;    // tangage ajoute pour degager la vue (conduit, sol pendant la bascule)
+    float autoPitchWant = 0.f;
+    float camDip = 0.f, camDipVel = 0.f;   // plongeon amorti a l'atterrissage (camera de rendu seulement)
+    float camZoom = 1.f;      // molette
+    float recenter = 0.f;     // s restantes de recentrage derriere le lutin (clic droit)
 
     // Physique a pas fixe : meme ressenti quelle que soit la machine
     float accumulator = 0.f;
