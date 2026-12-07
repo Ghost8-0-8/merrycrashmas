@@ -89,8 +89,6 @@ void interact(World& w)
     if (c >= 0) {
         w.entities[c].used = true;   // une seule livraison par cheminee
         w.carryingGift = false;
-        w.stability += kStabilityPerGift;
-        if (w.stability > 1.f) w.stability = 1.f;
         playSfx(SFX_DELIVER);
         spawnGiftAtPile(w);
     }
@@ -138,12 +136,6 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     moveAxis(w, 0, p.vel.x * dt);
     moveAxis(w, 2, p.vel.z * dt);
     moveAxis(w, 1, p.vel.y * dt);
-
-    // Filet de securite : sorti du monde, retour au depart
-    if (p.pos.y < -20.f || p.pos.y > 30.f || std::fabs(p.pos.x) > 40.f || std::fabs(p.pos.z) > 40.f) {
-        p.pos = { -10.f, 0.6f, 2.f };
-        p.vel = {};
-    }
 
     if (IsKeyPressed(KEY_E)) interact(w);
 }

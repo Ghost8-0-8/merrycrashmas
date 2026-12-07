@@ -1,8 +1,10 @@
 #include "core/contract.hpp"
 #include <algorithm>
+#include <cmath>
 
-// REINDEER_OVERFLOW : chaque renne du niveau est duplique en escalier vers +x.
-// Les copies sont solides : elles servent de marches pour atteindre les hauteurs.
+// REINDEER_OVERFLOW : chaque renne du niveau est duplique en escalier.
+// La direction de l'escalier est le vel du renne (convention du niveau), +x par defaut.
+// Les copies sont solides : elles servent de marches et de ponts.
 namespace {
 // --- Reglages ---
 constexpr int kCopies = 4;            // nombre de copies par renne
@@ -20,9 +22,14 @@ public:
         for (const Entity& e : w.entities)
             if (e.kind == Kind::Reindeer) originals.push_back(e);
         for (const Entity& r : originals) {
+            float dx = r.vel.x, dz = r.vel.z;
+            float len = std::sqrt(dx * dx + dz * dz);
+            if (len == 0.f) { dx = 1.f; dz = 0.f; } else { dx /= len; dz /= len; }
+            float step = std::fabs(dx) * r.size.x + std::fabs(dz) * r.size.z;   // copies bout a bout
             for (int k = 1; k <= kCopies; ++k) {
                 Entity c = r;
-                c.pos.x += r.size.x * k;
+                c.pos.x += dx * step * k;
+                c.pos.z += dz * step * k;
                 c.pos.y += kStepUp * k;
                 w.entities.push_back(c);
                 spawned.push_back(c.pos);

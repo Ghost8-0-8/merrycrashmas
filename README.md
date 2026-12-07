@@ -4,7 +4,7 @@ Jeu 3D réalisé pour la Game Jam de Noël d'Epitech. Thème : "Merry Crash Mass
 
 ## Concept
 
-Tu joues un lutin stagiaire dans l'usine du Père Noël, la nuit du 24. Le serveur central qui gère les listes, les stocks et la physique du traîneau plante petit à petit. Toutes les 20 secondes, un nouveau bug apparaît dans le monde.
+Tu joues un lutin stagiaire dans l'usine du Père Noël, la nuit du 24. Le serveur central qui gère les listes, les stocks et la physique du traîneau plante petit à petit. À chaque pièce terminée, il plante un peu plus et un nouveau bug apparaît, que tu peux déclencher quand tu veux.
 
 Le principe : on ne répare pas les bugs, on les utilise.
 
@@ -13,14 +13,23 @@ Le principe : on ne répare pas les bugs, on les utilise.
 - Rennes dupliqués : ils servent de plateformes ou d'obstacles.
 - Textures qui disparaissent : on joue à l'aveugle, mais les plateformes cachées apparaissent.
 
-La difficulté vient de la combinaison des glitchs.
+La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des combinaisons avec les précédents.
 
 ## Structure d'une partie
 
-- Un seul niveau : l'atelier du Père Noël.
-- Un compte à rebours avant le crash total.
-- Une jauge de stabilité qui monte à chaque cadeau livré : 6 cheminées, une seule livraison par cheminée, il en faut 5. Deux sont accessibles normalement, les quatre autres demandent chacune un bug.
-- Un panneau à droite liste les bugs du serveur et ceux qui sont actifs.
+- 5 niveaux, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
+
+  | Niveau | Bug débloqué | Ce qu'il faut faire |
+  |---|---|---|
+  | 0 Premier jour | aucun | apprendre : ramasser, sauter, livrer |
+  | 1 Le premier plantage | 1 Gravité inversée | cheminée au plafond, mur à franchir par le plafond, pilier où retomber |
+  | 2 Fuite de mémoire | 2 Clipping | réserve fermée, salle suspendue et baies serveur indestructibles (gravité + clipping) |
+  | 3 Rennes en double | 3 Rennes dupliqués | gouffre à franchir sur un pont de rennes, puis gravité ou clipping de l'autre côté |
+  | 4 Écran noir | 4 Textures perdues | chemins invisibles au-dessus du vide, au sol et au plafond, combinés avec tous les autres bugs |
+
+- Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 4) ; un panneau à droite montre lesquels sont actifs.
+- Tomber dans un trou ramène au départ du niveau. Chrono écoulé : on recommence le niveau.
+- La jauge de stabilité suit la progression sur l'ensemble des niveaux.
 - Boss final : un écran bleu de Noël. Pour gagner, il faut provoquer volontairement le pire bug possible.
 
 ## Équipe et répartition
@@ -49,6 +58,7 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Caméra | Souris |
 | Sauter | Espace |
 | Ramasser / livrer un cadeau | E |
+| Activer / couper un bug débloqué | 1, 2, 3, 4 |
 | Commencer / rejouer | Entrée |
 | Quitter | Échap |
 
