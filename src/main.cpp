@@ -4,6 +4,7 @@
 #include "player/player.hpp"
 #include "level/level.hpp"
 #include "core/settings.hpp"
+#include "glitches/screen_glitch.hpp"
 
 int main()
 {
@@ -22,6 +23,7 @@ int main()
     loadAssets();
     loadPlayer();
     loadLevel();
+    loadScreenGlitch();
 
     {
         Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
@@ -31,6 +33,7 @@ int main()
         }
     }
 
+    unloadScreenGlitch();
     unloadLevel();
     unloadPlayer();
     saveSettings();
