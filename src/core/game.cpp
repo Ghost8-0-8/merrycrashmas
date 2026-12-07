@@ -570,8 +570,8 @@ void Game::draw()
     ClearBackground({ 20, 24, 40, 255 });
 
     BeginMode3D(camera);
-    drawLevel(world);
-    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world);
+    drawLevel(world, camera);
+    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, camera);
     if (state == GameState::Playing) drawMarkers(world);
     for (Glitch* g : active) g->draw(world);
     EndMode3D();

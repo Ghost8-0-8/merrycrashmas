@@ -1,6 +1,7 @@
 #include "player/player.hpp"
 #include "ui/ui.hpp"
 #include "level/level.hpp"
+#include "utils/spritesheet.hpp"
 #include "raylib.h"
 #include <cmath>
 
@@ -12,8 +13,24 @@ constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
 constexpr float kEps = 0.001f;
 
+// --- Sprites : 4 planches de 8 x 4 (lignes : repos, saut, course, marche) ---
+constexpr int kSheetCols = 8, kSheetRows = 4;
+constexpr int kRowIdle = 0, kRowJump = 1, kRowRun = 2;
+const SpriteAnim kIdleAnim = { kRowIdle, 8, 6.f, true };
+const SpriteAnim kRunAnim = { kRowRun, 8, 14.f, true };
+
+enum Dir { DIR_FACE, DIR_BACK, DIR_LEFT, DIR_RIGHT, DIR_COUNT };
+const char* const kSheetPaths[DIR_COUNT] = {
+    "assets/lutin/lutin-face.png", "assets/lutin/lutin-back.png",
+    "assets/lutin/lutin-left.png", "assets/lutin/lutin-right.png",
+};
+SpriteSheet sheets[DIR_COUNT];
+
 bool grounded = false;
-float facing = 0.f;   // pour dessiner l'orientation du lutin
+bool moving = false;
+int carriedGift = 0;    // modele (Entity::model) du cadeau porte
+float facing = 0.f;     // direction du lutin (radians, 0 = +z)
+float animTime = 0.f;   // temps passe dans l'animation courante
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -80,6 +97,7 @@ void interact(World& w)
     if (!w.carryingGift) {
         int i = giftInReach(w);
         if (i < 0) return;
+        carriedGift = w.entities[i].model;
         w.entities.erase(w.entities.begin() + i);
         w.carryingGift = true;
         playSfx(SFX_PICKUP);
@@ -119,6 +137,10 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
         mx /= len; mz /= len;
         facing = std::atan2(mx, mz);
     }
+    bool wasMoving = moving;
+    moving = len > 0;
+    if (moving != wasMoving) animTime = 0.f;
+    animTime += dt;
     p.vel.x = mx * kSpeed;
     p.vel.z = mz * kSpeed;
 
@@ -140,16 +162,53 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
     if (IsKeyPressed(KEY_E)) interact(w);
 }
 
-void drawPlayer(const World& w)
+void loadPlayer()
+{
+    for (int d = 0; d < DIR_COUNT; ++d) sheets[d] = loadSpriteSheet(kSheetPaths[d], kSheetCols, kSheetRows);
+}
+
+void unloadPlayer()
+{
+    for (SpriteSheet& sh : sheets) unloadSpriteSheet(sh);
+}
+
+void drawPlayer(const World& w, const Camera3D& cam)
 {
     const Entity& p = w.player;
     Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
     float up = w.gravity >= 0 ? 1.f : -1.f;
-    if (w.texturesVisible) DrawCube(c, p.size.x, p.size.y, p.size.z, RED);
-    DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
-    // Bonnet (cote "haut", qui suit la gravite) et nez (direction)
-    DrawCube({ c.x, c.y + up * (p.size.y / 2 + 0.15f), c.z }, 0.4f, 0.3f, 0.4f, GREEN);
-    DrawSphere({ c.x + std::sin(facing) * 0.35f, c.y + up * 0.3f, c.z + std::cos(facing) * 0.35f }, 0.08f, ORANGE);
-    if (w.carryingGift)
-        DrawCube({ c.x, c.y + up * (p.size.y / 2 + 0.6f), c.z }, 0.5f, 0.5f, 0.5f, LIME);
+
+    if (!w.texturesVisible) {
+        // Glitch textures : plus de sprite, juste la boite de collision
+        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
+    } else {
+        // Planche selon la direction du lutin vue depuis la camera (marche aussi camera retournee)
+        Vector3 f = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
+        Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
+        float dx = std::sin(facing), dz = std::cos(facing);
+        float away = dx * f.x + dz * f.z, toRight = dx * r.x + dz * r.z;
+        Dir dir = std::fabs(away) >= std::fabs(toRight) ? (away > 0 ? DIR_BACK : DIR_FACE)
+                                                        : (toRight > 0 ? DIR_RIGHT : DIR_LEFT);
+
+        int row = kRowIdle, col = spriteAnimFrame(kIdleAnim, animTime);
+        if (!grounded) {
+            // Frame de saut d'apres la vitesse verticale : 1 = impulsion ... 6 = reception
+            row = kRowJump;
+            float v0 = std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight);
+            float t = v0 > 0 ? (v0 - p.vel.y * up) / (2.f * v0) : 0.5f;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            col = 1 + (int)(t * 5.f + 0.5f);
+        } else if (moving) {
+            row = kRowRun;
+            col = spriteAnimFrame(kRunAnim, animTime);
+        }
+        Vector3 feet = { c.x, c.y - up * p.size.y / 2, c.z };
+        drawSpriteBillboard(cam, sheets[dir], col, row, feet, p.size.y, { 0.f, up, 0.f });
+    }
+
+    if (w.carryingGift) {
+        Vector3 head = { c.x, c.y + up * (p.size.y / 2 + 0.35f), c.z };
+        if (w.texturesVisible) drawGift(cam, carriedGift, head, { 0.f, up, 0.f });
+        else DrawCubeWires({ head.x, head.y + up * 0.25f, head.z }, 0.5f, 0.5f, 0.5f, LIME);
+    }
 }

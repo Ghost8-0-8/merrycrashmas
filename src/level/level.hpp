@@ -1,5 +1,6 @@
 #pragma once
 #include "core/contract.hpp"
+#include "raylib.h"
 
 // Un niveau = une piece de l'usine. Le niveau i donne acces aux i premiers bugs
 // de makeGlitches() ; le terminer debloque le bug suivant.
@@ -28,5 +29,11 @@ int chimneysDelivered(const World& world);
 // Cheminee accrochee au plafond (ouverture et fleche vers le bas) ?
 bool isCeilingMounted(const Entity& chimney);
 
-// Dessine toutes les entites (appele dans BeginMode3D).
-void drawLevel(const World& world);
+// Planches de sprites du niveau : a charger apres InitWindow, a liberer avant CloseWindow.
+void loadLevel();
+void unloadLevel();
+// Dessine toutes les entites (appele dans BeginMode3D). Cadeaux, cheminees et decor sont des sprites.
+void drawLevel(const World& world, const Camera3D& camera);
+// Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.
+// up : { 0, -1, 0 } pour un cadeau porte la tete en bas (gravite inversee).
+void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up = { 0.f, 1.f, 0.f });
