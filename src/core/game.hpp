@@ -19,6 +19,21 @@ public:
     void draw();
     bool shouldQuit() const { return quitRequested; }
 
+    // Mode capture (outil de dev, variable MCM_CAPTURE, voir main.cpp) : niveau lance sans souris,
+    // bugs actives, lutin et camera places ; screenshot() ecrit la prochaine image dessinee (PNG).
+    struct CaptureSetup {
+        int level = -1;              // < 0 : menu
+        const char* menu = nullptr;  // main, levels, pause, complete, credits, controls, settings
+        std::vector<int> bugs;       // touches 1 a 8 appuyees au debut
+        bool hasPos = false;
+        Vec3 pos;
+        float yaw = -1000.f, pitch = -1000.f;   // radians, -1000 = valeur du jeu
+        float fwd = 0.f, side = 0.f;            // commande de deplacement constante
+        bool banner = true;
+    };
+    void captureStart(const CaptureSetup& c);
+    void screenshot(const std::string& path) { shotPath = path; }
+
 private:
     // Progression
     void startLevel(int index);
@@ -78,6 +93,9 @@ private:
     Menu menu;
     int level = 0;
     bool debugAllBugs = false;   // F6 : tous les bugs disponibles
+    bool captureMode = false;    // MCM_CAPTURE : pas de souris, commande forcee
+    float captureFwd = 0.f, captureSide = 0.f;
+    std::string shotPath;        // capture demandee pour la prochaine image
     bool juryMode = false;       // F9 (soutenance) : tous les niveaux ouverts, F5 passe le niveau ; non sauvegarde
     int lastUnlocked() const;    // dernier niveau jouable (progression, ou tous en mode jury)
     bool quitRequested = false;

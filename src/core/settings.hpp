@@ -23,4 +23,6 @@ struct Settings {
 Settings& settings();
 void loadSettings();    // au demarrage, apres InitWindow ; valeurs par defaut si le fichier manque
 void saveSettings();
+// Mode capture (outil de dev) : saveSettings() n'ecrit plus rien, la sauvegarde du joueur reste intacte
+void setSettingsReadOnly(bool readOnly);
 void applySettings();   // volume general et plein ecran
