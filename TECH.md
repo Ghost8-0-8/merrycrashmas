@@ -58,6 +58,7 @@ src/
   glitches/        un fichier par glitch, registry (Tâche 2)
   ui/              HUD, assets, sons (Tâche 3)
   boss/            écran bleu final (Tâche 3)
+tests/             banc de test des niveaux, sans fenêtre (Tâche 1)
 ```
 
 ## Contrat commun
@@ -163,7 +164,7 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 
 ## Moteur (Tâche 1)
 
-- **États** (`src/core/game.cpp`) : Menu principal → Niveau ⇄ Pause → Niveau terminé (écran bleu qui annonce le bug débloqué) → niveau suivant… → Boss → Victoire. Chrono écoulé : Défaite (réessayer ou menu). Sous-menus Paramètres, Comment jouer et Choisir un niveau, accessibles depuis le menu principal ou la pause ; on revient à l'écran d'origine.
+- **États** (`src/core/game.cpp`) : Menu principal → Niveau ⇄ Pause → Niveau terminé (écran bleu qui annonce le bug débloqué) → niveau suivant… → Boss → Victoire. Chrono écoulé : Défaite (réessayer ou menu). Sous-menus Paramètres, Comment jouer et Choisir un niveau, accessibles depuis le menu principal ou la pause ; on revient à l'écran d'origine. Crédits depuis le menu principal et l'écran de victoire (`kAuthors` en haut de game.cpp) : noms qui apparaissent en cascade, clic sur un nom = son GitHub (`OpenURL`).
 - **Menus** (`src/core/menu.cpp`) : widget générique, boutons, curseurs et cases, au clavier (flèches / ZQSD, Entrée, Échap) et à la souris (survol, clic, glisser un curseur). En jeu la souris est capturée, elle est libérée dans les menus. Échap ne quitte plus le jeu (`SetExitKey(KEY_NULL)`), il ouvre la pause ; tout est figé pendant la pause.
 - **Paramètres** (`src/core/settings.cpp`) : sauvegardés dans `settings.cfg` (une ligne `clé valeur`, ignoré par git) dans le dossier de lancement, à la sortie du menu Paramètres, à chaque niveau atteint et en quittant. Contient aussi `maxLevelReached` (Continuer, niveaux ouverts dans Choisir un niveau).
 - **Niveau** : livrer un cadeau dans chaque cheminée (`Entity::used`, ouverture verte une fois livrée). Un nouveau cadeau réapparaît sur la pile après chaque livraison. `world.stability` = progression sur l'ensemble des niveaux.
@@ -192,7 +193,7 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 
 ## Niveaux (`src/level/level.cpp`)
 
-Chaque niveau est une fonction `levelN()` qui pose ses boîtes avec `add(kind, x0, x1, y0, y1, z0, z1)` (bornes), plus des aides : `floorRect`, `ceilingRect` (avec ou sans trou), `shell` (murs extérieurs, déclare aussi les limites de la pièce), `setRoom` (limites sans murs), `chimney`, `reindeer` (avec la direction de son escalier), `mover` (objet mobile), plateformes invisibles (`visible = false`). Les limites de la pièce (`world.boundsMin/Max`, du sol au plafond) servent au monde qui boucle. Les réglages (nom, consigne, chrono, nombre de bugs, hauteur) sont dans `kLevels`.
+Chaque niveau est une fonction `levelN()` (tutoriel) ou `storyN()` (mode histoire) qui pose ses boîtes avec `add(kind, x0, x1, y0, y1, z0, z1)` (bornes), plus des aides : `floorRect`, `ceilingRect`, `slab` (dalle indestructible percée de trous rectangulaires : sol, plafond, grille), `shell` (murs extérieurs, déclare aussi les limites de la pièce), `setRoom` (limites sans murs), `chimney`, `reindeer` (avec la direction de son escalier), `mover` (objet mobile), plateformes invisibles (`visible = false`). Les limites de la pièce (`world.boundsMin/Max`, du sol au plafond) servent au monde qui boucle. Les réglages (nom, consigne, chrono, nombre de bugs, hauteur) sont dans `kLevels`.
 
 | Niveau | Chrono | Bugs | Cheminées et ce qu'elles demandent |
 |---|---|---|---|
@@ -206,7 +207,23 @@ Chaque niveau est une fonction `levelN()` qui pose ses boîtes avec `add(kind, x
 | 7 Mise à l'échelle | 150 s | + miniature | cloison indestructible avec un conduit de 0,5 m ; armoire serveur fermée, conduit à 4,2 m au sommet de l'escalier de rennes (rennes + miniature, retour en arrière pour ressortir, ou trappe au sol de l'armoire pour abandonner) ; coin fermé par des baies de 7,5 m sous un plafond à 8 m (miniature + gravité). La partie est et le mur ouest ont des murs indestructibles (pas de raccourci noclip + monde qui boucle) |
 | 8 Interblocage | 170 s | + tout se fige | couloir de deux presses trop rapides (figer deux fois) ; plateforme mobile vers une île balayée par un laser du sol au plafond ; ascenseur rapide vers une corniche (figer pour monter et descendre) |
 
-Toutes ces solutions sont vérifiées par un scénario automatique : chaque cheminée est atteinte avec ses bugs, et bloquée sans eux.
+**Mode histoire** (`firstStoryLevel()` = 9) : après le tutoriel, les 8 bugs sont disponibles à chaque niveau (pas de nouveau bug, pas de clignotement NOUVEAU). Les titres disent « Histoire N » au lieu de « Niveau N », l'écran de fin annonce le mode histoire puis le test suivant. Le menu Choisir un niveau passe en éléments serrés (`Menu::compact()`) pour tenir en 720 px.
+
+| Histoire | Chrono | Cheminées et ce qu'elles demandent |
+|---|---|---|
+| 1 Recette (niveau 9) | 200 s | gouffre au milieu, ponts de rennes aller et retour ; réserve sans sol avec chemin invisible (clipping + textures) ; salle suspendue sous le plafond, murs jusqu'au plafond (gravité + clipping) ; bloc de 5,4 m sous un trou du plafond, haut de l'escalier de rennes trop loin sans la marche invisible (rennes + textures) |
+| 2 Régression (niveau 10) | 220 s | murs extérieurs indestructibles. Chambre forte au sol sous un trou du plafond : gravité inversée + monde qui boucle, on sort par le haut et on revient par le sol, dedans ; sortie par la fente du sol (on retombe sur le toit). Puits de 2,5 m sous une grille percée de 50 cm (miniature), sortie par retour en arrière ou par la bonde (boucle). Ouverture du mur nord à 4 m, au sommet d'un escalier de rennes : le monde boucle dans un compartiment fermé au sud (rennes + boucle), sortie par retour en arrière ou par la bonde |
+| 3 Montée en charge (niveau 11) | 220 s | salle des machines, conduit au ras du sol derrière un broyeur trop rapide (figer + miniature) ; salle noire sans sol, conduit de 50 cm sous le plafond, dalle invisible sous la cheminée (gravité + miniature + textures) ; salle suspendue d'une halle balayée en hauteur par deux lasers (figer + gravité + clipping) |
+| 4 Mise en production (niveau 12) | 260 s | pare-feu fermé contre le mur ouest, on y entre par le mur est (clipping + boucle), deux presses en quinconce (figer deux fois) ; grenier, conduit à 4,2 m au sommet d'un escalier de rennes (rennes + miniature), sortie par retour en arrière ou par la trappe ; île invisible au-dessus d'un gouffre sans plafond, cheminée accrochée dessous (gravité + boucle + textures : on sort par le haut, on remonte par le bas jusque sous l'île) |
+
+**Banc de test des niveaux** (`tests/level_test.cpp`, cible `level_test`, hors build par défaut) : sans fenêtre, il rejoue un scénario de commandes (marcher, sauter, activer un bug, ramasser, livrer) avec la vraie physique du lutin, les vrais glitchs et les vrais niveaux, au pas fixe du jeu, en tenant compte de la surchauffe, des chutes et des pièges. Il vérifie que chaque niveau du mode histoire se termine dans le chrono, et que les raccourcis évidents échouent (bloc sans marche invisible, puits sans miniature, chambre forte ou île sans boucle, lasers et presses sans figer...).
+
+```
+cmake --build build --target level_test --config Release
+build/Release/level_test.exe        # Linux : build/level_test ; -v pour le détail, ou des numéros de niveau
+```
+
+Les solutions du tutoriel ont été vérifiées de la même façon : chaque cheminée est atteinte avec ses bugs, et bloquée sans eux.
 
 ## Glitchs livrés (`src/glitches/`)
 

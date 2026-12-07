@@ -14,6 +14,8 @@ struct LevelInfo {
 
 int levelCount();
 const LevelInfo& levelInfo(int index);
+// Premier niveau du mode histoire : avant, le tutoriel (un bug de plus par niveau) ; ensuite, les 8 bugs combines
+int firstStoryLevel();
 
 // Construit le niveau et place le lutin au depart.
 void buildLevel(World& world, int index);

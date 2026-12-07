@@ -71,3 +71,17 @@ endif()
 add_custom_command(TARGET merry_crash_mass POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:merry_crash_mass>/assets)
+
+# Banc de test des niveaux, sans fenetre (hors build par defaut) :
+#   cmake --build build --target level_test   puis   build/level_test  (Windows : build/Release/level_test.exe)
+file(GLOB GLITCH_SRC CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/glitches/*.cpp)
+add_executable(level_test EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tests/level_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/level/level.cpp ${CMAKE_SOURCE_DIR}/src/player/player.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/spritesheet.cpp ${GLITCH_SRC})
+target_include_directories(level_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(level_test PRIVATE raylib)
+if(MSVC)
+    target_compile_options(level_test PRIVATE /W4 /utf-8 /permissive-)
+else()
+    target_compile_options(level_test PRIVATE -Wall -Wextra)
+endif()

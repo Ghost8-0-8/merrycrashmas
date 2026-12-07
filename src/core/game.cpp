@@ -79,6 +79,13 @@ constexpr float kFallZoomMax = 1.5f;          // m de recul en chute rapide
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
+// "Niveau 3" dans le tutoriel, "Histoire 2" ensuite (majuscules pour les titres)
+const char* levelLabel(int index, bool upper = false)
+{
+    if (index < firstStoryLevel()) return TextFormat(upper ? "NIVEAU %d" : "Niveau %d", index);
+    return TextFormat(upper ? "HISTOIRE %d" : "Histoire %d", index - firstStoryLevel() + 1);
+}
+
 bool insideSolid(const World& w, Vector3 pt)
 {
     for (const Entity& e : w.entities) {
@@ -247,9 +254,25 @@ void drawCentered(const char* text, int y, int size, Color c)
     DrawText(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
 }
 
+// --- Credits ---
+struct Author { const char* name; const char* url; };
+const Author kAuthors[] = {
+    { "Elisa Huang", "https://github.com/Ghost8-0-8" },
+    { "Ryad Younes", "https://github.com/CrOwOleyy" },
+    { "Adam Benzidane", "https://github.com/quidam213" },
+};
+constexpr int kAuthorCount = sizeof(kAuthors) / sizeof(kAuthors[0]);
+constexpr int kCreditW = 520, kCreditH = 64, kCreditGap = 80;   // cartes des auteurs (px)
+constexpr float kCreditStagger = 0.12f;                          // s entre deux noms qui apparaissent
+
+Rectangle creditRect(int i, int y)
+{
+    return { (GetScreenWidth() - kCreditW) / 2.f, (float)(y + i * kCreditGap), (float)kCreditW, (float)kCreditH };
+}
+
 // Identifiants des boutons de menu
 enum MenuId {
-    ID_CONTINUE, ID_NEW_GAME, ID_LEVEL_SELECT, ID_SETTINGS, ID_CONTROLS, ID_QUIT,
+    ID_CONTINUE, ID_NEW_GAME, ID_LEVEL_SELECT, ID_SETTINGS, ID_CONTROLS, ID_CREDITS, ID_QUIT,
     ID_RESUME, ID_RESTART, ID_MAIN_MENU, ID_NEXT_LEVEL, ID_BACK,
     ID_LEVEL_0 = 100,   // ID_LEVEL_0 + i : niveau i
 };
@@ -293,7 +316,7 @@ void Game::startLevel(int index)
     shake = flash = popupTime = rewindTime = 0.f;
     camTargetY = world.player.pos.y + kCamTargetHeight;
     spawnFx();
-    bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
+    bannerTitle = TextFormat("%s : %s", levelLabel(index, true), levelInfo(index).name);
     bannerText = levelInfo(index).intro;
     bannerTime = kIntroBannerDuration;
     camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
@@ -302,7 +325,8 @@ void Game::startLevel(int index)
     hitStop = completeDelay = playTime = 0.f;
     trail.clear();
     for (float& v : panelPulse) v = 0.f;
-    newBugTime = levelInfo(index).bugs > 0 ? kNewBugBlink : 0.f;
+    // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
+    newBugTime = index > 0 && levelInfo(index).bugs > levelInfo(index - 1).bugs ? kNewBugBlink : 0.f;
     accumulator = 0.f;
     renderAlpha = 1.f;
     pendingInput = PlayerInput{};
@@ -788,30 +812,35 @@ void Game::stepPlaying(float dt)
 
 void Game::openMenu(GameState s)
 {
-    if (s == GameState::Settings || s == GameState::Controls || s == GameState::LevelSelect) {
-        bool fromSub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+    if (s == GameState::Settings || s == GameState::Controls || s == GameState::LevelSelect
+        || s == GameState::Credits) {
+        bool fromSub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect
+                    || state == GameState::Credits;
         if (!fromSub) returnState = state;
     }
     state = s;
     EnableCursor();
+    SetMouseCursor(MOUSE_CURSOR_DEFAULT);   // la main des liens des credits
     menu.clear();
     Settings& st = settings();
     switch (s) {
     case GameState::MainMenu: {
         int cont = std::min(st.maxLevelReached, levelCount() - 1);
-        menu.button(ID_CONTINUE, TextFormat("Continuer  (niveau %d)", cont), cont > 0);
+        menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)), cont > 0);
         menu.button(ID_NEW_GAME, "Nouvelle partie");
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
         menu.button(ID_SETTINGS, "Parametres");
         menu.button(ID_CONTROLS, "Comment jouer");
+        menu.button(ID_CREDITS, "Credits");
         menu.button(ID_QUIT, "Quitter");
         break;
     }
     case GameState::LevelSelect:
+        menu.compact();   // tutoriel + mode histoire : la liste doit tenir en 720 px
         for (int i = 0; i < levelCount(); ++i)
             menu.button(ID_LEVEL_0 + i,
-                        i <= st.maxLevelReached ? TextFormat("%d - %s", i, levelInfo(i).name)
-                                                : TextFormat("%d - ???  (verrouille)", i),
+                        i <= st.maxLevelReached ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
+                                                : TextFormat("%s - ???  (verrouille)", levelLabel(i)),
                         i <= st.maxLevelReached);
         menu.button(ID_BACK, "Retour");
         break;
@@ -829,6 +858,10 @@ void Game::openMenu(GameState s)
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Controls:
+        menu.button(ID_BACK, "Retour");
+        break;
+    case GameState::Credits:
+        creditsOpenTime = GetTime();
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Paused:
@@ -849,6 +882,7 @@ void Game::openMenu(GameState s)
         break;
     case GameState::Victory:
         menu.button(ID_MAIN_MENU, "Menu principal");
+        menu.button(ID_CREDITS, "Credits");
         menu.button(ID_QUIT, "Quitter");
         break;
     case GameState::Playing:
@@ -865,7 +899,8 @@ void Game::handleMenu(int id)
         case GameState::Paused: resume(); return;
         case GameState::LevelSelect:
         case GameState::Settings:
-        case GameState::Controls: id = ID_BACK; break;
+        case GameState::Controls:
+        case GameState::Credits: id = ID_BACK; break;
         default: return;
         }
     }
@@ -876,6 +911,7 @@ void Game::handleMenu(int id)
     case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
     case ID_SETTINGS: openMenu(GameState::Settings); break;
     case ID_CONTROLS: openMenu(GameState::Controls); break;
+    case ID_CREDITS: openMenu(GameState::Credits); break;
     case ID_QUIT: quitRequested = true; break;
     case ID_RESUME: resume(); break;
     case ID_RESTART: play(level); break;
@@ -956,10 +992,17 @@ void Game::update(float dt)
     default: {
         // Tous les menus
         // Camera qui tourne : menu principal et ses sous-menus seulement (returnState peut etre ancien)
-        bool sub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+        bool sub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect
+                || state == GameState::Credits;
         bool background = state == GameState::MainMenu || (sub && returnState == GameState::MainMenu);
         if (state != GameState::Paused && background) orbitCamera(dt);
         if (state != GameState::Paused) particles().update(dt, 1.f, false);   // neige, confettis de fin de niveau
+        if (state == GameState::Credits) {
+            // Un nom cliquable ouvre le GitHub de l'auteur
+            int a = creditUnderMouse(GetScreenHeight() / 2 - 170);
+            SetMouseCursor(a >= 0 ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
+            if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) OpenURL(kAuthors[a].url);
+        }
         int id = menu.update();
         if (menu.hovered()) playMenuHover();
         if (menu.changed()) applySettings();
@@ -995,10 +1038,58 @@ void Game::drawControlsText(int y)
         DrawText(lines[i], x0 + (i % 2) * 330, y + 176 + (i / 2) * 30, 20, SKYBLUE);
 }
 
+int Game::creditUnderMouse(int y) const
+{
+    Vector2 m = GetMousePosition();
+    for (int i = 0; i < kAuthorCount; ++i)
+        if (CheckCollisionPointRec(m, creditRect(i, y))) return i;
+    return -1;
+}
+
+void Game::drawCredits(int y)
+{
+    const float t = (float)(GetTime() - creditsOpenTime);
+    const int hover = creditUnderMouse(y);
+    const bool flashes = settings().screenFlashes;
+    for (int i = 0; i < kAuthorCount; ++i) {
+        // Apparition en cascade : glisse depuis la gauche en fondu
+        float k = std::clamp((t - i * kCreditStagger) / 0.3f, 0.f, 1.f);
+        float ease = 1.f - (1.f - k) * (1.f - k);
+        Rectangle r = creditRect(i, y);
+        r.x -= (1.f - ease) * 40.f;
+        bool on = i == hover;
+        unsigned char a = (unsigned char)(255 * ease);
+        DrawRectangleRec(r, { 20, 40, 90, (unsigned char)((on ? 200 : 130) * ease) });
+        DrawRectangleLinesEx(r, on ? 2.f : 1.f, on ? Color{ 255, 210, 80, a } : Color{ 80, 140, 255, (unsigned char)(a * 0.8f) });
+        const char* name = kAuthors[i].name;
+        const char* link = kAuthors[i].url + 8;   // sans "https://"
+        int nx = (int)(r.x + (r.width - MeasureText(name, 32)) / 2), ny = (int)r.y + 6;
+        // De temps en temps, un nom "bugge" une fraction de seconde (decalages rouge / cyan)
+        bool glitch = flashes && std::fmod(t + i * 1.7f, 3.1f) < 0.09f;
+        if (glitch) {
+            DrawText(name, nx - 3, ny, 32, { 255, 40, 120, (unsigned char)(a * 0.7f) });
+            DrawText(name, nx + 3, ny, 32, { 40, 255, 255, (unsigned char)(a * 0.7f) });
+        }
+        DrawText(name, nx, ny, 32, { 255, 255, 255, a });
+        int lw = MeasureText(link, 18);
+        int lx = (int)(r.x + (r.width - lw) / 2), ly = (int)r.y + 42;
+        Color lc = on ? Color{ 255, 210, 80, a } : Color{ 120, 190, 255, a };
+        DrawText(link, lx, ly, 18, lc);
+        if (on) DrawRectangle(lx, ly + 19, lw, 1, lc);   // souligne : c'est un lien
+    }
+    int yc = y + kAuthorCount * kCreditGap + 4;
+    float k = std::clamp((t - kAuthorCount * kCreditStagger) / 0.4f, 0.f, 1.f);
+    unsigned char a = (unsigned char)(255 * k);
+    drawCentered("Et Claude (IA d'Anthropic), qui jure que chaque bug est une fonctionnalite.", yc, 20,
+                 { 190, 190, 210, a });
+    drawCentered("Fait avec raylib 5.5 en C++17  -  Game Jam de Noel Epitech 2026", yc + 40, 18, { 130, 130, 150, a });
+    drawCentered("Clique sur un nom pour ouvrir son GitHub", yc + 64, 16, { 130, 130, 150, a });
+}
+
 void Game::drawLevelCompleteText(int y)
 {
     bool last = level + 1 >= levelCount();
-    drawCentered(TextFormat("NIVEAU %d TERMINE", level), y, 56, RAYWHITE);
+    drawCentered(TextFormat("%s TERMINE", levelLabel(level, true)), y, 56, RAYWHITE);
     if (last) {
         drawCentered("Le serveur central ne repond plus...", y + 90, 26, LIGHTGRAY);
         drawCentered("Un ecran bleu geant bloque la tournee du Pere Noel.", y + 126, 26, LIGHTGRAY);
@@ -1006,6 +1097,16 @@ void Game::drawLevelCompleteText(int y)
     }
     int unlocked = levelInfo(level + 1).bugs - 1;   // bug debloque pour le niveau suivant
     drawCentered("*** STOP 0x0000002A : SANTA_SERVER_EXCEPTION ***", y + 80, 22, LIGHTGRAY);
+    if (levelInfo(level + 1).bugs <= levelInfo(level).bugs) {
+        // Pas de nouveau bug : entree dans le mode histoire, ou test suivant
+        bool entering = level + 1 == firstStoryLevel();
+        drawCentered(entering ? "MODE HISTOIRE DEBLOQUE" : "TEST SUIVANT", y + 124, 28, GOLD);
+        drawCentered(TextFormat("%s : %s", levelLabel(level + 1), levelInfo(level + 1).name), y + 162, 36, RAYWHITE);
+        drawCentered(entering ? "Fini le tutoriel : tous les bugs a la fois, chaque cheminee en demande plusieurs."
+                              : levelInfo(level + 1).intro,
+                     y + 206, 24, SKYBLUE);
+        return;
+    }
     if (unlocked >= 0 && unlocked < (int)glitches.size()) {
         const Glitch* g = glitches[unlocked].get();
         drawCentered("NOUVEAU BUG DEBLOQUE", y + 124, 28, GOLD);
@@ -1027,8 +1128,8 @@ void Game::drawMenuScreen()
         break;
     case GameState::LevelSelect:
         drawOverlay({ 10, 20, 40, 200 });
-        drawCentered("CHOISIR UN NIVEAU", h / 2 - 250, 48, RAYWHITE);
-        menu.draw(h / 2 - 170);
+        drawCentered("CHOISIR UN NIVEAU", h / 2 - 300, 48, RAYWHITE);
+        menu.draw(h / 2 - 235);
         break;
     case GameState::Settings:
         drawOverlay({ 10, 20, 40, 200 });
@@ -1041,10 +1142,17 @@ void Game::drawMenuScreen()
         drawControlsText(h / 2 - 200);
         menu.draw(h / 2 + 130);
         break;
+    case GameState::Credits:
+        drawOverlay({ 10, 20, 40, 220 });
+        drawCentered("CREDITS", h / 2 - 280, 48, RAYWHITE);
+        drawCentered("Le serveur du Pere Noel a ete casse par :", h / 2 - 215, 22, GOLD);
+        drawCredits(h / 2 - 170);
+        menu.draw(h / 2 + 200);
+        break;
     case GameState::Paused:
         drawOverlay({ 0, 0, 0, 160 });
         drawCentered("PAUSE", h / 2 - 260, 56, RAYWHITE);
-        drawCentered(TextFormat("Niveau %d : %s", level, levelInfo(level).name), h / 2 - 190, 22, GOLD);
+        drawCentered(TextFormat("%s : %s", levelLabel(level), levelInfo(level).name), h / 2 - 190, 22, GOLD);
         menu.draw(h / 2 - 140);
         break;
     case GameState::LevelComplete:
@@ -1216,8 +1324,8 @@ void Game::drawPlayingHud(bool banner)
         : "Ramasse un cadeau (fleche jaune)";
     DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
     drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
-    drawCentered(TextFormat("Niveau %d / %d  -  Cheminees : %d / %d  -  Echap : pause", level, levelCount() - 1,
-                            chimneysDelivered(world), chimneyCount(world)), h - 30, 20, RAYWHITE);
+    drawCentered(TextFormat("%s  -  Cheminees : %d / %d  -  Echap : pause", levelLabel(level), chimneysDelivered(world),
+                            chimneyCount(world)), h - 30, 20, RAYWHITE);
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
     drawGlitchPanel();

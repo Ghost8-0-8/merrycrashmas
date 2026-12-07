@@ -3,6 +3,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 #include "utils/spritesheet.hpp"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -51,6 +52,30 @@ void floorRect(std::vector<Entity>& E, float x0, float x1, float z0, float z1, b
 void ceilingRect(std::vector<Entity>& E, float h, float x0, float x1, float z0, float z1, bool visible = true)
 {
     add(E, Kind::Floor, x0, x1, h, h + kThick, z0, z1, visible);
+}
+
+// Dalle indestructible (sol, plafond, grille) entre y0 et y1, percee de trous rectangulaires
+struct Hole { float x0, x1, z0, z1; };
+void slab(std::vector<Entity>& E, float y0, float y1, float x0, float x1, float z0, float z1, std::vector<Hole> holes)
+{
+    // Bandes en x delimitees par les bords des trous ; dans chaque bande, les morceaux en z hors des trous
+    std::vector<float> xs = { x0, x1 };
+    for (const Hole& h : holes) { xs.push_back(std::fmax(x0, h.x0)); xs.push_back(std::fmin(x1, h.x1)); }
+    std::sort(xs.begin(), xs.end());
+    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+    for (size_t i = 0; i + 1 < xs.size(); ++i) {
+        float a = xs[i], b = xs[i + 1];
+        std::vector<Hole> cut;
+        for (const Hole& h : holes)
+            if (h.x0 <= a && h.x1 >= b) cut.push_back(h);
+        std::sort(cut.begin(), cut.end(), [](const Hole& p, const Hole& q) { return p.z0 < q.z0; });
+        float z = z0;
+        for (const Hole& h : cut) {
+            if (h.z0 > z) add(E, Kind::Floor, a, b, y0, y1, z, std::fmin(h.z0, z1));
+            z = std::fmax(z, h.z1);
+        }
+        if (z < z1) add(E, Kind::Floor, a, b, y0, y1, z, z1);
+    }
 }
 
 
@@ -434,6 +459,197 @@ void level8(World& w)
     chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f });
 }
 
+// ===========================================================================
+// Mode histoire : les niveaux 0 a 8 sont le tutoriel (un bug de plus a chaque niveau).
+// Ensuite, chambres de test avec les 8 bugs : chaque cheminee en demande plusieurs a la fois.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Histoire 1 : Recette. Gravite, clipping, rennes et textures, deux par deux.
+// Gouffre au milieu, deux ponts de rennes (aller, retour).
+// ---------------------------------------------------------------------------
+void story1(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 13.f, hz = 8.f, h = 9.f;
+    begin(w, { -10.f, 0.6f, 0.f }, { { -7.f, 0, 1.5f }, { -7.5f, 0, 2.5f }, { -6.5f, 0, 2.5f } });
+    // Rive ouest (la reserve nord-ouest n'a pas de sol), gouffre de x = -4 a 4, rive est
+    slab(E, -kThick, 0.f, -hx, -4.f, -hz, hz, { { -hx, -8.5f, 3.5f, hz } });
+    floorRect(E, 4.f, hx, -hz, hz);
+    // Plafond : rien au-dessus du gouffre, trou au-dessus du bloc de C2
+    ceilingRect(E, h, -hx, -4.f, -hz, hz);
+    slab(E, h, h + kThick, 4.f, hx, -hz, hz, { { 4.f, 10.f, 2.f, hz } });
+    shell(E, hx, hz, h);
+    reindeer(E, -4.8f, 0.f, 1, 0);    // pont aller
+    reindeer(E, 4.8f, -5.5f, -1, 0);  // pont retour
+
+    // C1 : salle suspendue sous le plafond, murs jusqu'au plafond -> gravite puis clipping
+    add(E, Kind::Floor, 7.f, 11.f, 4.5f, 5.f, -7.f, -3.f);
+    add(E, Kind::Wall, 7.f, 7.5f, 5.f, h, -7.f, -3.f);
+    add(E, Kind::Wall, 10.5f, 11.f, 5.f, h, -7.f, -3.f);
+    add(E, Kind::Wall, 7.5f, 10.5f, 5.f, h, -7.f, -6.5f);
+    add(E, Kind::Wall, 7.5f, 10.5f, 5.f, h, -3.5f, -3.f);
+    chimney(E, { 9.5f, 6.f, -5.f }, { 1.5f, 2.f, 1.5f });
+
+    // C2 : bloc de 5,4 m sous un trou du plafond -> escalier de rennes, puis une marche invisible
+    reindeer(E, 12.f, -1.f, 0, 1);
+    add(E, Kind::Floor, 8.6f, 9.6f, 4.5f, 4.8f, 5.f, 6.5f, false);
+    add(E, Kind::Floor, 4.f, 6.5f, 0.f, 5.4f, 5.f, hz);
+    chimney(E, { 5.f, 6.4f, 6.8f }, { 1.2f, 2.f, 1.2f });
+
+    // C3 : reserve fermee sans sol, chemin invisible jusqu'a la cheminee -> clipping et textures
+    add(E, Kind::Wall, -hx, -8.f, 0.f, h, 3.f, 3.5f);
+    add(E, Kind::Wall, -8.5f, -8.f, 0.f, h, 3.5f, hz);
+    floorRect(E, -11.6f, -8.5f, 4.2f, 5.2f, false);
+    floorRect(E, -12.6f, -10.6f, 5.2f, 7.6f, false);
+    chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f });
+}
+
+// ---------------------------------------------------------------------------
+// Histoire 2 : Regression. Monde qui boucle et retour en arriere, avec les autres.
+// Murs exterieurs indestructibles.
+// ---------------------------------------------------------------------------
+void story2(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 12.f, hz = 8.f, h = 9.f;
+    begin(w, { -10.f, 0.6f, 2.f }, { { -10.f, 0, 5.f }, { -11.f, 0, 5.5f }, { -9.f, 0, 5.5f } });
+    setRoom(hx, hz, h);
+    // Sol perce : puits (C2), fente de la chambre forte (C1), fente du compartiment (C3)
+    slab(E, -kThick, 0.f, -hx, hx, -hz, hz,
+         { { -4.f, -2.f, 3.f, 5.f }, { 2.5f, 3.5f, -6.5f, -5.5f }, { 9.2f, 10.f, -6.5f, -5.7f } });
+    slab(E, h, h + kThick, -hx, hx, -hz, hz, { { 2.f, 6.f, -7.f, -3.f } });   // trou au-dessus de la chambre forte
+    add(E, Kind::Floor, -hx - kThick, -hx, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, hx, hx + kThick, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, -hx, hx, 0.f, h, -hz - kThick, -hz);
+    // Mur nord : ouverture a 4 m (x 8..10) qui donne sur le vide
+    add(E, Kind::Floor, -hx, 8.f, 0.f, h, hz, hz + kThick);
+    add(E, Kind::Floor, 10.f, hx, 0.f, h, hz, hz + kThick);
+    add(E, Kind::Floor, 8.f, 10.f, 0.f, 4.f, hz, hz + kThick);
+    add(E, Kind::Floor, 8.f, 10.f, 6.5f, h, hz, hz + kThick);
+
+    // C1 : chambre forte au sol, toit a 3,5 m, trou du plafond au-dessus
+    // -> gravite inversee + monde qui boucle : on sort par le haut, on revient par le sol, dedans
+    add(E, Kind::Floor, 2.f, 2.5f, 0.f, 3.5f, -7.f, -3.f);
+    add(E, Kind::Floor, 5.5f, 6.f, 0.f, 3.5f, -7.f, -3.f);
+    add(E, Kind::Floor, 2.5f, 5.5f, 0.f, 3.5f, -7.f, -6.5f);
+    add(E, Kind::Floor, 2.5f, 5.5f, 0.f, 3.5f, -3.5f, -3.f);
+    add(E, Kind::Floor, 2.f, 6.f, 3.f, 3.5f, -7.f, -3.f);
+    chimney(E, { 4.9f, 1.f, -4.1f }, { 1.f, 2.f, 1.f });
+
+    // C2 : puits de 2,5 m sous une grille percee de 50 cm -> miniature, puis retour en arriere
+    // (ou la bonde du fond et le monde qui boucle)
+    slab(E, -0.3f, 0.f, -4.f, -2.f, 3.f, 5.f, { { -3.25f, -2.75f, 3.75f, 4.25f } });
+    add(E, Kind::Floor, -4.5f, -4.f, -3.f, 0.f, 2.5f, 5.5f);
+    add(E, Kind::Floor, -2.f, -1.5f, -3.f, 0.f, 2.5f, 5.5f);
+    add(E, Kind::Floor, -4.f, -2.f, -3.f, 0.f, 2.5f, 3.f);
+    add(E, Kind::Floor, -4.f, -2.f, -3.f, 0.f, 5.f, 5.5f);
+    slab(E, -3.f, -2.5f, -4.f, -2.f, 3.f, 5.f, { { -4.f, -3.6f, 4.6f, 5.f } });
+    chimney(E, { -2.4f, -1.7f, 3.4f }, { 0.8f, 1.6f, 0.8f });
+
+    // C3 : compartiment ferme contre le mur sud -> escalier de rennes jusqu'a l'ouverture nord,
+    // le monde boucle et on retombe dedans ; on ressort par le retour en arriere ou par la bonde
+    reindeer(E, 9.f, 0.8f, 0, 1);
+    add(E, Kind::Floor, 7.5f, 8.f, 0.f, 7.f, -hz, -5.f);
+    add(E, Kind::Floor, 10.f, 10.5f, 0.f, 7.f, -hz, -5.f);
+    add(E, Kind::Floor, 7.5f, 10.5f, 0.f, 7.f, -5.5f, -5.f);
+    add(E, Kind::Floor, 7.5f, 10.5f, 6.5f, 7.f, -hz, -5.f);
+    chimney(E, { 8.6f, 1.f, -6.2f }, { 1.f, 2.f, 1.f });
+}
+
+// ---------------------------------------------------------------------------
+// Histoire 3 : Montee en charge. Miniature, interblocage et gravite.
+// ---------------------------------------------------------------------------
+void story3(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 13.f, hz = 8.f, h = 9.f;
+    begin(w, { -11.f, 0.6f, 0.f }, { { -11.f, 0, 3.f }, { -12.f, 0, 3.5f }, { -10.f, 0, 3.5f } });
+    setRoom(hx, hz, h);
+    slab(E, -kThick, 0.f, -hx, hx, -hz, hz, { { -3.5f, 1.5f, -hz, -3.5f } });   // salle noire sans sol (C3)
+    ceilingRect(E, h, -hx, hx, -hz, hz);
+    add(E, Kind::Floor, -hx - kThick, -hx, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, hx, hx + kThick, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, -hx, hx, 0.f, h, -hz - kThick, -hz);
+    add(E, Kind::Floor, -hx, hx, 0.f, h, hz, hz + kThick);
+
+    // C1 : salle des machines, conduit de 50 cm au ras du sol derriere un broyeur trop rapide
+    // -> figer le broyeur en haut, miniature
+    add(E, Kind::Floor, -4.f, -1.5f, 0.f, h, 3.f, 3.5f);
+    add(E, Kind::Floor, -0.5f, 2.f, 0.f, h, 3.f, 3.5f);
+    add(E, Kind::Floor, -1.5f, -0.5f, 0.5f, h, 3.f, 3.5f);
+    add(E, Kind::Floor, -4.f, -3.5f, 0.f, h, 3.5f, hz);
+    add(E, Kind::Floor, 1.5f, 2.f, 0.f, h, 3.5f, hz);
+    mover(E, Kind::Hazard, -1.8f, -0.2f, 0.f, 2.5f, 1.f, 3.f, { 0, 2.5f, 0 }, 0.5f);
+    chimney(E, { 0.5f, 1.f, 6.5f }, { 1.5f, 2.f, 1.5f });
+
+    // C2 : salle suspendue sous le plafond, cheminee au plafond, deux lasers balaient le haut
+    // de la halle est -> figer, gravite inversee, clipping
+    add(E, Kind::Floor, 8.5f, 12.5f, 4.5f, 5.f, -7.5f, -3.5f);
+    add(E, Kind::Wall, 8.5f, 9.f, 5.f, h, -7.5f, -3.5f);
+    add(E, Kind::Wall, 12.f, 12.5f, 5.f, h, -7.5f, -3.5f);
+    add(E, Kind::Wall, 9.f, 12.f, 5.f, h, -7.5f, -7.f);
+    add(E, Kind::Wall, 9.f, 12.f, 5.f, h, -4.f, -3.5f);
+    chimney(E, { 11.f, 8.f, -5.5f }, { 1.2f, 2.f, 1.2f });
+    mover(E, Kind::Hazard, 4.f, hx, 6.f, h, -hz, -7.7f, { 0, 0, 15.7f }, 2.5f, 0.f);
+    mover(E, Kind::Hazard, 4.f, hx, 6.f, h, -hz, -7.7f, { 0, 0, 15.7f }, 2.5f, 0.5f);
+
+    // C3 : salle noire fermee, conduit de 50 cm sous le plafond, sol invisible sous la cheminee
+    // -> gravite inversee + miniature pour entrer, textures pour viser la dalle
+    add(E, Kind::Floor, -4.f, -1.5f, 0.f, h, -3.5f, -3.f);
+    add(E, Kind::Floor, -0.5f, 2.f, 0.f, h, -3.5f, -3.f);
+    add(E, Kind::Floor, -1.5f, -0.5f, 0.f, h - 0.5f, -3.5f, -3.f);
+    add(E, Kind::Floor, -4.f, -3.5f, 0.f, h, -hz, -3.5f);
+    add(E, Kind::Floor, 1.5f, 2.f, 0.f, h, -hz, -3.5f);
+    floorRect(E, -0.5f, 1.5f, -hz, -5.5f, false);
+    chimney(E, { 0.9f, 1.f, -7.3f }, { 1.f, 2.f, 1.f });
+}
+
+// ---------------------------------------------------------------------------
+// Histoire 4 : Mise en production. Trois bugs par cheminee, les huit y passent.
+// ---------------------------------------------------------------------------
+void story4(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 14.f, hz = 9.f, h = 10.f;
+    begin(w, { -6.f, 0.6f, 4.f }, { { -6.f, 0, 7.f }, { -7.f, 0, 7.5f }, { -5.f, 0, 7.5f } });
+    setRoom(hx, hz, h);
+    // Gouffre sud-est sans plafond (C3), trappe au fond du grenier (C2)
+    slab(E, -kThick, 0.f, -hx, hx, -hz, hz, { { 2.f, hx, -hz, -3.f }, { 1.f, 1.5f, 8.5f, hz } });
+    slab(E, h, h + kThick, -hx, hx, -hz, hz, { { 2.f, hx, -hz, -3.f } });
+    // Murs ouest et est traversables (C1), nord et sud indestructibles
+    add(E, Kind::Wall, -hx - kThick, -hx, 0.f, h, -hz, hz);
+    add(E, Kind::Wall, hx, hx + kThick, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, -hx, hx, 0.f, h, -hz - kThick, -hz);
+    add(E, Kind::Floor, -hx, hx, 0.f, h, hz, hz + kThick);
+
+    // C1 : pare-feu contre le mur ouest, ferme cote piece, deux presses trop rapides dedans
+    // -> clipping a travers le mur est + monde qui boucle, puis figer deux fois
+    add(E, Kind::Floor, -8.5f, -8.f, 0.f, h, -2.5f, 2.5f);
+    add(E, Kind::Floor, -hx, -8.5f, 0.f, h, 2.f, 2.5f);
+    add(E, Kind::Floor, -hx, -8.5f, 0.f, h, -2.5f, -2.f);
+    mover(E, Kind::Hazard, -12.8f, -12.2f, 0.f, h, -2.f, 2.f, { 0, 1.6f, 0 }, 1.f, 0.f);
+    mover(E, Kind::Hazard, -11.2f, -10.6f, 0.f, h, -2.f, 2.f, { 0, 1.6f, 0 }, 1.f, 0.5f);
+    chimney(E, { -8.9f, 1.f, 0.f }, { 0.8f, 2.f, 0.8f });
+
+    // C2 : grenier ferme, conduit de 50 cm a 4,2 m -> escalier de rennes, miniature,
+    // retour en arriere pour ressortir (ou la trappe du fond)
+    add(E, Kind::Floor, -3.f, -0.75f, 0.f, 7.5f, 4.f, 4.5f);
+    add(E, Kind::Floor, -0.25f, 2.f, 0.f, 7.5f, 4.f, 4.5f);
+    add(E, Kind::Floor, -0.75f, -0.25f, 0.f, 4.2f, 4.f, 4.5f);
+    add(E, Kind::Floor, -0.75f, -0.25f, 4.7f, 7.5f, 4.f, 4.5f);
+    add(E, Kind::Floor, -3.f, -2.5f, 0.f, 7.5f, 4.5f, hz);
+    add(E, Kind::Floor, 1.5f, 2.f, 0.f, 7.5f, 4.5f, hz);
+    add(E, Kind::Floor, -3.f, 2.f, 7.f, 7.5f, 4.f, hz);
+    reindeer(E, -0.5f, -3.2f, 0, 1);
+    chimney(E, { -0.5f, 1.f, 6.2f }, { 1.f, 2.f, 1.f });
+
+    // C3 : ile invisible au-dessus du gouffre, cheminee accrochee dessous
+    // -> gravite inversee, le monde boucle (on remonte par le bas), textures pour trouver l'ile
+    add(E, Kind::Floor, 7.5f, 11.5f, 8.f, 9.f, -7.5f, -3.5f, false);
+    chimney(E, { 10.f, 7.f, -6.f }, { 1.f, 2.f, 1.f });
+}
+
 // ---------------------------------------------------------------------------
 // Foyer et decoration, places dans chaque niveau d'apres sa taille et son depart
 // ---------------------------------------------------------------------------
@@ -674,11 +890,22 @@ const LevelInfo kLevels[] = {
       "Touche 7 : lutin miniature. Il passe partout, mais saute moins haut.", 150.f, 7, 8.f },
     { "Interblocage",
       "Touche 8 : fige tout ce qui bouge. Les pieges aussi.", 170.f, 8, 9.f },
+    // Mode histoire : les 8 bugs, combines
+    { "Recette",
+      "Mode histoire : chaque cheminee demande deux bugs. Surveille la surchauffe.", 200.f, 8, 9.f },
+    { "Regression",
+      "Sors par le haut, reviens par le bas. Le retour en arriere est une sortie de secours.", 220.f, 8, 9.f },
+    { "Montee en charge",
+      "Fige, retrecis, retourne-toi. Trois bugs a la fois chauffent tres vite.", 220.f, 8, 9.f },
+    { "Mise en production",
+      "Dernier test avant la tournee : trois bugs par cheminee, les huit y passent.", 260.f, 8, 10.f },
 };
-void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, level5, level6, level7, level8 };
+void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, level5, level6, level7, level8,
+                                       story1, story2, story3, story4 };
 }
 
 int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
+int firstStoryLevel() { return 9; }
 const LevelInfo& levelInfo(int index) { return kLevels[index]; }
 
 void buildLevel(World& w, int index)
