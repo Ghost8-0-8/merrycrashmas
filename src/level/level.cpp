@@ -310,7 +310,7 @@ void level4(World& w)
     const float ceilPath[][2] = { { -5, -4 }, { -3, -4 }, { -1, -4 }, { 1, -4 }, { 1, -6 } };
     for (auto& t : ceilPath) ceilingRect(E, h, t[0] - 1, t[0] + 1, t[1] - 1, t[1] + 1, false);
     chimney(E, { 1.f, h - 1.f, -6.6f }, { 1.2f, 2.f, 1.2f },    // C2 : gravite + textures
-            "Le plafond a aussi son chemin invisible : 1 pour y monter, 4 pour le voir.");
+            "4 revele les chemins invisibles : au sol, et au plafond (1 pour y monter).");
 
     chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f },         // C1 : textures
             "4 : un chemin invisible traverse le gouffre. Suis les dalles en fil de fer.");
@@ -396,7 +396,7 @@ void level6(World& w)
     add(E, Kind::Floor, -4.25f, -3.75f, 0, h, -hz, -5.f);
     add(E, Kind::Floor, -8.25f, -3.75f, 0, h, -5.25f, -4.75f);
     chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f },
-            "Compartiment sud : 2 et 6, traverse le mur nord, tu reviens par le sud.");
+            "Compartiment sud : avec 2 et 6, traverse le mur exterieur nord, tu reviens au sud.");
 }
 
 // ---------------------------------------------------------------------------
