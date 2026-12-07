@@ -26,6 +26,7 @@ void unloadAssets() {}
 void drawHUD(const World&) {}
 void playSfx(int) {}
 void playLevelUp() {}
+void playFootstep(float) {}
 void playGlitchSfx(int, float) {}
 void updateMusic(int, float) {}
 
