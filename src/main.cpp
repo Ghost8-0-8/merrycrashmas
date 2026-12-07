@@ -12,15 +12,18 @@
 
 namespace {
 // Mode capture (outil de dev) : MCM_CAPTURE="level=9 t=1,3 out=C:/tmp/shot bugs=1,4 pos=x,y,z yaw=1.57
-// pitch=0.4 move=1,0 banner=0 menu=pause jury=1 flashes=0 done=1 intro=1 crashes=N hint=1 delivered=1". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
+// pitch=0.4 move=1,0 banner=0 menu=pause jury=1 flashes=0 done=1 intro=1 crashes=N hint=1 delivered=1 go=next". Lance le niveau, avance a pas fixe de 1/60 s, ecrit une
 // image PNG par instant t (out_1.png, out_2.png...), puis quitte. Son coupe, sauvegarde intacte,
 // fenetre sans focus (aucune touche ni souris du joueur n'y arrive). delivered=1 : cheminees deja livrees.
+// go= : transition lancee a t = 0 comme par le joueur, bouton du menu ouvert (next, replay, restart, main,
+// continue, new, ou numero de niveau de Choisir un niveau) ou hold (R maintenu en jeu).
 struct Capture {
     bool on = false;
     Game::CaptureSetup setup;
     std::vector<float> times;
     std::string out = "capture";
     std::string menu;
+    std::string go;        // transition lancee au debut (CaptureSetup::go)
     bool flashes = true;   // flashes=0 : reglage "Flashs et clignotements" coupe
 };
 
@@ -63,6 +66,7 @@ Capture readCapture()
         else if (k == "crashes") c.setup.crashes = std::atoi(v.c_str());
         else if (k == "hint") c.setup.hint = v != "0";
         else if (k == "delivered") c.setup.delivered = v != "0";
+        else if (k == "go") c.go = v;
     }
     if (c.times.empty()) c.times.push_back(1.f);
     if (c.out.size() > 4 && c.out.substr(c.out.size() - 4) == ".png") c.out.resize(c.out.size() - 4);
@@ -102,6 +106,7 @@ int main()
         Game game;   // detruit avant la fermeture de la fenetre (stoppe les glitchs)
         if (cap.on) {
             if (!cap.menu.empty()) cap.setup.menu = cap.menu.c_str();
+            if (!cap.go.empty()) cap.setup.go = cap.go.c_str();
             game.captureStart(cap.setup);
             const float dt = 1.f / 60.f;
             float t = 0.f;
