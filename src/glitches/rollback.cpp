@@ -1,4 +1,5 @@
 #include "core/contract.hpp"
+#include "ui/ui.hpp"
 #include "raylib.h"
 #include <deque>
 
@@ -7,6 +8,10 @@
 namespace {
 // --- Reglages ---
 constexpr float kRewind = 3.5f;   // secondes de retour en arriere
+
+// --- Son a l'activation ---
+constexpr int kSound = GLITCH_SFX_5;
+constexpr float kPitch = 0.8f;
 
 class Rollback : public Glitch {
 public:
@@ -24,6 +29,7 @@ public:
     void start(World& w) override
     {
         if (history.empty()) return;
+        playGlitchSfx(kSound, kPitch);   // un peu grave : rembobinage
         w.player.pos = history.front().pos;   // la position la plus ancienne gardee (~3,5 s)
         w.player.vel = {};
         history.clear();

@@ -1,7 +1,12 @@
 #include "core/contract.hpp"
+#include "ui/ui.hpp"
 
 // THREAD_DEADLOCK : tout ce qui bouge se fige (plateformes, presses, lasers).
 namespace {
+// --- Son a l'activation ---
+constexpr int kSound = GLITCH_SFX_4;
+constexpr float kPitch = 0.6f;
+
 class Deadlock : public Glitch {
 public:
     const char* name() const override { return "THREAD_DEADLOCK"; }
@@ -10,6 +15,7 @@ public:
     {
         owned = !w.frozen;
         w.frozen = true;
+        playGlitchSfx(kSound, kPitch);   // grave : tout se fige
     }
     void update(World&, float) override {}
     void stop(World& w) override
