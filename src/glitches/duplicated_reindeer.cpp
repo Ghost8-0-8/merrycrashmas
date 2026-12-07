@@ -1,4 +1,5 @@
 #include "core/contract.hpp"
+#include "ui/ui.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -10,6 +11,10 @@ namespace {
 constexpr int kCopies = 4;            // nombre de copies par renne
 constexpr float kStepUp = 0.8f;       // hauteur gagnee par copie (saut max 1,4 m)
 
+// --- Son a l'activation ---
+constexpr int kSound = GLITCH_SFX_3;
+constexpr float kPitch = 1.f;
+
 class DuplicatedReindeer : public Glitch {
 public:
     const char* name() const override { return "REINDEER_OVERFLOW"; }
@@ -17,6 +22,7 @@ public:
 
     void start(World& w) override
     {
+        playGlitchSfx(kSound, kPitch);
         spawned.clear();
         std::vector<Entity> originals;
         for (const Entity& e : w.entities)

@@ -272,6 +272,7 @@ void Game::updatePlaying(float dt)
             saveSettings();
         }
         openMenu(GameState::LevelComplete);
+        playLevelUp();
     } else if (world.timeLeft <= 0.f) {
         world.timeLeft = 0.f;
         stopAllGlitches();
