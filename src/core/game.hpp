@@ -1,8 +1,9 @@
 #pragma once
 #include "core/contract.hpp"
 #include "raylib.h"
+#include <string>
 
-enum class GameState { Title, Playing, Boss, Victory, Defeat };
+enum class GameState { Title, Playing, LevelComplete, Boss, Victory, Defeat };
 
 class Game {
 public:
@@ -12,20 +13,33 @@ public:
     void draw();
 
 private:
-    struct ActiveGlitch { Glitch* glitch; float remaining; };
-
-    void reset();
+    void startLevel(int index);
     void stopAllGlitches();
-    void triggerRandomGlitch();
-    void updateGlitches(float dt);
+    void toggleGlitch(size_t glitchIndex);
+    bool isActive(const Glitch* g) const;
+    int bugsAvailable() const;
+    void updatePlaying(float dt);
     void updateCamera(float dt);
     void drawScreen(const char* title, const char* subtitle, Color bg);
+    void drawTitle();
+    void drawLevelComplete();
+    void drawGlitchPanel();
+    void drawBanner();
+    void drawPlayingHud();
 
     World world;
     GameState state = GameState::Title;
+    int level = 0;
+    bool debugAllBugs = false;   // F6 : tous les bugs disponibles
+
     std::vector<std::unique_ptr<Glitch>> glitches;
-    std::vector<ActiveGlitch> active;
-    float glitchTimer = 0.f;
+    std::vector<Glitch*> active;
+
+    // Bandeau d'information (debut de niveau, chute...)
+    std::string bannerTitle;
+    std::string bannerText;
+    float bannerTime = 0.f;
+
     Camera3D camera{};
     float camYaw = 0.f;
     float camPitch = 0.35f;

@@ -7,11 +7,11 @@ struct Vec3 { float x = 0, y = 0, z = 0; };
 
 // Ce qu'est une entite : decide des collisions et des interactions
 enum class Kind {
-    Floor,      // sol et plafond : toujours solides, meme en noclip
+    Floor,      // indestructible (sol, plafond, baies serveur) : toujours solide, meme en noclip
     Wall,       // murs, etageres, etablis : traversables en noclip
     Gift,       // cadeau a ramasser (non solide)
     Chimney,    // zone de livraison (non solide)
-    Reindeer,   // renne : solide, sert de plateforme
+    Reindeer,   // renne : solide, sert de plateforme ; vel = direction de son escalier (REINDEER_OVERFLOW)
 };
 
 // pos = centre de la boite, size = dimensions completes
@@ -19,7 +19,8 @@ struct Entity {
     Vec3 pos, vel, size;
     Kind kind = Kind::Wall;
     bool solid = true;
-    bool visible = true;
+    bool visible = true;        // false + solid = plateforme cachee (revelee par le glitch textures)
+    bool used = false;          // cheminee deja livree (une seule livraison par cheminee)
     int model = 0;              // index de modele (Tache 3), 0 = cube par defaut
 };
 
@@ -30,19 +31,20 @@ struct World {
     Entity player;
     std::vector<Entity> entities;   // niveau, cadeaux, cheminees, rennes
     float gravity = 20.f;           // m/s^2, positif = vers le bas (vel.y -= gravity * dt)
-    float stability = 0.f;          // 0 a 1, monte quand on livre ; 1 = boss
-    float timeLeft = 120.f;         // compte a rebours avant crash total
+    float stability = 0.f;          // 0 a 1 : progression sur l'ensemble des niveaux ; 1 = boss
+    float timeLeft = 120.f;         // compte a rebours du niveau avant crash
     bool noclip = false;            // glitch clipping
     bool texturesVisible = true;    // glitch textures
     bool carryingGift = false;      // le lutin porte un cadeau
     std::vector<const char*> activeGlitches;   // noms des glitchs actifs (pour le HUD)
 };
 
-// Duree et frequence des glitchs : gerees par le moteur (src/core/game.cpp)
+// Les glitchs sont actives et coupes par le joueur (touches 1-4), une fois debloques par les niveaux
 class Glitch {
 public:
     virtual ~Glitch() = default;
     virtual const char* name() const = 0;
+    virtual const char* description() const { return ""; }   // ce que le joueur peut en faire (panneau des bugs)
     virtual void start(World&) = 0;
     virtual void update(World&, float dt) = 0;
     virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D
