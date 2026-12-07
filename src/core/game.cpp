@@ -547,6 +547,7 @@ void Game::toast(const char* text, Color c)
     toastText = text;
     toastColor = c;
     toastTime = kToastDuration;
+    toastLow = bannerTime > 0.f;
 }
 
 int Game::playCenterX() const
@@ -1691,8 +1692,9 @@ void Game::drawScreenFx()
         int tw = MeasureText(txt, size);
         float bw = tw + 40.f, bh = size + 18.f;
         int cx = playCenterX();
-        // Sous le bandeau s'il est affiche ; REWIND (h * 0.16) et "Livre !" (h * 0.36) restent libres
-        float cy = bannerTime > 0.f ? h / 4.f + 100.f : h * 0.26f;
+        // Sous le bandeau s'il est affiche (ou l'etait a l'apparition du message : pas de saut quand il
+        // s'efface) ; REWIND (h * 0.16) et "Livre !" (h * 0.36) restent libres
+        float cy = toastLow || bannerTime > 0.f ? h / 4.f + 100.f : h * 0.26f;
         Rectangle r = { cx - bw / 2.f, cy - bh / 2.f, bw, bh };
         DrawRectangleRounded(r, 0.35f, 8, { 0, 0, 0, (unsigned char)(150 * a) });
         DrawRectangleRounded(r, 0.35f, 8, ColorAlpha(toastColor, 0.35f * a));
@@ -1843,11 +1845,11 @@ void Game::captureStart(const CaptureSetup& c)
     juryMode = c.jury;
     if (c.level >= 0) {
         play(std::min(c.level, levelCount() - 1));
+        if (!c.banner) bannerTime = 0.f;   // avant les bugs : leur message central se place comme sans bandeau
         for (int k : c.bugs) toggleGlitch((size_t)(k - 1));
         if (c.hasPos) { world.player.pos = c.pos; resetPlayerMotion(); savePrevPositions(); }
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
-        if (!c.banner) bannerTime = 0.f;
         // Menu par-dessus un niveau (pause) : camera placee d'abord, sinon elle n'a jamais ete mise a jour (image noire)
         if (c.menu)
             for (int i = 0; i < 120; ++i) updateCamera(1.f / 60.f, world.player.pos);
