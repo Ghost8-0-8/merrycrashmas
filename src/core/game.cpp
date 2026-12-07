@@ -1943,9 +1943,11 @@ void Game::drawBanner()
 
 void Game::drawOffscreenMarkers()
 {
+    if (introCam > 0.f) return;   // plan d'ensemble : la piece entiere est a l'ecran, les fleches 3D suffisent
     int w = GetScreenWidth(), h = GetScreenHeight();
     const int ph = panelHeight();
     const float margin = 56.f, panelBottom = 10.f + ph, panelLeft = w - kPanelWidth - 10.f;
+    const float hudRight = 238.f, hudBottom = 110.f;   // chrono, stabilite et etoiles en haut a gauche
     Vector2 center = { w * 0.5f, h * 0.5f };
     Vector3 fwd = { camera.target.x - camera.position.x, camera.target.y - camera.position.y,
                     camera.target.z - camera.position.z };
@@ -1993,6 +1995,11 @@ void Game::drawOffscreenMarkers()
             if (p.x >= rightEdge - 1.f && panelBottom + reach <= bottom) p.y = panelBottom + reach;
             else p.x = panelLeft - reach;
         }
+        // Ni sur le chrono et les etoiles : sur le bord gauche, elle descend dessous ; en haut, elle passe a droite
+        if (p.y - reach < hudBottom && p.x - reach < hudRight) {
+            if (p.x <= left + 1.f) p.y = hudBottom + reach;
+            else p.x = hudRight + reach;
+        }
         // Pas sur le lutin (rectangle de 180 x 200 px autour de lui)
         if (std::fabs(p.x - elf.x) < 90.f + reach && std::fabs(p.y - elf.y) < 100.f + reach)
             p.x = elf.x + (p.x < elf.x ? -1.f : 1.f) * (90.f + reach);
@@ -2017,6 +2024,9 @@ void Game::drawOffscreenMarkers()
 
 void Game::drawPlayingHud(bool banner)
 {
+    // Fond sous le chrono et la stabilite du HUD (Tache 3), dans le prolongement de celui des etoiles :
+    // lisibles sur un sprite clair (bois, neige, renne tout pres de la camera)
+    DrawRectangle(6, 6, 232, 52, { 0, 0, 0, 110 });
     drawHUD(world);
     drawRunHud();   // etoiles en direct, R maintenu (lot progression)
     if (state == GameState::Playing) {
@@ -2030,9 +2040,12 @@ void Game::drawPlayingHud(bool banner)
                      : carry ? "Livre le cadeau dans une cheminee (fleche rouge)" : "Ramasse un cadeau (fleche jaune)";
     const Color gc = crashPhase ? SKYBLUE : carry ? Color{ 255, 120, 100, 255 } : kGiftColor;
     DrawRectangleGradientV(0, h - 90, w, 90, { 0, 0, 0, 0 }, { 0, 0, 0, 170 });
-    int gw = MeasureText(goal, 20), gx = (w - gw - 32) / 2;
-    drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
-    drawShadowed(goal, gx + 32, h - 63, 20, gc);
+    if (completeDelay <= 0.f) {   // crash de fin de niveau : tout est livre, plus d'objectif
+        const int iw = crashPhase ? 0 : 32;   // finale, phase 2 : ni cadeau ni cheminee, pas d'icone
+        int gw = MeasureText(goal, 20), gx = (w - gw - iw) / 2;
+        if (iw > 0) drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
+        drawShadowed(goal, gx + iw, h - 63, 20, gc);
+    }
     drawCentered(TextFormat("%s  -  Cheminees : %d / %d%s", levelLabel(level), chimneysDelivered(world), chimneyCount(world),
                             playTime < 20.f ? "  -  Echap : pause" : ""),
                  h - 30, 16, { 230, 230, 240, 255 });
@@ -2120,7 +2133,7 @@ void Game::drawRunHud()
 
     // R maintenu : barre qui se remplit avant de recommencer
     if (restartHold > 0.f) {
-        const int cx = (GetScreenWidth() - kPanelWidth) / 2, by = GetScreenHeight() / 2 + 40, bw = 320;
+        const int cx = playCenterX(), by = GetScreenHeight() / 2 + 40, bw = 320;   // niveau 0 (sans panneau) : centre
         const char* txt = "Maintiens R : recommencer";
         DrawRectangle(cx - bw / 2 - 14, by - 36, bw + 28, 66, { 0, 0, 0, 170 });
         DrawText(txt, cx - MeasureText(txt, 20) / 2, by - 26, 20, RAYWHITE);
@@ -2174,8 +2187,9 @@ void Game::drawScreenFx()
         int size = (int)(64 + 30 * beat * beat);
         const char* txt = TextFormat("%.0f", world.timeLeft);
         int x = playCenterX() - MeasureText(txt, size) / 2 + (int)(std::sin(t * 50.f) * 2.f);
-        DrawText(txt, x + 4, 24 + 4, size, { 0, 0, 0, 140 });
-        DrawText(txt, x, 24, size, { 255, (unsigned char)(60 + 120 * (1.f - beat)), 50, 255 });
+        int y = juryMode ? 36 : 24;   // sous le badge du mode jury (en haut au centre)
+        DrawText(txt, x + 4, y + 4, size, { 0, 0, 0, 140 });
+        DrawText(txt, x, y, size, { 255, (unsigned char)(60 + 120 * (1.f - beat)), 50, 255 });
     }
     // Retour en arriere : cassette rembobinee (teinte bleue, lignes de defilement, << REWIND)
     if (rewindTime > 0.f && playing) {
