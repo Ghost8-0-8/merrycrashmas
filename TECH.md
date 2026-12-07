@@ -3,7 +3,7 @@
 ## Stack
 
 - C++17
-- raylib (récupéré par CMake via FetchContent, aucune installation manuelle)
+- raylib 5.5, en 3D (récupéré par CMake via FetchContent, aucune installation manuelle)
 - CMake 3.16 ou plus
 - Cibles : Linux (x2), Windows (x1)
 
@@ -49,7 +49,7 @@ Le jeu se lance depuis la racine du repo, les assets sont lus avec des chemins r
 
 ```
 CMakeLists.txt
-assets/            sprites, sons, police (Tâche 3)
+assets/            modèles .glb, textures, sons, police (Tâche 3)
 src/
   main.cpp         boucle principale (Tâche 1)
   core/            contract.hpp, World, états de jeu (Tâche 1)
@@ -69,13 +69,14 @@ Fichier `src/core/contract.hpp`, propriété de la Tâche 1, figé après la pre
 #include <vector>
 #include <memory>
 
-struct Vec2 { float x = 0, y = 0; };
-struct Entity { Vec2 pos, vel, size; bool solid = true; bool visible = true; int sprite = 0; };
+// 3D, conventions raylib : Y vers le haut, 1 unite = 1 metre
+struct Vec3 { float x = 0, y = 0, z = 0; };
+struct Entity { Vec3 pos, vel, size; bool solid = true; bool visible = true; int model = 0; };
 
 struct World {
     Entity player;
     std::vector<Entity> entities;   // murs, cadeaux, rennes
-    float gravity = 900.f;          // positif = vers le bas
+    float gravity = 20.f;           // m/s^2, positif = vers le bas (vel.y -= gravity * dt)
     float stability = 0.f;          // 0 a 1, monte quand on livre
     float timeLeft = 120.f;         // compte a rebours avant crash total
     bool noclip = false;            // glitch clipping
@@ -88,7 +89,7 @@ public:
     virtual const char* name() const = 0;
     virtual void start(World&) = 0;
     virtual void update(World&, float dt) = 0;
-    virtual void draw(const World&) {}
+    virtual void draw(const World&) {}   // appele dans BeginMode3D / EndMode3D
     virtual void stop(World&) = 0;
 };
 ```
@@ -107,10 +108,20 @@ La Tâche 1 appelle tout depuis `main.cpp`. Chaque module livre un stub vide dè
 
 1. Toutes les 20 secondes, le moteur prend un glitch dans `makeGlitches()`.
 2. `start(world)` modifie l'état du monde.
-3. `update(world, dt)` est appelé à chaque frame, `draw(world)` pour les effets visuels.
+3. `update(world, dt)` est appelé à chaque frame, `draw(world)` pour les effets visuels (en 3D, entre `BeginMode3D` et `EndMode3D`).
 4. À la fin de sa durée, `stop(world)` restaure exactement l'état d'origine.
 
 Règles : un glitch ne connaît jamais les autres, ses constantes (durée, intensité) sont en haut de son fichier, et `start`/`stop` sont symétriques.
+
+Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des changements **relatifs** (`gravity = -gravity` au début, puis de nouveau à la fin) au lieu de sauvegarder puis restaurer une valeur absolue, qui écraserait l'effet d'un autre glitch.
+
+## 3D
+
+- Repère raylib : Y vers le haut, 1 unité = 1 mètre.
+- Ordre de rendu par frame : `BeginMode3D` → niveau, entités, `glitch->draw()`, `bossDraw()` → `EndMode3D` → `drawHUD()` en 2D.
+- Modèles : `.glb` (glTF binaire : maillage, textures et animations dans un seul fichier) dans `assets/models/`. Moins de 2 Mo et quelques milliers de triangles par modèle. Textures PNG 1024 px max dans `assets/textures/`.
+- Chargement une seule fois au démarrage, avec repli : cube magenta si le modèle manque, jamais de crash.
+- Animations : `LoadModelAnimations` + `UpdateModelAnimation`, dans le même `.glb` que le modèle.
 
 ## Conventions
 
@@ -119,3 +130,17 @@ Règles : un glitch ne connaît jamais les autres, ses constantes (durée, inten
 - Ne jamais modifier les dossiers d'une autre tâche, demander à la personne concernée.
 - Assets : légers (quelques Mo maximum), texture de repli magenta si un fichier manque, jamais de crash.
 - Garder en permanence un jeu qui compile et se lance. Si ça ne compile pas, on répare avant d'ajouter.
+
+## Claude Code
+
+Le repo contient une configuration partagée pour Claude Code :
+
+- `CLAUDE.md` : règles d'équipe (dossiers par tâche, contrat figé, toujours compilable) et conventions 3D. Claude le lit à chaque session.
+- `.claude/settings.json` : active le plugin `clangd-lsp` (diagnostics C++ en direct pour Claude) et autorise sans confirmation `cmake`, le lancement du jeu et `git status/diff/log`. À l'ouverture du repo, Claude Code propose d'installer le plugin : accepter.
+  - clangd doit être installé : `sudo dnf install clang-tools-extra` (Fedora), `sudo apt install clangd` (Ubuntu), `winget install LLVM.LLVM` (Windows). Il lit `build/compile_commands.json`, généré par `cmake -B build`.
+- `.claude/skills/` : skills du projet, utilisés automatiquement par Claude ou appelés par leur nom.
+  - `build-run` : compiler, lancer, lire les logs.
+  - `new-glitch` : créer un glitch conforme au contrat (Tâche 2).
+  - `asset-3d` : générer un modèle avec Meshy et l'intégrer dans raylib (Tâche 3).
+- Plugin **Meshy** (génération de modèles 3D, rig, animation) : à ajouter sur son compte depuis l'annuaire de plugins Claude (rechercher « Meshy »), il demande un compte Meshy. Utile surtout pour la Tâche 3.
+- Skills intégrés utiles : `/code-review` avant une fusion sur `main`, `run` pour lancer le jeu et prendre des captures, `/simplify` pour le polish.

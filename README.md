@@ -1,6 +1,6 @@
 # Merry Crash Mass
 
-Jeu réalisé pour la Game Jam de Noël d'Epitech. Thème : "Merry Crash Mass" (crash).
+Jeu 3D réalisé pour la Game Jam de Noël d'Epitech. Thème : "Merry Crash Mass" (crash).
 
 ## Concept
 
@@ -28,7 +28,7 @@ La difficulté vient de la combinaison des glitchs.
 |---|---|---|
 | 1 Moteur | Fenêtre, boucle, lutin, collisions, niveau, écrans titre, victoire, défaite | `CMakeLists.txt`, `src/main.cpp`, `src/core/`, `src/player/`, `src/level/` |
 | 2 Glitchs | Modules de bugs indépendants | `src/glitches/` |
-| 3 Assets, son, UI, boss | Sprites, sons, HUD, écran bleu final | `src/ui/`, `src/boss/`, `assets/` |
+| 3 Assets, son, UI, boss | Modèles 3D, textures, sons, HUD, écran bleu final | `src/ui/`, `src/boss/`, `assets/` |
 
 Règle d'or : chacun ne modifie que ses dossiers.
 
@@ -47,3 +47,7 @@ Règle d'or : chacun ne modifie que ses dossiers.
 ## Lancer le jeu
 
 Voir `TECH.md`.
+
+## Travailler avec Claude
+
+Le repo est configuré pour Claude Code (`CLAUDE.md`, `.claude/`). Voir la section « Claude Code » de `TECH.md`.

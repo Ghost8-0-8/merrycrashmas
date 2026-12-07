@@ -4,6 +4,8 @@ project(merry_crash_mass LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# build/compile_commands.json pour clangd (diagnostics dans l'editeur et pour Claude)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Build Release par defaut (generateurs mono-config : Make, Ninja)
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
