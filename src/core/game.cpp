@@ -81,6 +81,9 @@ constexpr float kCamMaxSpeed = 40.f;          // m/s : au-dela, le lutin a ete t
 constexpr float kAutoPitchRate = 6.f;         // 1/s, tangage automatique qui degage la vue
 constexpr float kCamZoomMin = 0.6f, kCamZoomMax = 1.6f;   // molette (x distance)
 constexpr float kRecenterTime = 0.3f;         // s pour passer derriere le lutin (clic droit)
+constexpr float kIntroHold = 0.4f;            // s de plan d'ensemble au debut d'un niveau...
+constexpr float kIntroBlend = 1.1f;           // ... puis s de retour vers le lutin
+constexpr float kIntroSkip = 0.35f;           // s de retour quand le joueur bouge
 
 Vector3 toV(Vec3 v) { return { v.x, v.y, v.z }; }
 
@@ -354,7 +357,8 @@ void Game::startLevel(int index)
     camDist = kCamDistance;
     fallZoom = 0.f;
     camSnap = true;   // camera posee a sa place des la premiere image (plus de travelling depuis dehors)
-    autoPitch = autoPitchWant = camDip = camDipVel = recenter = 0.f;
+    autoPitch = autoPitchWant = camDip = camDipVel = recenter = introCam = 0.f;
+    introSkip = introBlend = false;
     savePrevPositions();
     if (index > settings().maxLevelReached) {
         settings().maxLevelReached = index;
@@ -364,7 +368,11 @@ void Game::startLevel(int index)
 
 void Game::play(int index)
 {
+    // Plan d'ensemble quand on arrive dans un niveau, pas quand on le recommence (R, Reessayer)
+    bool restart = index == level
+        && (state == GameState::Playing || state == GameState::Paused || state == GameState::Defeat);
     startLevel(index);
+    if (!restart && !captureMode) introCam = 1.f + kIntroHold / kIntroBlend;
     resume();
 }
 
@@ -515,6 +523,8 @@ float Game::glitchAmount() const
 
 void Game::updateCamera(float dt, Vec3 p)
 {
+    // Image precedente melangee au plan d'ensemble : le suivi repart de la vraie camera de suivi
+    if (introBlend) { camera.position = followPos; camera.target = followTarget; introBlend = false; }
     // Debut de niveau ou teleportation (retour au depart, monde qui boucle, retour en arriere) :
     // camera posee net a sa place, sans travelling a travers les murs
     float jx = p.x - camFocus.x, jy = p.y - camFocus.y, jz = p.z - camFocus.z;
@@ -639,6 +649,27 @@ void Game::updateCamera(float dt, Vec3 p)
         camera.position = { camera.position.x + off.x * 0.15f, camera.position.y + off.y * 0.15f,
                             camera.position.z + off.z * 0.15f };
         camera.target = { camera.target.x + off.x * 0.65f, camera.target.y + off.y * 0.65f, camera.target.z + off.z * 0.65f };
+    }
+
+    // Plan d'ensemble du debut de niveau : toute la piece (cheminees et fleches) vue de dehors, cote
+    // depart (vue en coupe), puis glissement vers la camera de suivi. Le jeu tourne normalement.
+    if (introCam > 0.f) {
+        introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
+        float s = std::min(introCam, 1.f), b = s * s * (3.f - 2.f * s);
+        Vector3 lo = toV(world.boundsMin), hi = toV(world.boundsMax);
+        float h = hi.y - lo.y;
+        Vector3 look = { 0.5f * (lo.x + hi.x), lo.y + 0.3f * h, 0.5f * (lo.z + hi.z) };
+        Vector3 pose = { lo.x - 4.f, lo.y + 0.85f * h, look.z };
+        Vector3 seen = unoccluded(world, look, pose, 0.3f);
+        if (std::fabs(seen.x - pose.x) + std::fabs(seen.y - pose.y) + std::fabs(seen.z - pose.z) > 0.1f)
+            pose = { lo.x + 0.6f, hi.y - 0.6f, lo.z + 0.6f };   // dehors bouche : coin haut de la piece
+        followPos = camera.position;
+        followTarget = camera.target;
+        introBlend = true;
+        camera.position = { followPos.x + (pose.x - followPos.x) * b, followPos.y + (pose.y - followPos.y) * b,
+                            followPos.z + (pose.z - followPos.z) * b };
+        camera.target = { followTarget.x + (look.x - followTarget.x) * b, followTarget.y + (look.y - followTarget.y) * b,
+                          followTarget.z + (look.z - followTarget.z) * b };
     }
 }
 
@@ -775,8 +806,9 @@ void Game::updatePlaying(float dt)
     if (IsKeyPressed(KEY_R)) { play(level); return; }
 
     // Bugs debloques : actives / coupes a volonte
+    bool bugKey = false;
     for (int k = 0; k < 9; ++k)
-        if (IsKeyPressed(KEY_ONE + k)) toggleGlitch(k);
+        if (IsKeyPressed(KEY_ONE + k)) { toggleGlitch(k); bugKey = true; }
 
     // Touches de debug moteur
     if (IsKeyPressed(KEY_F5))   // termine le niveau
@@ -788,6 +820,16 @@ void Game::updatePlaying(float dt)
     in.jumpPressed = in.jumpPressed || pendingInput.jumpPressed;
     in.interact = in.interact || pendingInput.interact;
     pendingInput = in;
+    // Plan d'ensemble : toute commande ramene vite la camera au lutin (souris ignoree a la premiere
+    // image, le curseur vient d'etre capture)
+    if (introCam > 0.f && !introSkip) {
+        Vector2 md = captureMode ? Vector2{ 0.f, 0.f } : GetMouseDelta();
+        bool mouse = introCam < 1.f + (kIntroHold - 0.1f) / kIntroBlend && md.x * md.x + md.y * md.y > 4.f;
+        if (mouse || bugKey || in.fwd != 0.f || in.side != 0.f || in.jumpPressed || in.interact) {
+            introSkip = true;
+            introCam = std::min(introCam, 1.f);
+        }
+    }
     if (bannerTime > 0.f) bannerTime -= dt;
 
     // Micro-pause apres une livraison : le monde s'arrete un instant (les touches restent lues)
@@ -1680,6 +1722,7 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
         if (!c.banner) bannerTime = 0.f;
+        if (c.intro) introCam = 1.f + kIntroHold / kIntroBlend;
         if (c.complete)
             for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
     }

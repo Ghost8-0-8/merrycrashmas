@@ -31,6 +31,7 @@ public:
         float fwd = 0.f, side = 0.f;            // commande de deplacement constante
         bool banner = true;
         bool complete = false;       // cheminees livrees (comme F5) : crash anime de fin de niveau
+        bool intro = false;          // plan d'ensemble du debut de niveau (coupe en capture sinon)
     };
     void captureStart(const CaptureSetup& c);
     void screenshot(const std::string& path) { shotPath = path; }
@@ -132,6 +133,10 @@ private:
     float camDip = 0.f, camDipVel = 0.f;   // plongeon amorti a l'atterrissage (camera de rendu seulement)
     float camZoom = 1.f;      // molette
     float recenter = 0.f;     // s restantes de recentrage derriere le lutin (clic droit)
+    float introCam = 0.f;     // plan d'ensemble du debut de niveau : > 1 tenu, puis 1 -> 0 retour au lutin
+    bool introSkip = false;   // une commande a ete donnee : retour rapide au lutin
+    bool introBlend = false;  // camera melangee au plan d'ensemble : followPos / followTarget = camera de suivi
+    Vector3 followPos{}, followTarget{};
 
     // Physique a pas fixe : meme ressenti quelle que soit la machine
     float accumulator = 0.f;
