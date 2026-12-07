@@ -150,6 +150,9 @@ void Menu::draw(int y)
     auto fade = [ease](Color c) { c.a = (unsigned char)(c.a * ease); return c; };
     int x = (GetScreenWidth() - kItemW) / 2;
     if (hover.size() != items.size()) hover.assign(items.size(), 0.f);
+    // Selection sur un en-tete (ou un bouton grise) a l'ouverture : on la pose sur le premier element
+    // selectionnable avant le premier dessin (sinon le cadre glisse depuis l'en-tete, avec un son de survol)
+    if (!items.empty() && !items[selected].enabled) moveSelection(1);
 
     // Cadre de selection qui glisse d'un element a l'autre
     float wantY = (float)(y + selected * itemH);
