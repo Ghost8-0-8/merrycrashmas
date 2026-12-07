@@ -7,6 +7,7 @@
 namespace {
 constexpr const char* kFile = "settings.cfg";
 Settings current;
+bool readOnly = false;
 
 float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
 }
@@ -37,8 +38,11 @@ void loadSettings()
     std::fclose(f);
 }
 
+void setSettingsReadOnly(bool ro) { readOnly = ro; }
+
 void saveSettings()
 {
+    if (readOnly) return;
     FILE* f = std::fopen(kFile, "w");
     if (!f) {
         TraceLog(LOG_WARNING, "Impossible d'ecrire %s", kFile);
