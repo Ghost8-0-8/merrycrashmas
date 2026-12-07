@@ -10,10 +10,13 @@ struct LevelInfo {
     float time;           // secondes avant le crash
     int bugs;             // nombre de bugs utilisables (dans l'ordre de makeGlitches)
     float height;         // hauteur sous plafond
+    bool finale = false;  // finale "Ecran bleu" : cheminees livrees, il faut faire planter le serveur (game.cpp)
 };
 
 int levelCount();
 const LevelInfo& levelInfo(int index);
+// Temps objectif (s) pour l'etoile du chrono (plus court que LevelInfo::time)
+float levelPar(int index);
 // Premier niveau du mode histoire : avant, le tutoriel (un bug de plus par niveau) ; ensuite, les 8 bugs combines
 int firstStoryLevel();
 

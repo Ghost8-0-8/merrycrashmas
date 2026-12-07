@@ -18,6 +18,10 @@ struct Settings {
     bool screenFlashes = true;      // flashs, bandes de glitch, ecran qui gresille (photosensibilite)
     // Progression
     int maxLevelReached = 0;        // dernier niveau atteint (menu Continuer / Choisir un niveau)
+    // Records par niveau (lignes best<i> et stars<i> de settings.cfg)
+    static constexpr int kMaxSavedLevels = 16;
+    float bestTime[kMaxSavedLevels] = {};   // meilleur temps (s), 0 = jamais termine
+    int stars[kMaxSavedLevels] = {};        // meilleur nombre d'etoiles, 0 a 3
 };
 
 Settings& settings();
