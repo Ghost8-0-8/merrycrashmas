@@ -7,13 +7,31 @@
 namespace {
 // --- Reglages du lutin ---
 constexpr float kSpeed = 6.f;          // m/s
-constexpr float kJumpHeight = 1.4f;    // m, quelle que soit l'intensite de la gravite
+constexpr float kGroundAccel = 60.f;   // m/s^2 : vitesse max atteinte en 0,1 s
+constexpr float kGroundDecel = 80.f;   // m/s^2 : arret en 0,075 s (leger glissement)
+constexpr float kAirAccel = 40.f;      // m/s^2 : controle en l'air un peu reduit
+constexpr float kAirDecel = 40.f;
+constexpr float kJumpHeight = 1.4f;    // m, saut maximal (Espace maintenu), quelle que soit la gravite
+constexpr float kJumpReleaseGravity = 2.f;   // gravite x2 en montee si on relache Espace : saut court (~1 m)
+constexpr float kMinJumpTime = 0.1f;   // s de montee garantie : un simple tap passe une marche de 1 m
+constexpr float kCoyoteTime = 0.1f;    // s : on peut encore sauter juste apres avoir quitte un bord
+constexpr float kJumpBuffer = 0.12f;   // s : Espace appuye juste avant d'atterrir compte quand meme
 constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
 constexpr float kEps = 0.001f;
 
+// --- Ombre (repere d'atterrissage) ---
+constexpr float kShadowRadius = 0.45f;     // m, au contact du sol
+constexpr float kShadowMaxDist = 12.f;     // m, au-dela plus d'ombre
+constexpr float kShadowTolerance = 0.05f;  // m, surface a peine au-dessus des pieds acceptee
+
 bool grounded = false;
-float facing = 0.f;   // pour dessiner l'orientation du lutin
+float airTime = 0.f;       // temps depuis le dernier contact au sol (coyote time)
+float jumpBuffer = 0.f;    // temps restant pendant lequel un appui sur Espace est memorise
+bool jumping = false;      // en montee apres un saut (pour le saut court)
+float jumpTime = 0.f;      // temps depuis le debut du saut
+float lastUp = 1.f;        // sens de la gravite a la frame precedente
+float facing = 0.f;        // pour dessiner l'orientation du lutin
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -41,6 +59,8 @@ void moveAxis(World& w, int axis, float delta)
         float half = ((axis == 0 ? e.size.x + p.size.x : axis == 1 ? e.size.y + p.size.y : e.size.z + p.size.z)) / 2;
         bool before = *pp < ep;
         *pp = before ? ep - half - kEps : ep + half + kEps;
+        if (axis == 0) p.vel.x = 0;   // pas d'elan garde contre un mur
+        if (axis == 2) p.vel.z = 0;
         if (axis == 1) {
             // Au sol si l'obstacle est du cote de la gravite
             bool obstacleBelow = !before;
@@ -93,6 +113,52 @@ void interact(World& w)
         spawnGiftAtPile(w);
     }
 }
+
+// Rapproche la vitesse horizontale de (tx, tz) d'au plus maxDelta
+void approach(Vec3& v, float tx, float tz, float maxDelta)
+{
+    float dx = tx - v.x, dz = tz - v.z;
+    float d = std::sqrt(dx * dx + dz * dz);
+    if (d <= maxDelta) { v.x = tx; v.z = tz; return; }
+    v.x += dx / d * maxDelta;
+    v.z += dz / d * maxDelta;
+}
+
+// L'ombre tombe-t-elle sur cette entite ? = le lutin y atterrirait-il ?
+// Les plateformes cachees ne recoivent pas d'ombre tant que les textures sont la : ca devoilerait le chemin.
+bool receivesShadow(const World& w, const Entity& e)
+{
+    if (e.kind == Kind::Chimney) return !w.noclip;   // son corps solide est un mur invisible
+    if (!blocks(w, e)) return false;
+    return e.visible || !w.texturesVisible;
+}
+
+// Ombre sous le lutin, projetee dans le sens de la gravite sur la surface ou il retomberait
+void drawShadow(const World& w)
+{
+    const Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    float feet = p.pos.y - up * p.size.y / 2;
+    bool found = false;
+    float surface = 0.f;
+    for (const Entity& e : w.entities) {
+        if (!receivesShadow(w, e)) continue;
+        if (std::fabs(p.pos.x - e.pos.x) * 2 > e.size.x || std::fabs(p.pos.z - e.pos.z) * 2 > e.size.z) continue;
+        float s = e.pos.y + up * e.size.y / 2;               // face tournee vers le lutin
+        if ((feet - s) * up < -kShadowTolerance) continue;   // surface pas sous les pieds
+        if (!found || (s - surface) * up > 0) { surface = s; found = true; }
+    }
+    if (!found) return;   // au-dessus du vide : pas d'ombre
+    float t = std::fmax(0.f, (feet - surface) * up) / kShadowMaxDist;
+    if (t >= 1.f) return;
+    float r = kShadowRadius * (1.f - 0.6f * t);
+    unsigned char alpha = (unsigned char)(160.f * (1.f - t));
+    Vector3 c = { p.pos.x, surface + up * 0.02f, p.pos.z };   // decalee pour ne pas clignoter avec la surface
+    if (w.texturesVisible)
+        DrawCylinder({ c.x, c.y - 0.005f, c.z }, r, r, 0.01f, 24, { 0, 0, 0, alpha });
+    else
+        DrawCircle3D(c, r, { 1.f, 0.f, 0.f }, 90.f, { 255, 255, 255, alpha });   // monde en fil de fer
+}
 }
 
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }
@@ -119,16 +185,29 @@ void updatePlayer(World& w, float dt, float camYaw, bool mirrored)
         mx /= len; mz /= len;
         facing = std::atan2(mx, mz);
     }
-    p.vel.x = mx * kSpeed;
-    p.vel.z = mz * kSpeed;
+    // Inertie : on accelere vers la vitesse voulue au lieu d'y sauter d'un coup
+    float rate = grounded ? (len > 0 ? kGroundAccel : kGroundDecel) : (len > 0 ? kAirAccel : kAirDecel);
+    approach(p.vel, mx * kSpeed, mz * kSpeed, rate * dt);
 
-    // Gravite et saut (le saut part toujours a l'oppose de la gravite)
+    // Saut (toujours a l'oppose de la gravite), avec coyote time et appui memorise
     float up = w.gravity >= 0 ? 1.f : -1.f;
-    if (grounded && IsKeyPressed(KEY_SPACE)) {
+    airTime = grounded ? 0.f : airTime + dt;
+    if (up != lastUp) { airTime = kCoyoteTime; jumping = false; lastUp = up; }   // gravite retournee : pas de saut "fantome"
+    jumpBuffer = IsKeyPressed(KEY_SPACE) ? kJumpBuffer : std::fmax(0.f, jumpBuffer - dt);
+    if (jumpBuffer > 0.f && airTime < kCoyoteTime) {
         p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * kJumpHeight);
+        jumpBuffer = 0.f;
+        airTime = kCoyoteTime;   // un seul saut par contact au sol
+        jumping = true;
+        jumpTime = 0.f;
         playSfx(SFX_JUMP);
     }
-    p.vel.y -= w.gravity * dt;
+    jumpTime += dt;
+    if (p.vel.y * up <= 0.f) jumping = false;
+    // Espace relache en montee : la gravite s'alourdit, le saut est plus court
+    bool shortJump = jumping && jumpTime > kMinJumpTime && !IsKeyDown(KEY_SPACE);
+    float g = w.gravity * (shortJump ? kJumpReleaseGravity : 1.f);
+    p.vel.y -= g * dt;
     if (p.vel.y > kMaxFall) p.vel.y = kMaxFall;
     if (p.vel.y < -kMaxFall) p.vel.y = -kMaxFall;
 
@@ -145,6 +224,7 @@ void drawPlayer(const World& w)
     const Entity& p = w.player;
     Vector3 c = { p.pos.x, p.pos.y, p.pos.z };
     float up = w.gravity >= 0 ? 1.f : -1.f;
+    drawShadow(w);
     if (w.texturesVisible) DrawCube(c, p.size.x, p.size.y, p.size.z, RED);
     DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
     // Bonnet (cote "haut", qui suit la gravite) et nez (direction)

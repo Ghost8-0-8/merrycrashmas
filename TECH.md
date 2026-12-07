@@ -159,7 +159,9 @@ Plusieurs glitchs pouvant être actifs en même temps, un glitch applique des ch
 - **Guidage** : écran titre, bandeau de titre et de consigne au début de chaque niveau, barre d'objectif en bas (objectif, niveau, cheminées), flèches jaunes vers les cadeaux, flèches rouges et colonnes de lumière vers les cheminées à livrer, invite « [E] Ramasser / Livrer ».
 - **Panneau des bugs** (à droite) : bugs débloqués avec leur touche, leur description et leur état ON/OFF ; les autres sont « Verrouillé ».
 - **Collisions** : boîtes alignées sur les axes, résolues axe par axe. `Kind::Floor` (sol, plafond, baies serveur : indestructible, gris violacé) et `Kind::Reindeer` sont toujours solides, `Kind::Wall` est traversable quand `world.noclip` est vrai. `Gift` et `Chimney` ne sont pas solides.
-- **Gravité** : le saut (1,4 m) part toujours à l'opposé de la gravité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
+- **Saut et déplacement** (`src/player/player.cpp`, réglages en haut du fichier) : légère inertie (vitesse max en 0,1 s, contrôle un peu réduit en l'air) ; saut de 1,4 m Espace maintenu, environ 1 m sur un simple appui (gravité doublée en montée après 0,1 s si Espace est relâché) ; coyote time de 0,1 s après avoir quitté un bord ; un appui sur Espace jusqu'à 0,12 s avant l'atterrissage est mémorisé.
+- **Ombre** : disque sombre sous le lutin, projeté dans le sens de la gravité sur la surface où il retomberait (au plafond en gravité inversée), plus petit et plus pâle avec la distance. Pas d'ombre au-dessus du vide ; les plateformes cachées n'en reçoivent pas tant que les textures sont là (sinon le chemin serait dévoilé), en fil de fer l'ombre devient un cercle.
+- **Gravité** : le saut part toujours à l'opposé de la gravité. Quand la gravité est négative, la caméra se retourne et les commandes gauche/droite suivent.
 - **Touches** : R recommence le niveau, F11 bascule le plein écran (fenêtre sans bordure). Debug : F5 termine le niveau, F6 rend tous les bugs disponibles.
 
 ## Niveaux (`src/level/level.cpp`)
