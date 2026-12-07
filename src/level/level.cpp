@@ -18,11 +18,44 @@
 
 namespace {
 constexpr float kThick = 1.f;   // epaisseur sol, plafond, murs exterieurs
+// Niveau 0 : meubles qui "toussent" en fil de fer apres la premiere livraison (annonce du crash)
+constexpr int kCoughModel = -4;   // distinct du foyer (-1), de l'ecran (-2) et des vitres (-3) de la finale
+constexpr float kCoughPeriod = 4.f, kCoughLength = 0.12f;
+
+// --- Eclairage du monde (shader, voir drawLevel) : lumiere de base, lumieres ponctuelles, brouillard de
+// profondeur, assombrissement sous le sol. Geometrie seulement : sprites et effets additifs inchanges,
+// fil de fer (TEXTURE_NOT_FOUND) jamais eclaire. Shader refuse par le pilote : rendu sans eclairage.
+constexpr bool kLighting = true;
+constexpr int kMaxLights = 8;                                  // taille des tableaux du shader
+const Vector3 kAmbient = { 0.76f, 0.72f, 0.72f };             // lumiere de base
+constexpr float kLightWrap = 0.2f;          // part d'une lumiere recue par une face qui ne la regarde pas
+constexpr float kFogNear = 6.f;             // m au-dela de la cible de la camera : debut du brouillard
+constexpr float kFogFar = 26.f;             // m au-dela : brouillard au maximum
+constexpr float kFogMax = 0.4f;
+const Vector3 kFogColor = { 0.12f, 0.07f, 0.09f };            // penombre chaude
+constexpr float kDepthDark = 12.f;          // m sous le sol le plus bas pour arriver au noir (gouffres)
+// Lumieres ponctuelles : couleur ajoutee (0..1 par canal), rayon d'action (m)
+const Vector3 kElfLight = { 0.46f, 0.40f, 0.29f };            // le lutin eclaire la zone de jeu
+constexpr float kElfRadius = 7.f, kElfLightHeight = 1.4f;    // m au-dessus de son centre
+const Vector3 kHearthLight = { 0.85f, 0.42f, 0.12f };         // foyer qui scintille
+constexpr float kHearthRadius = 8.f;
+const Vector3 kHazardLight = { 0.62f, 0.08f, 0.05f };         // pieges : rouge qui pulse
+const Vector3 kHazardFrozenLight = { 0.12f, 0.3f, 0.62f };    // fige : bleu fixe
+constexpr float kHazardRadius = 4.f;
+const Vector3 kTargetLight = { 0.55f, 0.22f, 0.08f };         // cheminee a livrer, cadeau en main
+constexpr float kTargetRadius = 3.f;
+const Vector3 kDeliveredLight = { 0.1f, 0.32f, 0.12f };       // cheminee livree
+constexpr float kDeliveredRadius = 2.5f;
+const Vector3 kGiftLight = { 0.42f, 0.31f, 0.1f };            // cadeaux : lueur doree au sol
+constexpr float kGiftRadius = 2.4f;
+const Vector3 kScreenLight = { 0.1f, 0.3f, 0.8f };            // finale : l'ecran bleu eclaire la salle
+constexpr float kScreenRadius = 10.f;
 
 // --- Etat du niveau courant ---
 int current = 0;
 Vec3 spawn{};
 std::vector<Vec3> pile;
+std::vector<std::pair<Vec3, const char*>> hints;   // indice par cheminee (position de la cheminee)
 Vec3 roomMin{}, roomMax{};   // interieur de la piece (pose par shell ou setRoom)
 // Taille de la piece, pour placer le foyer et la deco
 float roomHX = 10.f, roomHZ = 7.f, roomH = 6.f;
@@ -109,8 +142,10 @@ const Color kDeliveredTint = { 140, 210, 140, 255 };   // cheminee deja livree :
 
 // Cheminee = corps solide invisible (collision) + zone de livraison de meme taille (dessinee).
 // Les modeles de sprite tournent d'une cheminee a l'autre (Entity::model de la zone).
-void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size)
+// hint : indice affiche si le joueur bloque (tutoriel et mode histoire), voir chimneyHint().
+void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size, const char* hint = nullptr)
 {
+    if (hint) hints.push_back({ pos, hint });
     int n = 0;
     for (const Entity& e : E) n += e.kind == Kind::Chimney;
     Entity body = box(Kind::Wall, pos, size);
@@ -159,6 +194,7 @@ void begin(World& w, Vec3 start, std::vector<Vec3> giftPile)
     w.entities.clear();
     spawn = start;
     pile = std::move(giftPile);
+    hints.clear();
     for (const Vec3& s : pile) w.entities.push_back(gift(s));
 }
 
@@ -172,7 +208,7 @@ constexpr float kDoorHeight = 2.4f;
 constexpr float kTownDoorX = -2.f;          // porte de l'atelier, mur avant (z = +7)
 float hash01(int i);                        // plus bas
 constexpr float kTownHalf = 30.f;           // le village s'etend sur 60 x 60 m
-constexpr int kSnowGroundModel = -3;        // Entity::model d'un sol enneige (dessin)
+constexpr int kSnowGroundModel = -10;       // Entity::model d'un sol enneige (distinct de -1 foyer, -2 ecran, -3 vitre, -4 toux)
 constexpr int kTownHouseVariants = 4;
 constexpr int kTownFlakes = 260;
 
@@ -185,7 +221,7 @@ std::vector<TownProp> townProps;
 bool hasTown = false;
 bool doorIsReal = false;                    // la porte donne vraiment dehors (pas de nuit dessinee derriere)
 // Halos de lumiere et empreintes de pas dans la neige
-Texture2D glowTex{};
+Texture2D lampGlowTex{};
 Texture2D footprintTex{};
 struct Footprint { Vector3 pos; float facing; float time; };
 std::vector<Footprint> footprints;
@@ -300,13 +336,17 @@ void level0(World& w)
     buildTown(E);
 
     add(E, Kind::Wall, -3.5f, -0.5f, 0, 1, -4, -2);           // etabli
-    chimney(E, { 8.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });     // au sol
+    E.back().model = kCoughModel;
+    chimney(E, { 8.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f },      // au sol
+            "Un cadeau en main, approche-toi de la cheminee et appuie sur E.");
 
     // Escalier de caisses vers un gros bloc
     add(E, Kind::Wall, 0.75f, 2.25f, 0, 1.0f, 3, 5);
     add(E, Kind::Wall, 2.25f, 3.75f, 0, 1.8f, 3, 5);
+    E.back().model = kCoughModel;
     add(E, Kind::Wall, 3.75f, 8.75f, 0, 2.6f, 2.75f, 5.25f);
-    chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f });      // sur le bloc
+    chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f },       // sur le bloc
+            "Monte l'escalier de caisses : maintiens Espace pour sauter plus haut.");
 }
 
 // ---------------------------------------------------------------------------
@@ -321,19 +361,22 @@ void level1(World& w)
     ceilingRect(E, h, -12, 12, -8, 8);
     shell(E, 12, 8, h);
 
-    chimney(E, { -2.f, 7.f, -5.f }, { 2.f, 2.f, 2.f });        // C1 : accrochee au plafond
+    chimney(E, { -2.f, 7.f, -5.f }, { 2.f, 2.f, 2.f },         // C1 : accrochee au plafond
+            "Cheminee au plafond : place-toi dessous et appuie sur 1, tu tombes vers le haut.");
 
     // Mur de 5,8 m sans porte : on passe par le plafond (2,2 m de vide au-dessus)
     add(E, Kind::Wall, 3.75f, 4.25f, 0, 5.8f, -8, 8);
-    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });       // C2 : derriere le mur
+    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f },        // C2 : derriere le mur
+            "Mur trop haut : passe par le plafond (1), puis 1 de l'autre cote pour retomber.");
 
     // Pilier de 5 m : marcher au plafond au-dessus, couper la gravite, retomber dessus
     add(E, Kind::Wall, 6.5f, 9.5f, 0, 5.f, -7, -4);
-    chimney(E, { 8.9f, 6.f, -6.4f }, { 1.2f, 2.f, 1.2f });     // C3 : sur le pilier
+    chimney(E, { 8.9f, 6.f, -6.4f }, { 1.2f, 2.f, 1.2f },      // C3 : sur le pilier
+            "Marche au plafond jusqu'au-dessus du pilier, puis 1 pour retomber dessus.");
 }
 
 // ---------------------------------------------------------------------------
-// Niveau 2 : + COLLISION_NOT_FOUND. Reserve fermee, salle suspendue, baies serveur.
+// Niveau 2 : + COLLISION_NOT_FOUND. Reserve fermee, salle suspendue, bunker au toit en bois.
 // ---------------------------------------------------------------------------
 void level2(World& w)
 {
@@ -344,26 +387,32 @@ void level2(World& w)
     ceilingRect(E, h, -12, 12, -8, 8);
     shell(E, 12, 8, h);
 
-    // C1 : reserve fermee jusqu'au plafond -> noclip
-    add(E, Kind::Wall, 5.75f, 6.25f, 0, h, -8, -2);
-    add(E, Kind::Wall, 6.f, 12.f, 0, h, -2.25f, -1.75f);
-    chimney(E, { 9.5f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f });
+    // C1 : reserve fermee jusqu'au plafond, la plus proche de la pile -> noclip
+    add(E, Kind::Wall, -6.25f, -5.75f, 0, h, -8, -2);
+    add(E, Kind::Wall, -0.25f, 0.25f, 0, h, -8, -2);
+    add(E, Kind::Wall, -6.f, 0.f, 0, h, -2.25f, -1.75f);
+    chimney(E, { -3.f, 1.f, -5.5f }, { 1.5f, 2.f, 1.5f }, "Reserve sans porte : appuie sur 2, et traverse le mur en bois.");
 
     // C2 : salle suspendue (sol indestructible a 4 m, murs normaux jusqu'au plafond)
     // -> gravite pour monter au plafond, noclip pour entrer, gravite coupee pour atterrir
-    add(E, Kind::Floor, -4.f, 2.f, 3.8f, 4.2f, -8, -3);
-    add(E, Kind::Wall, -4.25f, -3.75f, 4.2f, h, -8, -3);
-    add(E, Kind::Wall, 1.75f, 2.25f, 4.2f, h, -8, -3);
-    add(E, Kind::Wall, -4.f, 2.f, 4.2f, h, -3.25f, -2.75f);
-    chimney(E, { -1.f, 5.2f, -6.f }, { 1.5f, 2.f, 1.5f });
+    add(E, Kind::Floor, 6.f, 12.f, 3.8f, 4.2f, -8, -3);
+    add(E, Kind::Wall, 5.75f, 6.25f, 4.2f, h, -8, -3);
+    add(E, Kind::Wall, 6.f, 12.f, 4.2f, h, -3.25f, -2.75f);
+    chimney(E, { 9.f, 5.2f, -5.5f }, { 1.5f, 2.f, 1.5f },
+            "Salle suspendue : 1 pour le plafond, 2 pour traverser son mur, 1 pour atterrir.");
 
-    // C3 : coin ferme par des baies serveur indestructibles (0-3 m) surmontees de murs normaux
-    // -> passer en haut : gravite + noclip
-    add(E, Kind::Floor, 4.f, 12.f, 0, 3.f, 2.75f, 3.25f);
-    add(E, Kind::Wall, 4.f, 12.f, 3.f, h, 2.75f, 3.25f);
-    add(E, Kind::Floor, 3.75f, 4.25f, 0, 3.f, 3.25f, 8.f);
-    add(E, Kind::Wall, 3.75f, 4.25f, 3.f, h, 3.25f, 8.f);
-    chimney(E, { 9.f, 1.f, 6.f }, { 1.5f, 2.f, 1.5f });
+    // C3 : bunker en brique (indestructible) au toit en bois, escalier de caisses jusqu'au toit
+    // -> noclip sur le toit : on tombe a travers. Sortie : gravite + noclip, par le toit
+    add(E, Kind::Floor, 7.f, 7.5f, 0, 3.f, 3.5f, 7.5f);
+    add(E, Kind::Floor, 10.5f, 11.f, 0, 3.f, 3.5f, 7.5f);
+    add(E, Kind::Floor, 7.5f, 10.5f, 0, 3.f, 3.5f, 4.f);
+    add(E, Kind::Floor, 7.5f, 10.5f, 0, 3.f, 7.f, 7.5f);
+    add(E, Kind::Wall, 7.f, 11.f, 3.f, 3.4f, 3.5f, 7.5f);
+    add(E, Kind::Wall, 4.f, 5.f, 0, 1.f, 4.75f, 6.25f);
+    add(E, Kind::Wall, 5.f, 6.f, 0, 1.8f, 4.75f, 6.25f);
+    add(E, Kind::Wall, 6.f, 7.f, 0, 2.6f, 4.75f, 6.25f);
+    chimney(E, { 9.f, 1.f, 5.5f }, { 1.2f, 2.f, 1.2f },
+            "Bunker en brique : monte sur son toit en bois par les caisses, puis 2 pour passer a travers.");
 }
 
 // ---------------------------------------------------------------------------
@@ -384,16 +433,19 @@ void level3(World& w)
     reindeer(E, -3.f, -3.f, 1, 0);    // aller : escalier vers +x au-dessus du gouffre
     reindeer(E, 5.f, 3.f, -1, 0);     // retour : escalier vers -x
 
-    chimney(E, { 11.f, 1.f, -5.f }, { 1.5f, 2.f, 1.5f });      // C1 : de l'autre cote
+    chimney(E, { 11.f, 1.f, -5.f }, { 1.5f, 2.f, 1.5f },       // C1 : de l'autre cote
+            "3 : le renne se copie en pont au-dessus du vide. Un autre renne, en face, te ramene.");
 
-    // C2 : pilier de 5 m -> traverser + plafond
+    // C2 : pilier de 5 m -> escalier de rennes (dernier palier a 4,2 m, saut de 0,8 m), ou plafond
     add(E, Kind::Wall, 8.f, 11.f, 0, 5.f, 0.5f, 3.5f);
-    chimney(E, { 10.4f, 6.f, 2.9f }, { 1.2f, 2.f, 1.2f });
+    reindeer(E, 9.5f, -7.f, 0, 1);
+    chimney(E, { 10.4f, 6.f, 2.9f }, { 1.2f, 2.f, 1.2f },
+            "Un escalier de rennes (3) monte presque au sommet du pilier : saute le dernier bout.");
 
     // C3 : reserve fermee -> traverser + noclip
     add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 5.5f, 8.f);
     add(E, Kind::Wall, 10.f, 14.f, 0, h, 5.25f, 5.75f);
-    chimney(E, { 12.f, 1.f, 7.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 12.f, 1.f, 7.f }, { 1.5f, 2.f, 1.5f }, "Reserve fermee : traverse son mur en bois (2).");
 }
 
 // ---------------------------------------------------------------------------
@@ -418,19 +470,16 @@ void level4(World& w)
     // Chemin invisible au plafond jusqu'a une cheminee suspendue au-dessus du vide
     const float ceilPath[][2] = { { -5, -4 }, { -3, -4 }, { -1, -4 }, { 1, -4 }, { 1, -6 } };
     for (auto& t : ceilPath) ceilingRect(E, h, t[0] - 1, t[0] + 1, t[1] - 1, t[1] + 1, false);
-    chimney(E, { 1.f, h - 1.f, -6.6f }, { 1.2f, 2.f, 1.2f });   // C2 : gravite + textures
+    chimney(E, { 1.f, h - 1.f, -6.6f }, { 1.2f, 2.f, 1.2f },    // C2 : gravite + textures
+            "4 revele les chemins invisibles : au sol, et au plafond (1 pour y monter).");
 
-    chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f });        // C1 : textures
+    chimney(E, { 13.f, 1.f, -4.f }, { 1.5f, 2.f, 1.5f },         // C1 : textures
+            "4 : un chemin invisible traverse le gouffre. Suis les dalles en fil de fer.");
 
-    // C3 : reserve fermee sur l'autre rive -> textures + noclip
-    add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 4.f, 8.f);
-    add(E, Kind::Wall, 10.f, 14.f, 0, h, 3.75f, 4.25f);
-    chimney(E, { 12.f, 1.f, 6.f }, { 1.5f, 2.f, 1.5f });
-
-    // C4 : corniche a 4,2 m -> textures + rennes (escalier vers +z)
+    // C3 : corniche a 4,2 m -> textures + rennes (escalier vers +z)
     reindeer(E, 11.f, -7.2f, 0, 1);
     add(E, Kind::Wall, 10.f, 14.f, 3.8f, 4.2f, 0.f, 3.f);
-    chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f }, "Corniche : l'escalier de rennes (3) de l'autre rive y monte.");
 }
 
 
@@ -455,11 +504,14 @@ void level5(World& w)
     add(E, Kind::Floor, -1.f, 4.f, -6.f, 0.f, 1.5f, 2.f);
     add(E, Kind::Floor, -1.f, 4.f, -6.f, 0.f, 7.f, 7.5f);
 
-    chimney(E, { -12.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f });    // C1 : rive de depart
-    chimney(E, { 1.5f, 1.2f, -1.5f }, { 1.5f, 2.f, 1.5f });   // C2 : flottante, a portee de saut depuis le bord
+    chimney(E, { -12.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f },     // C1 : rive de depart
+            "Les cadeaux sont dans la cave : saute dedans, prends-en un, puis 5 pour remonter.");
+    chimney(E, { 1.5f, 1.2f, -1.5f }, { 1.5f, 2.f, 1.5f },    // C2 : flottante, a portee de saut depuis le bord
+            "Cours, saute vers la cheminee flottante et appuie sur E en plein vol. 5 pour revenir.");
     // C3 : flottante en hauteur, en sautant du haut de l'escalier de rennes
     reindeer(E, -4.8f, -5.f, 1, 0);
-    chimney(E, { 5.f, 5.5f, -5.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 5.f, 5.5f, -5.f }, { 1.5f, 2.f, 1.5f },
+            "Monte l'escalier de rennes (3), saute vers la cheminee haute et livre en plein vol.");
 }
 
 // ---------------------------------------------------------------------------
@@ -491,18 +543,21 @@ void level6(World& w)
     add(E, Kind::Floor, 8.25f, hx, 0, h, -3.25f, -2.75f);
     add(E, Kind::Floor, 8.25f, hx, 0, h, 2.75f, 3.25f);
     add(E, Kind::Floor, 7.75f, hx, h, h + kThick, -3.25f, 3.25f);
-    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 10.f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f },
+            "Le compartiment est s'ouvre vers l'exterieur : 6, puis sors par l'ouverture ouest.");
 
     // C2 : pilier de 6 m au bord du gouffre -> tomber, revenir par le haut, se poser dessus
     add(E, Kind::Wall, 4.f, 6.f, 0, 6.f, -2.f, 2.f);
-    chimney(E, { 5.3f, 7.f, 1.2f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 5.3f, 7.f, 1.2f }, { 1.2f, 2.f, 1.2f },
+            "Tombe dans le gouffre avec 6 : tu retombes du ciel, dirige-toi vers le pilier.");
 
     // C3 : compartiment sud ferme par des baies indestructibles et le plafond
     // -> noclip a travers le mur nord, on reapparait au sud
     add(E, Kind::Floor, -8.25f, -7.75f, 0, h, -hz, -5.f);
     add(E, Kind::Floor, -4.25f, -3.75f, 0, h, -hz, -5.f);
     add(E, Kind::Floor, -8.25f, -3.75f, 0, h, -5.25f, -4.75f);
-    chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f },
+            "Compartiment sud : avec 2 et 6, traverse le mur exterieur nord, tu reviens au sud.");
 }
 
 // ---------------------------------------------------------------------------
@@ -534,7 +589,8 @@ void level7(World& w)
     add(E, Kind::Floor, 1.75f, 2.25f, 0, h, -hz, -1);
     add(E, Kind::Floor, 1.75f, 2.25f, 0, h, 1, hz);
     add(E, Kind::Floor, 1.75f, 2.25f, 0.5f, h, -1, 1);
-    chimney(E, { 8.f, 1.f, 4.f }, { 1.5f, 2.f, 1.5f });              // C1 : derriere la cloison
+    chimney(E, { 8.f, 1.f, 4.f }, { 1.5f, 2.f, 1.5f },               // C1 : derriere la cloison
+            "7 : passe sous la cloison en brique par le conduit au ras du sol.");
 
     // C2 : armoire serveur fermee, conduit a 4,2 m sur sa face sud -> escalier de rennes puis miniature
     add(E, Kind::Floor, -10.25f, -9.75f, 0, 6, 2, 6);
@@ -546,12 +602,14 @@ void level7(World& w)
     add(E, Kind::Floor, -10.f, -6.f, 4.7f, 6, 1.75f, 2.25f);
     add(E, Kind::Floor, -10.25f, -5.75f, 6, 6.4f, 1.75f, 6.25f);    // toit
     reindeer(E, -8.f, -5.45f, 0, 1);
-    chimney(E, { -8.f, 1.f, 4.5f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { -8.f, 1.f, 4.5f }, { 1.2f, 2.f, 1.2f },
+            "Armoire : rennes (3) jusqu'au conduit, 7 pour entrer, 5 pour ressortir.");
 
     // C3 : coin ferme par des baies qui s'arretent a 7,5 m -> miniature et gravite inversee
     add(E, Kind::Floor, 6.f, hx, 0, 7.5f, -3.25f, -2.75f);
     add(E, Kind::Floor, 5.75f, 6.25f, 0, 7.5f, -hz, -3.f);
-    chimney(E, { 10.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 10.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f },
+            "Coin ferme presque jusqu'au plafond : 7 puis 1, passe dans la fente du haut.");
 }
 
 // ---------------------------------------------------------------------------
@@ -573,17 +631,20 @@ void level8(World& w)
     add(E, Kind::Floor, 2.75f, 3.25f, 0, h, -6.75f, -4.25f);
     mover(E, Kind::Hazard, -8.f, -5.5f, 0.f, h, -6.75f, -4.25f, { 0, 1.6f, 0 }, 1.f, 0.f);
     mover(E, Kind::Hazard, -4.f, -1.5f, 0.f, h, -6.75f, -4.25f, { 0, 1.6f, 0 }, 1.f, 0.5f);
-    chimney(E, { 1.f, 1.f, -5.5f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 1.f, 1.f, -5.5f }, { 1.2f, 2.f, 1.2f },
+            "Presses trop rapides : 8 quand une presse est en haut, passe, recommence.");
 
     // C2 : plateforme mobile vers l'ile, balayee par un laser du sol au plafond
     mover(E, Kind::Floor, 4.f, 6.f, -0.5f, 0.f, -1.f, 1.f, { 4.f, 0, 0 }, 4.f);
     mover(E, Kind::Hazard, 10.f, 14.f, 0.f, h, -8.f, -7.7f, { 0, 0, 15.7f }, 3.f);
-    chimney(E, { 12.5f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 12.5f, 1.f, 0.f }, { 1.5f, 2.f, 1.5f },
+            "Prends la plateforme, puis 8 quand le laser est loin de la cheminee.");
 
     // C3 : corniche a 6 m, desservie par un ascenseur rapide
     add(E, Kind::Floor, -14.f, -9.f, 0, 6.f, 6.f, 8.f);
     mover(E, Kind::Floor, -9.f, -7.f, -0.5f, 0.f, 6.f, 8.f, { 0, 6.f, 0 }, 3.f);
-    chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f },
+            "Ascenseur trop rapide : monte dessus et 8 quand il est en haut.");
 }
 
 // ===========================================================================
@@ -616,20 +677,23 @@ void story1(World& w)
     add(E, Kind::Wall, 10.5f, 11.f, 5.f, h, -7.f, -3.f);
     add(E, Kind::Wall, 7.5f, 10.5f, 5.f, h, -7.f, -6.5f);
     add(E, Kind::Wall, 7.5f, 10.5f, 5.f, h, -3.5f, -3.f);
-    chimney(E, { 9.5f, 6.f, -5.f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 9.5f, 6.f, -5.f }, { 1.5f, 2.f, 1.5f },
+            "La salle suspendue n'a pas de porte : inverse la gravite, puis traverse son mur.");
 
     // C2 : bloc de 5,4 m sous un trou du plafond -> escalier de rennes, puis une marche invisible
     reindeer(E, 12.f, -1.f, 0, 1);
     add(E, Kind::Floor, 8.6f, 9.6f, 4.5f, 4.8f, 5.f, 6.5f, false);
     add(E, Kind::Floor, 4.f, 6.5f, 0.f, 5.4f, 5.f, hz);
-    chimney(E, { 5.f, 6.4f, 6.8f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 5.f, 6.4f, 6.8f }, { 1.2f, 2.f, 1.2f },
+            "Un escalier de rennes monte vers le bloc, mais il manque une marche... invisible.");
 
     // C3 : reserve fermee sans sol, chemin invisible jusqu'a la cheminee -> clipping et textures
     add(E, Kind::Wall, -hx, -8.f, 0.f, h, 3.f, 3.5f);
     add(E, Kind::Wall, -8.5f, -8.f, 0.f, h, 3.5f, hz);
     floorRect(E, -11.6f, -8.5f, 4.2f, 5.2f, false);
     floorRect(E, -12.6f, -10.6f, 5.2f, 7.6f, false);
-    chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f },
+            "La reserve n'a pas de sol : traverse son mur et marche sur un chemin invisible.");
 }
 
 // ---------------------------------------------------------------------------
@@ -662,7 +726,8 @@ void story2(World& w)
     add(E, Kind::Floor, 2.5f, 5.5f, 0.f, 3.5f, -7.f, -6.5f);
     add(E, Kind::Floor, 2.5f, 5.5f, 0.f, 3.5f, -3.5f, -3.f);
     add(E, Kind::Floor, 2.f, 6.f, 3.f, 3.5f, -7.f, -3.f);
-    chimney(E, { 4.9f, 1.f, -4.1f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 4.9f, 1.f, -4.1f }, { 1.f, 2.f, 1.f },
+            "Chambre forte sous un trou du plafond : tombe vers le haut, le monde boucle et te ramene dedans.");
 
     // C2 : puits de 2,5 m sous une grille percee de 50 cm -> miniature, puis retour en arriere
     // (ou la bonde du fond et le monde qui boucle)
@@ -672,7 +737,8 @@ void story2(World& w)
     add(E, Kind::Floor, -4.f, -2.f, -3.f, 0.f, 2.5f, 3.f);
     add(E, Kind::Floor, -4.f, -2.f, -3.f, 0.f, 5.f, 5.5f);
     slab(E, -3.f, -2.5f, -4.f, -2.f, 3.f, 5.f, { { -4.f, -3.6f, 4.6f, 5.f } });
-    chimney(E, { -2.4f, -1.7f, 3.4f }, { 0.8f, 1.6f, 0.8f });
+    chimney(E, { -2.4f, -1.7f, 3.4f }, { 0.8f, 1.6f, 0.8f },
+            "La grille du puits est trop etroite pour toi... rapetisse. Pour ressortir, rembobine.");
 
     // C3 : compartiment ferme contre le mur sud -> escalier de rennes jusqu'a l'ouverture nord,
     // le monde boucle et on retombe dedans ; on ressort par le retour en arriere ou par la bonde
@@ -681,7 +747,8 @@ void story2(World& w)
     add(E, Kind::Floor, 10.f, 10.5f, 0.f, 7.f, -hz, -5.f);
     add(E, Kind::Floor, 7.5f, 10.5f, 0.f, 7.f, -5.5f, -5.f);
     add(E, Kind::Floor, 7.5f, 10.5f, 6.5f, 7.f, -hz, -5.f);
-    chimney(E, { 8.6f, 1.f, -6.2f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 8.6f, 1.f, -6.2f }, { 1.f, 2.f, 1.f },
+            "Les rennes menent a l'ouverture nord : saute dans le vide, le monde boucle.");
 }
 
 // ---------------------------------------------------------------------------
@@ -708,7 +775,8 @@ void story3(World& w)
     add(E, Kind::Floor, -4.f, -3.5f, 0.f, h, 3.5f, hz);
     add(E, Kind::Floor, 1.5f, 2.f, 0.f, h, 3.5f, hz);
     mover(E, Kind::Hazard, -1.8f, -0.2f, 0.f, 2.5f, 1.f, 3.f, { 0, 2.5f, 0 }, 0.5f);
-    chimney(E, { 0.5f, 1.f, 6.5f }, { 1.5f, 2.f, 1.5f });
+    chimney(E, { 0.5f, 1.f, 6.5f }, { 1.5f, 2.f, 1.5f },
+            "Le broyeur va trop vite : fige-le quand il est en haut, et rapetisse pour le conduit.");
 
     // C2 : salle suspendue sous le plafond, cheminee au plafond, deux lasers balaient le haut
     // de la halle est -> figer, gravite inversee, clipping
@@ -717,7 +785,8 @@ void story3(World& w)
     add(E, Kind::Wall, 12.f, 12.5f, 5.f, h, -7.5f, -3.5f);
     add(E, Kind::Wall, 9.f, 12.f, 5.f, h, -7.5f, -7.f);
     add(E, Kind::Wall, 9.f, 12.f, 5.f, h, -4.f, -3.5f);
-    chimney(E, { 11.f, 8.f, -5.5f }, { 1.2f, 2.f, 1.2f });
+    chimney(E, { 11.f, 8.f, -5.5f }, { 1.2f, 2.f, 1.2f },
+            "Fige les lasers, inverse la gravite, puis traverse le mur de la salle suspendue.");
     mover(E, Kind::Hazard, 4.f, hx, 6.f, h, -hz, -7.7f, { 0, 0, 15.7f }, 2.5f, 0.f);
     mover(E, Kind::Hazard, 4.f, hx, 6.f, h, -hz, -7.7f, { 0, 0, 15.7f }, 2.5f, 0.5f);
 
@@ -729,7 +798,8 @@ void story3(World& w)
     add(E, Kind::Floor, -4.f, -3.5f, 0.f, h, -hz, -3.5f);
     add(E, Kind::Floor, 1.5f, 2.f, 0.f, h, -hz, -3.5f);
     floorRect(E, -0.5f, 1.5f, -hz, -5.5f, false);
-    chimney(E, { 0.9f, 1.f, -7.3f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 0.9f, 1.f, -7.3f }, { 1.f, 2.f, 1.f },
+            "Le conduit est en haut du mur : gravite inversee et miniature. Le sol est invisible.");
 }
 
 // ---------------------------------------------------------------------------
@@ -757,7 +827,8 @@ void story4(World& w)
     add(E, Kind::Floor, -hx, -8.5f, 0.f, h, -2.5f, -2.f);
     mover(E, Kind::Hazard, -12.8f, -12.2f, 0.f, h, -2.f, 2.f, { 0, 1.6f, 0 }, 1.f, 0.f);
     mover(E, Kind::Hazard, -11.2f, -10.6f, 0.f, h, -2.f, 2.f, { 0, 1.6f, 0 }, 1.f, 0.5f);
-    chimney(E, { -8.9f, 1.f, 0.f }, { 0.8f, 2.f, 0.8f });
+    chimney(E, { -8.9f, 1.f, 0.f }, { 0.8f, 2.f, 0.8f },
+            "Le pare-feu s'ouvre par derriere : traverse le mur est, le monde boucle. Fige les presses.");
 
     // C2 : grenier ferme, conduit de 50 cm a 4,2 m -> escalier de rennes, miniature,
     // retour en arriere pour ressortir (ou la trappe du fond)
@@ -769,12 +840,72 @@ void story4(World& w)
     add(E, Kind::Floor, 1.5f, 2.f, 0.f, 7.5f, 4.5f, hz);
     add(E, Kind::Floor, -3.f, 2.f, 7.f, 7.5f, 4.f, hz);
     reindeer(E, -0.5f, -3.2f, 0, 1);
-    chimney(E, { -0.5f, 1.f, 6.2f }, { 1.f, 2.f, 1.f });
+    chimney(E, { -0.5f, 1.f, 6.2f }, { 1.f, 2.f, 1.f },
+            "Rennes jusqu'au conduit du grenier, miniature pour entrer, rembobine pour ressortir.");
 
     // C3 : ile invisible au-dessus du gouffre, cheminee accrochee dessous
     // -> gravite inversee, le monde boucle (on remonte par le bas), textures pour trouver l'ile
     add(E, Kind::Floor, 7.5f, 11.5f, 8.f, 9.f, -7.5f, -3.5f, false);
-    chimney(E, { 10.f, 7.f, -6.f }, { 1.f, 2.f, 1.f });
+    chimney(E, { 10.f, 7.f, -6.f }, { 1.f, 2.f, 1.f },
+            "L'ile est invisible, au-dessus du gouffre : gravite inversee, le monde boucle, tu l'atteins par dessous.");
+}
+
+// ---------------------------------------------------------------------------
+// Finale : Ecran bleu. Salle du serveur central, ecran bleu geant sur le mur est (face au depart).
+// Trois cheminees a deux bugs ; une fois livrees, la phase 2 commence (game.cpp) : faire planter
+// le serveur, la surchauffe devient la victoire.
+// ---------------------------------------------------------------------------
+constexpr int kScreenModel = -2;   // Entity::model : ecran bleu (image tournee vers -x), voir drawScreen
+constexpr int kGlassModel = -3;    // Entity::model : vitre (mur transparent, dessine en dernier)
+
+void finale(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 14.f, hz = 9.f, h = 10.f;
+    begin(w, { -11.f, 0.6f, 0.f }, { { -11.f, 0, 3.f }, { -12.f, 0, 3.5f }, { -10.f, 0, 3.5f } });
+    setRoom(hx, hz, h);
+    floorRect(E, -hx, hx, -hz, hz);
+    ceilingRect(E, h, -hx, hx, -hz, hz);
+    // Murs exterieurs indestructibles, conduits de 50 cm face a face au ras du sol (x -6,75..-6,25) au nord et au sud
+    add(E, Kind::Floor, -hx - kThick, -hx, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, hx, hx + kThick, 0.f, h, -hz, hz);
+    for (float z0 : { -hz - kThick, hz }) {
+        add(E, Kind::Floor, -hx, -6.75f, 0.f, h, z0, z0 + kThick);
+        add(E, Kind::Floor, -6.25f, hx, 0.f, h, z0, z0 + kThick);
+        add(E, Kind::Floor, -6.75f, -6.25f, 0.5f, h, z0, z0 + kThick);
+    }
+    add(E, Kind::Floor, hx - 0.3f, hx, 0.8f, 8.8f, -6.5f, 6.5f);   // l'ecran bleu
+    E.back().model = kScreenModel;
+
+    // C1 : coeur du serveur, estrade de 2,5 m dans une cage de verre qui monte jusqu'au plafond
+    // -> gravite inversee pour passer par le plafond, clipping pour entrer dans la cage, puis retomber
+    add(E, Kind::Floor, -2.f, 2.f, 0.f, 2.5f, -2.f, 2.f);
+    add(E, Kind::Wall, -2.f, -1.7f, 2.5f, h, -2.f, 2.f);
+    add(E, Kind::Wall, 1.7f, 2.f, 2.5f, h, -2.f, 2.f);
+    add(E, Kind::Wall, -1.7f, 1.7f, 2.5f, h, -2.f, -1.7f);
+    add(E, Kind::Wall, -1.7f, 1.7f, 2.5f, h, 1.7f, 2.f);
+    for (size_t i = E.size() - 4; i < E.size(); ++i) E[i].model = kGlassModel;
+    chimney(E, { 0.8f, 3.5f, 0.f }, { 1.f, 2.f, 1.f },
+            "Le coeur est enferme jusqu'au plafond : marche au plafond, traverse la cage, retombe sur l'estrade.");
+
+    // C2 : debordement de pile, compartiment ferme contre le mur sud, jusqu'au plafond
+    // -> miniature pour le conduit du mur nord, le monde boucle et pose le lutin dedans (sortie : conduit sud)
+    add(E, Kind::Floor, -8.f, -7.5f, 0.f, h, -hz, -6.f);
+    add(E, Kind::Floor, -4.5f, -4.f, 0.f, h, -hz, -6.f);
+    add(E, Kind::Floor, -7.5f, -4.5f, 0.f, h, -6.5f, -6.f);
+    chimney(E, { -5.5f, 1.f, -7.9f }, { 1.f, 2.f, 1.f },
+            "La pile deborde : rapetisse, sors par le conduit du mur nord, le monde boucle et te pose dedans.");
+
+    // C3 : pare-feu, corniche de 4,2 m le long du mur nord, fermee jusqu'au plafond sauf une
+    // ouverture de 1,4 m en haut de l'escalier de rennes, et une presse trop rapide devant la cheminee
+    // -> rennes pour monter, figer la presse pour passer
+    add(E, Kind::Floor, 6.f, hx, 0.f, 4.2f, 7.f, hz);
+    add(E, Kind::Floor, 6.f, hx, 4.2f, h, 7.f, 7.25f);
+    add(E, Kind::Floor, 6.f, 6.25f, 5.6f, h, 7.25f, hz);
+    reindeer(E, -1.2f, 8.f, 1, 0);
+    mover(E, Kind::Hazard, 8.5f, 10.5f, 4.2f, h, 7.25f, hz, { 0, 1.6f, 0 }, 0.8f);
+    chimney(E, { 12.5f, 5.2f, 8.1f }, { 1.f, 2.f, 1.f },
+            "Monte par l'escalier de rennes jusqu'a la corniche, puis fige le pare-feu quand il est en haut.");
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,27 +1221,32 @@ void addDecor(World& w)
         decors.push_back({ &treeSheet, 0, { -ox - 1.2f, 0.f, oz + 1.2f }, 3.6f, FACE_CAMERA, true });
         decors.push_back({ &treeSheet, 0, { ox + 1.2f, 0.f, oz + 1.2f }, 3.6f, FACE_CAMERA, true });
     }
+    // Reperes des passages secrets : deux sucres d'orge en portique (sans collision)
+    if (current == 4)   // debut du chemin invisible, au bord du gouffre
+        for (float z : { -1.4f, 1.4f }) decors.push_back({ &decorSheet, D_CANDY, { -6.3f, 0.f, z }, 1.1f, FACE_CAMERA });
+    if (current == 6)   // ouverture du mur ouest
+        for (float z : { -1.9f, 1.9f }) decors.push_back({ &decorSheet, D_CANDY, { -11.6f, 0.f, z }, 1.1f, FACE_CAMERA });
 }
 
 const LevelInfo kLevels[] = {
     { "Premier jour au service colis",
-      "Entre dans l'atelier, ramasse les cadeaux et livre-les dans les cheminees.", 75.f, 0, 6.f },
+      "ZQSD et souris pour bouger, Espace pour sauter, E pour ramasser. Entre dans l'atelier et livre les cheminees.", 75.f, 0, 6.f },
     { "Le premier plantage",
-      "Touche 1 : la gravite s'inverse. Le plafond devient le sol.", 75.f, 1, 8.f },
+      "Touche 1 : la gravite s'inverse, appuie encore pour retomber. Marche au plafond !", 75.f, 1, 8.f },
     { "Fuite de memoire",
-      "Touche 2 : les murs se traversent. Pas les baies serveur, ni le sol.", 90.f, 2, 8.f },
+      "Touche 2 : traverse le bois. La brique, le sol et le plafond restent solides.", 90.f, 2, 8.f },
     { "Rennes en double",
-      "Touche 3 : les rennes se dupliquent en escalier. Attention au vide.", 110.f, 3, 9.f },
+      "Touche 3 : chaque renne se copie en escalier. Fais-en un pont au-dessus du vide.", 110.f, 3, 9.f },
     { "Ecran noir",
-      "Touche 4 : sans textures, les chemins invisibles apparaissent.", 150.f, 4, 9.f },
+      "Touche 4 : sans textures, les chemins invisibles du gouffre apparaissent.", 150.f, 4, 9.f },
     { "Desynchronisation",
-      "Touche 5 : retour 3 s en arriere, en gardant ton cadeau.", 130.f, 5, 9.f },
+      "Touche 5 : retour 3 s en arriere. Saute dans la cave, prends un cadeau, remonte !", 130.f, 5, 9.f },
     { "Hors limites",
-      "Touche 6 : le monde boucle. Sors d'un cote, reviens de l'autre.", 140.f, 6, 9.f },
+      "Touche 6 : le monde boucle. Sors par un bord ou tombe : tu reviens de l'autre cote.", 140.f, 6, 9.f },
     { "Mise a l'echelle",
-      "Touche 7 : lutin miniature. Il passe partout, mais saute moins haut.", 150.f, 7, 8.f },
+      "Touche 7 : lutin miniature. Il passe dans les conduits, mais saute moins haut.", 150.f, 7, 8.f },
     { "Interblocage",
-      "Touche 8 : fige tout ce qui bouge. Les pieges aussi.", 170.f, 8, 9.f },
+      "Touche 8 : fige presses, lasers et ascenseurs. Choisis bien le moment.", 170.f, 8, 9.f },
     // Mode histoire : les 8 bugs, combines
     { "Recette",
       "Mode histoire : chaque cheminee demande deux bugs. Surveille la surchauffe.", 200.f, 8, 9.f },
@@ -1120,9 +1256,11 @@ const LevelInfo kLevels[] = {
       "Fige, retrecis, retourne-toi. Trois bugs a la fois chauffent tres vite.", 220.f, 8, 9.f },
     { "Mise en production",
       "Dernier test avant la tournee : trois bugs par cheminee, les huit y passent.", 260.f, 8, 10.f },
+    { "Ecran bleu", "Livre les trois cheminees du serveur central... puis fais-le planter.", 240.f, 8, 10.f, true },
 };
 void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, level5, level6, level7, level8,
-                                       story1, story2, story3, story4 };
+                                       story1, story2, story3, story4,
+                                       finale };
 }
 
 float spawnYaw() { return hasTown ? PI : 1.5708f; }   // village : face a l'atelier (-z)
@@ -1155,6 +1293,14 @@ int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
 int firstStoryLevel() { return 9; }
 const LevelInfo& levelInfo(int index) { return kLevels[index]; }
 
+float levelPar(int index)
+{
+    // Temps objectif (etoile du chrono) : 3 a 4 fois le temps du banc de test, a recaler en jouant
+    static const float kPar[] = { 25.f, 30.f, 35.f, 45.f, 60.f, 50.f, 55.f, 60.f, 70.f, 80.f, 90.f, 90.f, 105.f, 90.f };
+    const int n = (int)(sizeof(kPar) / sizeof(kPar[0]));
+    return index >= 0 && index < n ? kPar[index] : kLevels[index].time * 0.5f;
+}
+
 void buildLevel(World& w, int index)
 {
     current = index;
@@ -1184,6 +1330,13 @@ void respawnPlayer(World& w)
         w.carryingGift = false;
         spawnGiftAtPile(w);
     }
+}
+
+const char* chimneyHint(const Entity& c)
+{
+    for (const auto& [p, text] : hints)
+        if (std::fabs(p.x - c.pos.x) + std::fabs(p.y - c.pos.y) + std::fabs(p.z - c.pos.z) < 0.01f) return text;
+    return nullptr;
 }
 
 bool isOutOfLevel(const World& w)
@@ -1220,7 +1373,150 @@ bool isCeilingMounted(const Entity& c)
     return c.pos.y + c.size.y / 2 >= kLevels[current].height - 0.01f;
 }
 
+bool isOuterShell(const World& w, const Entity& e)
+{
+    constexpr float eps = 0.01f;
+    return e.pos.x + e.size.x / 2 <= w.boundsMin.x + eps || e.pos.x - e.size.x / 2 >= w.boundsMax.x - eps
+        || e.pos.z + e.size.z / 2 <= w.boundsMin.z + eps || e.pos.z - e.size.z / 2 >= w.boundsMax.z - eps;
+}
+
 namespace {
+// --- Vue en coupe : la camera recule derriere un mur exterieur, qui n'est alors pas dessine ---
+bool cutFace[4] = {};               // faces interieures masquees pour cette image : x-, x+, z-, z+
+constexpr float kCutDecor = 0.3f;   // m : decor plaque a moins de cette distance d'une face masquee, cache
+
+// Aussi quand le lutin est passe de l'autre cote du mur (clipping vers le vide) : la camera, restee
+// dans la piece, le voit tomber au lieu de fixer le mur
+void updateCutAway(Vector3 cam, Vec3 pl)
+{
+    // Village (niveau 0) : les murs de l'atelier sont de vraies facades et le village est hors
+    // de la piece ; pas de vue en coupe (la camera est ramenee devant les murs a l'interieur)
+    if (hasTown) {
+        cutFace[0] = cutFace[1] = cutFace[2] = cutFace[3] = false;
+        return;
+    }
+    cutFace[0] = cam.x < roomMin.x || pl.x < roomMin.x - kThick;
+    cutFace[1] = cam.x > roomMax.x || pl.x > roomMax.x + kThick;
+    cutFace[2] = cam.z < roomMin.z || pl.z < roomMin.z - kThick;
+    cutFace[3] = cam.z > roomMax.z || pl.z > roomMax.z + kThick;
+}
+
+// Mur exterieur entre la camera et la piece
+bool cutAway(const World& w, const Entity& e)
+{
+    return isOuterShell(w, e)
+        && ((cutFace[0] && e.pos.x < roomMin.x) || (cutFace[1] && e.pos.x > roomMax.x)
+            || (cutFace[2] && e.pos.z < roomMin.z) || (cutFace[3] && e.pos.z > roomMax.z));
+}
+
+// Decor contre une face masquee : il flotterait dans le vide
+bool nearCutFace(Vector3 p)
+{
+    return (cutFace[0] && p.x < roomMin.x + kCutDecor) || (cutFace[1] && p.x > roomMax.x - kCutDecor)
+        || (cutFace[2] && p.z < roomMin.z + kCutDecor) || (cutFace[3] && p.z > roomMax.z - kCutDecor);
+}
+}
+
+namespace {
+// --- Shader d'eclairage du monde (reglages en haut du fichier) ---
+// Sommets du lot rlgl deja en coordonnees monde (rlPushMatrix est applique cote CPU) : fragPos = position.
+const char* kWorldVs = R"(#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+uniform mat4 mvp;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+out vec3 fragPos;
+void main()
+{
+    fragTexCoord = vertexTexCoord;
+    fragColor = vertexColor;
+    fragPos = vertexPosition;
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+)";
+
+// Normale de la face tiree des derivees ecran (tournee vers la camera, juste aussi sans culling) ;
+// lignes (derivee nulle en travers) : eclairees de face
+const char* kWorldFs = R"(#version 330
+in vec2 fragTexCoord;
+in vec4 fragColor;
+in vec3 fragPos;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 camPos;
+uniform vec3 ambient;
+uniform float wrap;
+uniform int lightCount;
+uniform vec4 lightPos[8];
+uniform vec3 lightCol[8];
+uniform vec3 fogColor;
+uniform vec3 fog;
+uniform vec2 ground;
+out vec4 finalColor;
+void main()
+{
+    vec4 c = texture(texture0, fragTexCoord) * colDiffuse * fragColor;
+    vec3 cr = cross(dFdx(fragPos), dFdy(fragPos));
+    float n2 = dot(cr, cr);
+    vec3 n = n2 > 1e-14 ? cr * inversesqrt(n2) : vec3(0.0);
+    vec3 light = ambient;
+    for (int i = 0; i < lightCount; ++i) {
+        vec3 d = lightPos[i].xyz - fragPos;
+        float d2 = dot(d, d), r = lightPos[i].w;
+        float k = clamp(1.0 - d2 / (r * r), 0.0, 1.0);
+        float facing = n2 > 1e-14 ? wrap + (1.0 - wrap) * max(dot(n, d) * inversesqrt(max(d2, 1e-4)), 0.0) : 1.0;
+        light += lightCol[i] * (k * k * facing);
+    }
+    vec3 rgb = c.rgb * light;
+    rgb *= clamp(1.0 + (fragPos.y - ground.x) / ground.y, 0.0, 1.0);
+    float f = clamp((distance(fragPos, camPos) - fog.x) / (fog.y - fog.x), 0.0, 1.0) * fog.z;
+    finalColor = vec4(mix(rgb, fogColor, f), c.a);
+}
+)";
+
+Shader worldShader{};
+bool worldShaderOk = false;      // faux : pilote qui refuse le shader, rendu sans eclairage
+struct WorldLocs { int camPos, ambient, wrap, lightCount, lightPos, lightCol, fogColor, fog, ground; } locs{};
+bool litFrame = false;   // eclairage actif pour cette image (shader charge, textures visibles)
+bool litOn = false;      // shader du monde en cours
+
+// Geometrie eclairee (on) ou effet dessine tel quel (off). Les sprites (drawQuad) coupent le shader :
+// jamais de sprite entre setLit(true) et setLit(false).
+void setLit(bool on)
+{
+    on = on && litFrame;
+    if (on == litOn) return;
+    litOn = on;
+    if (on) BeginShaderMode(worldShader);
+    else EndShaderMode();
+}
+
+void loadWorldShader()
+{
+    worldShader = LoadShaderFromMemory(kWorldVs, kWorldFs);
+    worldShaderOk = kLighting && worldShader.id != 0 && worldShader.id != rlGetShaderIdDefault();
+    if (!worldShaderOk) {
+        TraceLog(LOG_WARNING, "LEVEL: shader d'eclairage indisponible, rendu sans eclairage");
+        return;
+    }
+    const Shader& s = worldShader;
+    locs = { GetShaderLocation(s, "camPos"), GetShaderLocation(s, "ambient"), GetShaderLocation(s, "wrap"),
+             GetShaderLocation(s, "lightCount"), GetShaderLocation(s, "lightPos"), GetShaderLocation(s, "lightCol"),
+             GetShaderLocation(s, "fogColor"), GetShaderLocation(s, "fog"), GetShaderLocation(s, "ground") };
+    SetShaderValue(s, locs.ambient, &kAmbient, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s, locs.wrap, &kLightWrap, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(s, locs.fogColor, &kFogColor, SHADER_UNIFORM_VEC3);
+}
+
+void unloadWorldShader()
+{
+    if (worldShader.id != 0) UnloadShader(worldShader);   // ne libere jamais le shader par defaut
+    worldShader = {};
+    worldShaderOk = false;
+}
+
 Color colorOf(Kind k)
 {
     switch (k) {
@@ -1237,11 +1533,16 @@ Color colorOf(Kind k)
 // --- Moquette : texture generee (bordeaux, grain de fibre, losanges dores), repetee sur les sols ---
 constexpr int kCarpetSize = 256;           // pixels, un motif complet
 constexpr float kCarpetTile = 1.5f;        // m couverts par un motif
-const Color kCarpetBase = { 118, 22, 34, 255 };
+// Une couleur de moquette par niveau du tutoriel (le mode histoire garde la premiere)
+const Color kCarpetBases[] = {
+    { 118, 22, 34, 255 }, { 26, 76, 46, 255 }, { 30, 44, 96, 255 }, { 88, 34, 96, 255 }, { 20, 80, 86, 255 },
+    { 110, 62, 24, 255 }, { 90, 18, 50, 255 }, { 40, 70, 30, 255 }, { 60, 60, 80, 255 },
+};
+constexpr int kCarpets = (int)(sizeof(kCarpetBases) / sizeof(kCarpetBases[0]));
 const Color kCarpetThread = { 176, 128, 52, 255 };
 constexpr float kCarpetGrain = 22.f;       // amplitude du grain (niveaux de gris)
 constexpr float kCarpetLift = 0.003f;      // m au-dessus du sol : pas de scintillement
-Texture2D carpet{};
+Texture2D carpets[kCarpets]{};
 
 // Bruit stable par pixel, periodique sur la taille de la texture (motif raccordable)
 float carpetNoise(int x, int y)
@@ -1251,9 +1552,9 @@ float carpetNoise(int x, int y)
     return (h & 0xFFFF) / 65535.f;
 }
 
-Texture2D makeCarpet()
+Texture2D makeCarpet(Color base)
 {
-    Image img = GenImageColor(kCarpetSize, kCarpetSize, kCarpetBase);
+    Image img = GenImageColor(kCarpetSize, kCarpetSize, base);
     Color* px = (Color*)img.data;
     for (int y = 0; y < kCarpetSize; ++y)
         for (int x = 0; x < kCarpetSize; ++x) {
@@ -1266,7 +1567,7 @@ Texture2D makeCarpet()
             float diamond = std::fabs(std::fabs(u) + std::fabs(v) - 0.42f);
             float dot = std::sqrt(u * u + v * v);
             float thread = diamond < 0.012f ? 0.55f : (dot < 0.03f ? 0.45f : 0.f);
-            Color b = kCarpetBase, t = kCarpetThread;
+            Color b = base, t = kCarpetThread;
             auto mix = [&](unsigned char a, unsigned char c) {
                 float m = a + (c - a) * thread + k;
                 return (unsigned char)(m < 0 ? 0 : m > 255 ? 255 : m);
@@ -1288,22 +1589,77 @@ bool isWalkableFloor(const Entity& e)
     return e.kind == Kind::Floor && e.size.y <= 1.f && top < roomH - 1.f;
 }
 
-// Moquette sur le dessus de la dalle, coordonnees de texture en metres monde (raccord entre dalles)
-void drawCarpet(const Entity& e)
+// Texture sur le dessus de la dalle, coordonnees de texture en metres monde (raccord entre dalles)
+void drawTopTexture(const Entity& e, unsigned int texId, float tile)
 {
     float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
     float y = e.pos.y + e.size.y / 2 + kCarpetLift;
-    rlSetTexture(carpet.id);
+    rlSetTexture(texId);
     rlBegin(RL_QUADS);
     rlColor4ub(255, 255, 255, 255);
     rlNormal3f(0.f, 1.f, 0.f);
-    rlTexCoord2f(x0 / kCarpetTile, z0 / kCarpetTile); rlVertex3f(x0, y, z0);
-    rlTexCoord2f(x0 / kCarpetTile, z1 / kCarpetTile); rlVertex3f(x0, y, z1);
-    rlTexCoord2f(x1 / kCarpetTile, z1 / kCarpetTile); rlVertex3f(x1, y, z1);
-    rlTexCoord2f(x1 / kCarpetTile, z0 / kCarpetTile); rlVertex3f(x1, y, z0);
+    rlTexCoord2f(x0 / tile, z0 / tile); rlVertex3f(x0, y, z0);
+    rlTexCoord2f(x0 / tile, z1 / tile); rlVertex3f(x0, y, z1);
+    rlTexCoord2f(x1 / tile, z1 / tile); rlVertex3f(x1, y, z1);
+    rlTexCoord2f(x1 / tile, z0 / tile); rlVertex3f(x1, y, z0);
     rlEnd();
     rlSetTexture(0);
+}
+
+void drawCarpet(const Entity& e) { drawTopTexture(e, carpets[current < kCarpets ? current : 0].id, kCarpetTile); }
+
+// --- TEXTURE_NOT_FOUND : damier magenta / noir de texture manquante sur les sols visibles ---
+constexpr float kMissingTile = 1.f;        // m couverts par un motif (2 x 2 cases de 50 cm)
+const Color kMissingMagenta = { 150, 0, 150, 255 };
+Texture2D missingTex{};
+
+Texture2D makeMissingTexture()
+{
+    Image img = GenImageChecked(256, 256, 128, 128, kMissingMagenta, BLACK);
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+void drawMissingFloor(const Entity& e) { drawTopTexture(e, missingTex.id, kMissingTile); }
+
+// Aretes par type en fil de fer (au lieu du meme vert partout)
+Color wireColorOf(Kind k)
+{
+    switch (k) {
+    case Kind::Floor:    return { 190, 120, 255, 255 };
+    case Kind::Gift:     return GOLD;
+    case Kind::Chimney:  return { 255, 70, 50, 255 };
+    case Kind::Hazard:   return RED;
+    case Kind::Reindeer: return ORANGE;
+    case Kind::Wall:     return LIME;
+    }
+    return LIME;
+}
+
+// Plateforme cachee revelee : aretes bleues, remplissage additif qui pulse, lignes tous les 50 cm
+// sur les faces du dessus et du dessous (chemins au sol et au plafond)
+constexpr float kRevealGrid = 0.5f;
+void drawRevealedPlatform(const Entity& e, float t)
+{
+    Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
+    float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    DrawCube(p, e.size.x, e.size.y, e.size.z, ColorAlpha(SKYBLUE, 0.10f + 0.06f * std::sin(t * 4.f)));
+    Color line = ColorAlpha(SKYBLUE, 0.45f);
+    for (float y : { e.pos.y - e.size.y / 2 - 0.005f, e.pos.y + e.size.y / 2 + 0.005f }) {
+        for (float x = x0 + kRevealGrid; x < x1 - 0.01f; x += kRevealGrid) DrawLine3D({ x, y, z0 }, { x, y, z1 }, line);
+        for (float z = z0 + kRevealGrid; z < z1 - 0.01f; z += kRevealGrid) DrawLine3D({ x0, y, z }, { x1, y, z }, line);
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, SKYBLUE);
 }
 
 // --- Bois : lambris de planches horizontales, texture generee, sur toutes les faces des murs ---
@@ -1348,39 +1704,38 @@ Texture2D makeWood()
 }
 
 // Boite habillee de bois. Coordonnees de texture en metres monde : les planches restent
-// horizontales et alignees d'un mur a l'autre. Les faces sont un peu assombries selon leur
-// orientation pour garder du relief sans eclairage.
-void drawTexturedBox(const Entity& e, const Texture2D& tex, float t, Color tint)
+// horizontales et alignees d'un mur a l'autre. Les faces sont ombrees selon leur orientation
+// (lumiere qui vient d'en haut) pour garder du relief sans eclairage. hue : teinte (noclip).
+constexpr unsigned char kShadeX = 195, kShadeZ = 220, kShadeTop = 255, kShadeBottom = 140;
+void drawTexturedBox(const Entity& e, const Texture2D& tex, float t, float tint = 1.f, Color hue = WHITE)
 {
     float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     float y0 = e.pos.y - e.size.y / 2, y1 = e.pos.y + e.size.y / 2;
     float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
     auto v = [&](float u, float w, float x, float y, float z) { rlTexCoord2f(u / t, w / t); rlVertex3f(x, y, z); };
-    // s : ombrage de la face (relief sans eclairage), multiplie par la teinte
-    auto shade = [&](unsigned char s) { rlColor4ub(tint.r * s / 255, tint.g * s / 255, tint.b * s / 255, tint.a); };
+    auto shade = [&](unsigned char s) {
+        float k = s * tint;
+        auto ch = [&](unsigned char c) { float m = k * c / 255.f; return (unsigned char)(m > 255.f ? 255.f : m); };
+        rlColor4ub(ch(hue.r), ch(hue.g), ch(hue.b), 255);
+    };
 
     rlDisableBackfaceCulling();
     rlSetTexture(tex.id);
     rlBegin(RL_QUADS);
-    shade(235);   // faces x : motif le long de z
+    shade(kShadeX);   // faces x : motif le long de z
     v(z0, -y0, x0, y0, z0); v(z1, -y0, x0, y0, z1); v(z1, -y1, x0, y1, z1); v(z0, -y1, x0, y1, z0);
     v(z0, -y0, x1, y0, z0); v(z1, -y0, x1, y0, z1); v(z1, -y1, x1, y1, z1); v(z0, -y1, x1, y1, z0);
-    shade(255);   // faces z : motif le long de x
+    shade(kShadeZ);   // faces z : motif le long de x
     v(x0, -y0, x0, y0, z0); v(x1, -y0, x1, y0, z0); v(x1, -y1, x1, y1, z0); v(x0, -y1, x0, y1, z0);
     v(x0, -y0, x0, y0, z1); v(x1, -y0, x1, y0, z1); v(x1, -y1, x1, y1, z1); v(x0, -y1, x0, y1, z1);
-    shade(210);   // dessus / dessous
+    shade(kShadeTop);   // dessus
     v(x0, z0, x0, y1, z0); v(x1, z0, x1, y1, z0); v(x1, z1, x1, y1, z1); v(x0, z1, x0, y1, z1);
+    shade(kShadeBottom);   // dessous
     v(x0, z0, x0, y0, z0); v(x1, z0, x1, y0, z0); v(x1, z1, x1, y0, z1); v(x0, z1, x0, y0, z1);
     rlEnd();
     rlSetTexture(0);
     rlDrawRenderBatchActive();   // dessine avant de reactiver le culling
     rlEnableBackfaceCulling();
-}
-
-void drawTexturedBox(const Entity& e, const Texture2D& tex, float t, float tint = 1.f)
-{
-    unsigned char k = (unsigned char)(255 * (tint > 1.f ? 1.f : tint));
-    drawTexturedBox(e, tex, t, Color{ k, k, k, 255 });
 }
 
 void drawWoodBox(const Entity& e, float tint = 1.f) { drawTexturedBox(e, wood, kWoodTile, tint); }
@@ -1506,6 +1861,7 @@ void drawFireplace(float t)
 {
     Vector3 right = rightOf(FACE_POS_Z);
     const Vector3& f = fireplaceFeet;
+    if (nearCutFace({ f.x, f.y, f.z - kFireplaceDepth })) return;   // vue en coupe : mur du fond masque
     drawSpriteQuad(decorSheet, D_FIREPLACE, 0, { f.x, f.y, f.z + 0.01f }, kFireplaceHeight, right);
     // Flammes animees par-dessus celles du dessin
     Vector3 fire = { f.x, f.y + kFireplaceHeight * kFireBottom, f.z + 0.03f };
@@ -1588,6 +1944,57 @@ bool isCeiling(const Entity& e)
         && std::fabs(e.pos.y - e.size.y / 2 - roomH) < 0.05f;
 }
 
+// --- Lueurs : texture radiale en additif, sans ecriture de profondeur ---
+Texture2D glowTex{};
+struct Bulb { Vector3 pos; Color lit, color; };   // lit : ampoule, color : son halo
+std::vector<Bulb> bulbs;   // ampoules posees par drawCeiling, dessinees hors eclairage (drawBulbs), halos apres
+constexpr float kBulbGlow = 0.6f;          // m, halo d'une ampoule
+constexpr float kHearthGlow = 2.5f;        // m, halo du foyer
+constexpr float kHearthPool = 3.f;         // m, rayon de la flaque de lumiere au sol devant le foyer
+constexpr float kGiftGlow = 1.f;           // m, lueur doree derriere un cadeau
+
+Texture2D makeGlow()
+{
+    constexpr int size = 64;
+    Image img = GenImageColor(size, size, BLANK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            float u = (x + 0.5f) / size * 2.f - 1.f, v = (y + 0.5f) / size * 2.f - 1.f;
+            float k = std::fmax(0.f, 1.f - std::sqrt(u * u + v * v));
+            px[y * size + x] = { 255, 255, 255, (unsigned char)(255.f * k * k) };   // chute douce
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
+void beginGlow()
+{
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+}
+
+void endGlow()
+{
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+// Lueur au sol (quad horizontal), entre beginGlow et endGlow
+void glowPool(Vector3 c, float r, Color col)
+{
+    Vector3 q[4] = { { c.x - r, c.y, c.z - r }, { c.x + r, c.y, c.z - r }, { c.x + r, c.y, c.z + r }, { c.x - r, c.y, c.z + r } };
+    Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+    rlDisableBackfaceCulling();
+    texQuad(glowTex.id, q, uv, col);
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
 // Lambris sous une dalle de plafond, poutres, guirlandes lumineuses entre les poutres
 void drawCeiling(const Entity& e, float t)
 {
@@ -1628,9 +2035,15 @@ void drawCeiling(const Entity& e, float t)
                 float tw = 0.55f + 0.45f * std::sin(t * 3.f + hash01(seed) * 6.28f);
                 Color c = kBulbColors[(i + r + (int)b) % 4];
                 Color lit = { (unsigned char)(c.r * tw), (unsigned char)(c.g * tw), (unsigned char)(c.b * tw), 255 };
-                DrawSphereEx({ q.x, q.y - kBulbRadius, q.z }, kBulbRadius, 5, 6, lit);
+                bulbs.push_back({ { q.x, q.y - kBulbRadius, q.z }, lit, ColorAlpha(c, 0.6f * tw) });
             }
         }
+}
+
+// Ampoules : elles brillent, l'eclairage du monde ne les assombrit pas
+void drawBulbs()
+{
+    for (const Bulb& b : bulbs) DrawSphereEx(b.pos, kBulbRadius, 5, 6, b.lit);
 }
 
 // Charpente a deux pentes (faitage selon x) au-dessus de la piece, pignons, tuiles et neige
@@ -1714,6 +2127,8 @@ void drawRoof()
 
 void drawHouse(const World& w, float t)
 {
+    bulbs.clear();
+    setLit(true);
     rlDisableBackfaceCulling();
     for (const Entity& e : w.entities)
         if (isCeiling(e)) drawCeiling(e, t);
@@ -1721,11 +2136,14 @@ void drawHouse(const World& w, float t)
     rlSetTexture(0);
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
+    setLit(false);
+    drawBulbs();
 }
 
 void drawDecor(const Camera3D& camera, float t)
 {
     for (const Decor& d : decors) {
+        if (nearCutFace(d.feet)) continue;   // vue en coupe
         Color tint = WHITE;
         if (d.twinkle) {
             float k = 1.f - kTreeTwinkle * (0.5f + 0.5f * std::sin(t * kTreeTwinkleSpeed));
@@ -2008,18 +2426,18 @@ void drawTownHouse(const TownHouse& h, float t)
     const Color shadeCol = ColorBrightness(h.color, -0.35f);
 
     // Soubassement en pierre, murs en planches teintees, poteaux d'angle blancs
-    drawTexturedBox(boxAt(x0 - 0.05f, x1 + 0.05f, 0.f, 0.55f, z0 - 0.05f, z1 + 0.05f), brick, kBrickTile, kStone);
-    drawTexturedBox(boxAt(x0, x1, 0.55f, H, z0, z1), wood, kWoodTile, h.color);
+    drawTexturedBox(boxAt(x0 - 0.05f, x1 + 0.05f, 0.f, 0.55f, z0 - 0.05f, z1 + 0.05f), brick, kBrickTile, 1.f, kStone);
+    drawTexturedBox(boxAt(x0, x1, 0.55f, H, z0, z1), wood, kWoodTile, 1.f, h.color);
     for (float cx : { x0, x1 })
         for (float cz : { z0, z1 })
-            drawTexturedBox(boxAt(cx - 0.12f, cx + 0.12f, 0.55f, H, cz - 0.12f, cz + 0.12f), wood, kWoodTile, kTrim);
-    drawTexturedBox(boxAt(x0 - 0.06f, x1 + 0.06f, H - 0.18f, H, z0 - 0.06f, z1 + 0.06f), wood, kWoodTile, kTrim);   // bandeau
+            drawTexturedBox(boxAt(cx - 0.12f, cx + 0.12f, 0.55f, H, cz - 0.12f, cz + 0.12f), wood, kWoodTile, 1.f, kTrim);
+    drawTexturedBox(boxAt(x0 - 0.06f, x1 + 0.06f, H - 0.18f, H, z0 - 0.06f, z1 + 0.06f), wood, kWoodTile, 1.f, kTrim);   // bandeau
 
     // Toit, rebord epais et stalactites le long de la facade
     drawGableRoof({ p.x, H, p.z }, w, d, h.roofH, WHITE);
     const float eave = H - 0.15f;
     drawTexturedBox(boxAt(x0 - 0.32f, x1 + 0.32f, eave - 0.16f, eave, sg < 0 ? z0 - 0.42f : z1 + 0.27f, sg < 0 ? z0 - 0.27f : z1 + 0.42f),
-                    wood, kWoodTile, kTrim);
+                    wood, kWoodTile, 1.f, kTrim);
     for (int i = 0; i < (int)(w / 0.35f); ++i) {
         float x = x0 + 0.1f + i * 0.35f, len = 0.12f + 0.25f * hash01(i * 17 + (int)(p.x * 3));
         DrawCylinderEx({ x, eave - 0.16f, out(0.35f) }, { x, eave - 0.16f - len, out(0.35f) }, 0.035f, 0.f, 5, kIce);
@@ -2036,16 +2454,16 @@ void drawTownHouse(const TownHouse& h, float t)
     }
 
     // Perron : marche en pierre, porte encadree, petit auvent enneige, couronne, lanterne
-    drawTexturedBox(boxAt(p.x - 0.9f, p.x + 0.9f, 0.f, 0.18f, sg < 0 ? out(0.7f) : fz, sg < 0 ? fz : out(0.7f)), brick, kBrickTile, kStone);
+    drawTexturedBox(boxAt(p.x - 0.9f, p.x + 0.9f, 0.f, 0.18f, sg < 0 ? out(0.7f) : fz, sg < 0 ? fz : out(0.7f)), brick, kBrickTile, 1.f, kStone);
     DrawCube({ p.x, 0.55f + 1.f, out(0.03f) }, 1.05f, 2.f, 0.06f, { 110, 60, 34, 255 });
     for (int k = 0; k < 2; ++k)   // panneaux de la porte
         DrawCube({ p.x, 0.95f + k * 0.85f, out(0.07f) }, 0.75f, 0.65f, 0.03f, { 128, 72, 42, 255 });
     DrawSphereEx({ p.x + 0.36f, 1.5f, out(0.1f) }, 0.05f, 6, 6, { 230, 180, 60, 255 });
     for (float sx : { -1.f, 1.f })
         drawTexturedBox(boxAt(p.x + sx * 0.58f - 0.07f, p.x + sx * 0.58f + 0.07f, 0.55f, 2.7f,
-                              sg < 0 ? out(0.12f) : fz, sg < 0 ? fz : out(0.12f)), wood, kWoodTile, kTrim);
+                              sg < 0 ? out(0.12f) : fz, sg < 0 ? fz : out(0.12f)), wood, kWoodTile, 1.f, kTrim);
     drawTexturedBox(boxAt(p.x - 0.75f, p.x + 0.75f, 2.65f, 2.8f, sg < 0 ? out(0.14f) : fz, sg < 0 ? fz : out(0.14f)),
-                    wood, kWoodTile, kTrim);
+                    wood, kWoodTile, 1.f, kTrim);
     drawGableRoof({ p.x, 2.85f, out(0.45f) }, 1.4f, 0.9f, 0.45f, WHITE);
     drawWreath({ p.x, 2.1f, out(0.12f) }, 0.22f, sg);
     float lf = 0.9f + 0.1f * std::sin(t * 6.f + p.x);
@@ -2158,14 +2576,14 @@ void drawTownProp(const Camera3D& cam, const TownProp& pr, float t)
                                  { c.x + rt.x * g + up.x * g, c.y + rt.y * g + up.y * g, c.z + rt.z * g + up.z * g },
                                  { c.x - rt.x * g + up.x * g, c.y - rt.y * g + up.y * g, c.z - rt.z * g + up.z * g } };
                 Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
-                texQuad(glowTex.id, q, uv, sz > 1.f ? Color{ 120, 85, 40, 255 } : Color{ 255, 210, 140, 255 });
+                texQuad(lampGlowTex.id, q, uv, sz > 1.f ? Color{ 120, 85, 40, 255 } : Color{ 255, 210, 140, 255 });
             }
         }
         {   // flaque de lumiere au sol
             const float R = 2.4f * (0.95f + 0.05f * flick);
             Vector3 q[4] = { { p.x - R, 0.02f, p.z - R }, { p.x + R, 0.02f, p.z - R }, { p.x + R, 0.02f, p.z + R }, { p.x - R, 0.02f, p.z + R } };
             Vector2 uv[4] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
-            texQuad(glowTex.id, q, uv, { 90, 60, 25, 255 });
+            texQuad(lampGlowTex.id, q, uv, { 90, 60, 25, 255 });
         }
         rlSetTexture(0);
         rlDrawRenderBatchActive();
@@ -2749,6 +3167,7 @@ void drawWindows(float t)
     float width = kWindowHeight * aspect(windowSheet, 0);
     for (size_t wi = 0; wi < windows.size(); ++wi) {
         const Window& win = windows[wi];
+        if (nearCutFace(win.feet)) continue;   // vue en coupe
         Vector3 r = rightOf(win.facing), n = normalOf(win.facing);
         float x0 = (kPaneX0 - 0.5f) * width, x1 = (kPaneX1 - 0.5f) * width;
         float y0 = kPaneY0 * kWindowHeight, y1 = kPaneY1 * kWindowHeight;
@@ -2775,6 +3194,70 @@ void drawWindows(float t)
         }
         drawSpriteQuad(windowSheet, 0, 0, win.feet, kWindowHeight, r);
     }
+}
+
+// --- Finale : ecran bleu geant (texture generee au chargement) et vitres de la cage du coeur ---
+constexpr int kScreenTexW = 1024, kScreenTexH = 640;
+const Color kScreenBlue = { 0, 90, 200, 255 };
+const Color kScreenFrame = { 18, 22, 40, 255 };
+const Color kGlassTint = { 120, 210, 255, 45 };
+const Color kGlassEdge = { 160, 230, 255, 220 };
+Texture2D screenTex{};
+
+// Facon Windows 10 : ":(", message, pourcentage, faux QR code, code d'arret (police par defaut, sans accent)
+Texture2D makeScreen()
+{
+    Image img = GenImageColor(kScreenTexW, kScreenTexH, kScreenBlue);
+    const Color pale = { 200, 222, 255, 255 };
+    ImageDrawText(&img, ":(", 80, 40, 200, RAYWHITE);
+    ImageDrawText(&img, "Le serveur du Pere Noel a rencontre un probleme", 80, 290, 30, RAYWHITE);
+    ImageDrawText(&img, "et doit redemarrer. Fais-le planter pour de bon.", 80, 330, 30, RAYWHITE);
+    ImageDrawText(&img, "Collecte des cadeaux : 99 %", 80, 390, 30, RAYWHITE);
+    for (int i = 0; i < 13; ++i)   // faux QR code
+        for (int j = 0; j < 13; ++j)
+            if (hash01(i * 31 + j * 7 + 3) > 0.45f || (i < 3 && j < 3) || (i > 9 && j < 3) || (i < 3 && j > 9))
+                ImageDrawRectangle(&img, 80 + i * 10, 460 + j * 10, 10, 10, RAYWHITE);
+    ImageDrawText(&img, "Pour en savoir plus, demande au lutin de garde.", 240, 470, 22, pale);
+    ImageDrawText(&img, "Code d'arret : SANTA_SERVER_EXCEPTION", 240, 520, 22, pale);
+    ImageDrawText(&img, "Ce qui a echoue : naughty_list.sys", 240, 552, 22, pale);
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
+// Cadre sombre, image sur la face tournee vers -x (mur est), qui gresille un peu ;
+// unstable (tout est livre, phase 2) : l'image pulse lentement, le serveur vacille
+void drawScreen(const Entity& e, float t, bool unstable)
+{
+    DrawCube({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kScreenFrame);
+    const float m = 0.15f, x = e.pos.x - e.size.x / 2 - 0.01f;
+    const float y0 = e.pos.y - e.size.y / 2 + m, y1 = e.pos.y + e.size.y / 2 - m;
+    const float z0 = e.pos.z - e.size.z / 2 + m, z1 = e.pos.z + e.size.z / 2 - m;
+    // Vu depuis la piece (on regarde vers +x), la droite de l'image est vers +z
+    const Vector3 q[4] = { { x, y0, z0 }, { x, y0, z1 }, { x, y1, z1 }, { x, y1, z0 } };
+    const Vector2 uv[4] = { { 0.f, 1.f }, { 1.f, 1.f }, { 1.f, 0.f }, { 0.f, 0.f } };
+    // Normal : leger gresillement ; phase 2 : pulsation lente (1,5 Hz) vers le violet, pas un flash
+    float b = unstable ? 0.6f + 0.4f * (0.5f + 0.5f * std::sin(t * 2.f * PI * 1.5f)) : 0.91f + 0.09f * hash01((int)(t * 12.f));
+    unsigned char k = (unsigned char)(255 * b);
+    rlDisableBackfaceCulling();
+    texQuad(screenTex.id, q, uv, { unstable ? (unsigned char)255 : k, k, k, 255 });
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
+// Vitres transparentes, sans ecrire la profondeur (ce qui est derriere reste visible)
+void drawGlass(const std::vector<const Entity*>& glass)
+{
+    if (glass.empty()) return;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for (const Entity* g : glass) DrawCube({ g->pos.x, g->pos.y, g->pos.z }, g->size.x, g->size.y, g->size.z, kGlassTint);
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+    for (const Entity* g : glass) DrawCubeWires({ g->pos.x, g->pos.y, g->pos.z }, g->size.x, g->size.y, g->size.z, kGlassEdge);
 }
 
 // Corps invisible d'une cheminee (pas une plateforme cachee) ?
@@ -2872,6 +3355,409 @@ void drawReindeer(Vector3 p, const Entity& e, Color)
     }
     rlPopMatrix();
 }
+
+// COLLISION_NOT_FOUND : murs traversables en cyan fantome (meme couleur que le lutin qui gresille)
+const Color kNoclipWood = { 120, 215, 255, 255 };
+const Color kNoclipGlow = { 0, 70, 100, 255 };   // ajoute en additif : le bois vire au cyan
+const Color kNoclipEdge = { 80, 230, 255, 255 };
+
+// Niveau 0, apres la premiere livraison : un bref apercu du glitch textures toutes les 4 s
+bool serverCoughs(const World& w, float t)
+{
+    return current == 0 && std::fmod(t, kCoughPeriod) < kCoughLength && chimneysDelivered(w) >= 1;
+}
+
+// Hauteur de flottement d'un cadeau (chacun a son rythme)
+float giftBob(const Entity& e, float t)
+{
+    return 0.1f + 0.08f * std::sin(t * 2.6f + e.pos.x * 1.7f + e.pos.z * 0.9f);
+}
+
+// Ombres au sol : disque sous chaque cadeau (plus petit quand il flotte), ovale sous les rennes
+// poses au sol. Transparentes : n'ecrivent pas la profondeur.
+void drawGroundShadows(const World& w, float t)
+{
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for (const Entity& e : w.entities) {
+        float bottom = e.pos.y - e.size.y / 2;
+        if (e.kind == Kind::Gift) {
+            float bob = giftBob(e, t);
+            float r = 0.34f * (1.f - 1.5f * bob);
+            DrawCylinder({ e.pos.x, bottom + 0.01f, e.pos.z }, r, r, 0.004f, 16,
+                         { 0, 0, 0, (unsigned char)(120.f * (1.f - 2.f * bob)) });
+        } else if (e.kind == Kind::Reindeer && std::fabs(bottom) < 0.02f) {
+            // Copies de l'escalier (en l'air) : pas d'ombre
+            rlPushMatrix();
+            rlTranslatef(e.pos.x, bottom + 0.012f, e.pos.z);
+            rlScalef(e.size.x, 1.f, e.size.z);
+            DrawCylinder({ 0.f, 0.f, 0.f }, 0.55f, 0.55f, 0.004f, 24, { 0, 0, 0, 90 });
+            rlPopMatrix();
+        }
+    }
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
+
+// Halos des ampoules du plafond, du foyer (et sa flaque de lumiere au sol), lueur doree des cadeaux
+void drawGlows(const World& w, const Camera3D& camera, float t)
+{
+    if (glowTex.id == 0) return;
+    beginGlow();
+    for (const Bulb& b : bulbs) DrawBillboard(camera, glowTex, b.pos, kBulbGlow, b.color);
+    for (const Entity& e : w.entities) {
+        if (e.kind != Kind::Gift || !e.visible) continue;
+        // Au centre du sprite, un peu en arriere : le cadeau cache le coeur de la lueur
+        Vector3 c = { e.pos.x, e.pos.y - e.size.y / 2 + giftBob(e, t) + kGiftSpriteHeight / 2, e.pos.z };
+        Vector3 d = { c.x - camera.position.x, c.y - camera.position.y, c.z - camera.position.z };
+        float n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (n > 0.f) { c.x += d.x / n * 0.15f; c.y += d.y / n * 0.15f; c.z += d.z / n * 0.15f; }
+        DrawBillboard(camera, glowTex, c, kGiftGlow, { 255, 200, 80, 120 });
+    }
+    if (hasHearth) {
+        const Vector3& f = fireplaceFeet;
+        float flicker = 0.85f + 0.1f * std::sin(t * 7.f) + 0.05f * std::sin(t * 17.f + 1.f);
+        Vector3 fire = { f.x, f.y + kFireplaceHeight * (kFireBottom + kFireHeight * 0.4f), f.z + 0.15f };
+        DrawBillboard(camera, glowTex, fire, kHearthGlow * flicker, { 255, 140, 50, (unsigned char)(150 * flicker) });
+        glowPool({ f.x, 0.008f, f.z + kHearthPool * 0.6f }, kHearthPool, { 255, 150, 60, (unsigned char)(56 * flicker) });
+    }
+    endGlow();
+}
+
+// --- Abime sous les gouffres : puits de brique qui s'enfonce dans le noir, fond "segfault" ---
+// Les dalles de sol cachent tout sauf les trous : rien a calculer par niveau.
+constexpr float kVoidBottom = -10.5f;        // isOutOfLevel coupe a -10 m
+constexpr float kVoidTopShade = 0.45f;       // parois : gris en haut, noir en bas
+const Color kVoidGrid = { 140, 20, 40, 255 };
+constexpr int kVoidBits = 60;                // donnees qui remontent du fond
+constexpr float kVoidBitSize = 0.06f;
+constexpr float kVoidBitTop = -1.5f;
+
+// Quad texture avec une couleur par sommet (degrade)
+void texQuadShaded(unsigned int texId, const Vector3 p[4], const Vector2 uv[4], const Color c[4])
+{
+    rlSetTexture(texId);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < 4; ++i) {
+        rlColor4ub(c[i].r, c[i].g, c[i].b, c[i].a);
+        rlTexCoord2f(uv[i].x, uv[i].y);
+        rlVertex3f(p[i].x, p[i].y, p[i].z);
+    }
+    rlEnd();
+}
+
+// wire : glitch textures, la grille seule. Anime avec l'horloge des objets mobiles (fige en deadlock).
+void drawVoid(const World& w, const Camera3D& camera, bool wire)
+{
+    // Parois depuis le niveau du sol : pas de fente entre le bas des murs et le haut du puits
+    const float hx = roomHX, hz = roomHZ, top = 0.f, bot = kVoidBottom, bt = kBrickTile;
+    const float clock = moverTime;
+    const Vector3 cam = camera.position;
+    const Vec3 pl = w.player.pos;
+    if (!wire) {
+        setLit(true);   // parois : assombries avec la profondeur ; la grille et les donnees brillent
+        rlDisableBackfaceCulling();
+        const Color hi = gray(kVoidTopShade), lo = BLACK;
+        const Color cs[4] = { hi, hi, lo, lo };
+        for (float s : { -1.f, 1.f }) {
+            // Une paroi seulement si la camera et le lutin sont du cote de la piece : sinon (chute pres
+            // d'un mur exterieur, sortie en noclip) elle cacherait le lutin
+            if (s * cam.x < hx && s * pl.x < hx) {
+                Vector3 px[4] = { { s * hx, top, -hz }, { s * hx, top, hz }, { s * hx, bot, hz }, { s * hx, bot, -hz } };
+                Vector2 ux[4] = { { -hz / bt, -top / bt }, { hz / bt, -top / bt }, { hz / bt, -bot / bt }, { -hz / bt, -bot / bt } };
+                texQuadShaded(brick.id, px, ux, cs);
+            }
+            if (s * cam.z < hz && s * pl.z < hz) {
+                Vector3 pz[4] = { { -hx, top, s * hz }, { hx, top, s * hz }, { hx, bot, s * hz }, { -hx, bot, s * hz } };
+                Vector2 uz[4] = { { -hx / bt, -top / bt }, { hx / bt, -top / bt }, { hx / bt, -bot / bt }, { -hx / bt, -bot / bt } };
+                texQuadShaded(brick.id, pz, uz, cs);
+            }
+        }
+        Vector3 fb[4] = { { -hx, bot, -hz }, { hx, bot, -hz }, { hx, bot, hz }, { -hx, bot, hz } };
+        Vector2 uv0[4] = {};
+        texQuad(rlGetTextureIdDefault(), fb, uv0, BLACK);
+        rlSetTexture(0);
+        rlDrawRenderBatchActive();
+        rlEnableBackfaceCulling();
+        setLit(false);
+    }
+    // Grille du fond qui pulse, lignes en z qui defilent
+    const Color grid = ColorAlpha(kVoidGrid, 0.55f + 0.3f * std::sin(clock * 2.5f));
+    const float gy = bot + 0.01f;
+    for (float x = std::ceil(-hx); x <= hx; x += 1.f) DrawLine3D({ x, gy, -hz }, { x, gy, hz }, grid);
+    for (float z = -hz + std::fmod(clock * 0.6f, 1.f); z <= hz; z += 1.f) DrawLine3D({ -hx, gy, z }, { hx, gy, z }, grid);
+
+    // Petits cubes de donnees qui remontent et s'effacent ; sous un solide enterre (cave du niveau 5,
+    // puits) ils s'arretent avant
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    for (int i = 0; i < kVoidBits; ++i) {
+        float x = -hx + 2.f * hx * hash01(i * 13 + 1), z = -hz + 2.f * hz * hash01(i * 17 + 5);
+        float stop = kVoidBitTop;
+        for (const Entity& e : w.entities) {
+            float eTop = e.pos.y + e.size.y / 2;
+            if (!e.solid || eTop > -0.5f) continue;
+            if (std::fabs(x - e.pos.x) * 2 < e.size.x + 0.2f && std::fabs(z - e.pos.z) * 2 < e.size.z + 0.2f)
+                stop = std::fmin(stop, e.pos.y - e.size.y / 2 - 0.3f);
+        }
+        if (stop <= bot + 1.f) continue;
+        float life = 4.f + 3.f * hash01(i * 7 + 2);
+        float p = std::fmod(clock / life + hash01(i), 1.f);
+        float y = bot + 0.5f + p * (stop - bot - 0.5f);
+        Color c = i % 2 ? Color{ 255, 60, 60, 255 } : Color{ 80, 200, 255, 255 };
+        float a = std::sin(p * PI) * (0.6f + 0.4f * std::sin(clock * 9.f + i));
+        DrawCube({ x, y, z }, kVoidBitSize, kVoidBitSize, kVoidBitSize, ColorAlpha(c, a));
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+// --- Pieges et plateformes mobiles : acier, rayures jaune / noir ---
+constexpr float kStripeTile = 0.4f;          // m couverts par le motif de rayures
+const Color kStripeYellow = { 240, 190, 30, 255 };
+const Color kSteel = { 90, 95, 108, 255 };
+const Color kSteelFrozen = { 105, 125, 165, 255 };
+const Color kSteelEdge = { 40, 42, 50, 255 };
+const Color kFrozenGlow = { 90, 170, 255, 255 };
+constexpr float kPressBand = 0.4f;           // m de rayures en bas de la presse
+constexpr float kLaserSpacing = 0.4f;        // m entre deux faisceaux
+constexpr float kLaserRail = 0.2f;           // emetteurs en haut et en bas du plan
+const Color kPlatformSteel = { 110, 115, 125, 255 };
+constexpr float kPlatformBorder = 0.12f;
+Texture2D stripes{};
+
+Texture2D makeStripes()
+{
+    Image img = GenImageColor(64, 64, BLACK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if (((x + y) / 16) % 2 == 0) px[y * 64 + x] = kStripeYellow;
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+// Texture blanche de rlgl : boite unie avec l'ombrage par face de drawTexturedBox
+Texture2D whiteTexture()
+{
+    Texture2D t{};
+    t.id = rlGetTextureIdDefault();
+    t.width = t.height = 1;
+    t.mipmaps = 1;
+    t.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+    return t;
+}
+
+// Quad horizontal a la hauteur y, coordonnees de texture en metres monde
+void flatQuad(unsigned int texId, float x0, float x1, float z0, float z1, float y, float tile, Color c)
+{
+    Vector3 q[4] = { { x0, y, z0 }, { x1, y, z0 }, { x1, y, z1 }, { x0, y, z1 } };
+    Vector2 uv[4] = { { x0 / tile, z0 / tile }, { x1 / tile, z0 / tile }, { x1 / tile, z1 / tile }, { x0 / tile, z1 / tile } };
+    texQuad(texId, q, uv, c);
+}
+
+// Presse : corps en acier, bande a rayures en bas, lisere rouge qui pulse ; au sol, l'emprise
+// d'ecrasement apparait quand la presse est en haut (elle va retomber)
+void drawPress(const Entity& e, float t, bool frozen)
+{
+    const float bottom = e.pos.y - e.size.y / 2, top = e.pos.y + e.size.y / 2;
+    const float band = std::fmin(kPressBand, e.size.y * 0.3f);
+    Entity body = e, stripe = e;
+    body.pos.y = (bottom + band + top) / 2;
+    body.size.y = top - bottom - band;
+    stripe.pos.y = bottom + band / 2;
+    stripe.size.y = band;
+    drawTexturedBox(body, whiteTexture(), 1.f, 1.f, frozen ? kSteelFrozen : kSteel);
+    drawTexturedBox(stripe, stripes, kStripeTile);
+    Vector3 c = { e.pos.x, body.pos.y, e.pos.z };
+    DrawCubeWires(c, body.size.x, body.size.y, body.size.z, kSteelEdge);
+    float pulse = frozen ? 0.6f : 0.5f + 0.5f * std::sin(t * 10.f);
+    Color lip = frozen ? kFrozenGlow : Color{ (unsigned char)(140 + 115 * pulse), 30, 24, 255 };
+    DrawCube({ e.pos.x, bottom + band + 0.04f, e.pos.z }, e.size.x + 0.02f, 0.08f, e.size.z + 0.02f, lip);
+
+    // Emprise au sol (position de repos), plus marquee quand la presse est haute
+    float up = e.travel.y != 0.f ? (e.pos.y - e.origin.y) / e.travel.y : 0.f;
+    float a = std::fmin(1.f, std::fmax(0.f, 0.3f + 0.5f * up));
+    float floorY = e.origin.y - e.size.y / 2 + 0.012f;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    flatQuad(stripes.id, e.origin.x - e.size.x / 2, e.origin.x + e.size.x / 2, e.origin.z - e.size.z / 2,
+             e.origin.z + e.size.z / 2, floorY, kStripeTile, { 255, 255, 255, (unsigned char)(255 * a) });
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+}
+
+// Laser : rails emetteurs en haut et en bas, faisceaux horizontaux lumineux, plan qui scintille
+// (bleu et immobile si fige). Additif, sans ecriture de profondeur : ne masque rien.
+void drawLaser(const Entity& e, float t, bool frozen)
+{
+    const bool alongX = e.size.x >= e.size.z;
+    const float bottom = e.pos.y - e.size.y / 2, top = e.pos.y + e.size.y / 2;
+    const float hl = (alongX ? e.size.x : e.size.z) / 2, thin = alongX ? e.size.z : e.size.x;
+    const float rail = std::fmin(kLaserRail, e.size.y * 0.1f);
+    const Color core = frozen ? Color{ 200, 230, 255, 255 } : Color{ 255, 210, 210, 255 };
+    const Color glow = frozen ? kFrozenGlow : Color{ 255, 30, 30, 255 };
+    const float flick = frozen ? 1.f : 0.8f + 0.2f * std::sin(t * 40.f);
+    auto at = [&](float s, float y) {
+        return alongX ? Vector3{ e.pos.x + s, y, e.pos.z } : Vector3{ e.pos.x, y, e.pos.z + s };
+    };
+    const float sx = alongX ? e.size.x : thin, sz = alongX ? thin : e.size.z;
+    for (float y : { bottom + rail / 2, top - rail / 2 }) {
+        DrawCube(at(0.f, y), sx, rail, sz, { 50, 52, 60, 255 });
+        DrawCubeWires(at(0.f, y), sx, rail, sz, glow);
+    }
+    std::vector<float> beams;
+    for (float y = bottom + rail + kLaserSpacing / 2; y < top - rail; y += kLaserSpacing) beams.push_back(y);
+    for (float y : beams) DrawCylinderEx(at(-hl, y), at(hl, y), 0.025f, 0.025f, 6, core);
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    for (float y : beams) DrawCylinderEx(at(-hl, y), at(hl, y), 0.09f, 0.09f, 8, ColorAlpha(glow, 0.35f * flick));
+    DrawCube({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y - 2 * rail, e.size.z, ColorAlpha(glow, 35.f / 255.f * flick));
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+// Triangle visible des deux cotes
+void drawTwoSided(Vector3 a, Vector3 b, Vector3 c, Color col)
+{
+    DrawTriangle3D(a, b, c, col);
+    DrawTriangle3D(a, c, b, col);
+}
+
+// Chevron plat ">" : pointe vers d, demi-largeur selon side, epaisseur w
+void drawChevron(Vector3 c, Vector3 d, Vector3 side, float s, float w, Color col)
+{
+    auto p = [&](float kd, float ks) { return Vector3{ c.x + d.x * kd + side.x * ks, c.y + d.y * kd + side.y * ks, c.z + d.z * kd + side.z * ks }; };
+    Vector3 T = p(s / 2, 0.f), N = p(s / 2 - w, 0.f);
+    Vector3 L = p(-s / 2, s / 2), L2 = p(-s / 2 - w, s / 2), R = p(-s / 2, -s / 2), R2 = p(-s / 2 - w, -s / 2);
+    drawTwoSided(T, L, L2, col); drawTwoSided(T, L2, N, col);
+    drawTwoSided(T, N, R2, col); drawTwoSided(T, R2, R, col);
+}
+
+// Plateforme mobile : acier, bordure a rayures, feux d'angle qui clignotent (bleus si fige),
+// chevrons dans le sens du mouvement du moment
+void drawMovingPlatform(const Entity& e, float t, bool frozen)
+{
+    setLit(true);
+    drawTexturedBox(e, whiteTexture(), 1.f, 1.f, kPlatformSteel);
+    const float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    const float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    const float top = e.pos.y + e.size.y / 2, b = kPlatformBorder;
+    rlDisableBackfaceCulling();
+    flatQuad(stripes.id, x0, x1, z0, z1, top + 0.004f, kStripeTile, WHITE);
+    flatQuad(rlGetTextureIdDefault(), x0 + b, x1 - b, z0 + b, z1 - b, top + 0.008f, 1.f, ColorBrightness(kPlatformSteel, 0.1f));
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    DrawCubeWires({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kSteelEdge);
+    setLit(false);   // feux et chevrons : ils brillent
+
+    bool lit = std::fmod(t * 2.f, 1.f) < 0.5f;
+    Color lamp = frozen ? kFrozenGlow : lit ? Color{ 255, 170, 40, 255 } : Color{ 90, 55, 15, 255 };
+    for (float x : { x0 + 0.08f, x1 - 0.08f })
+        for (float z : { z0 + 0.08f, z1 - 0.08f }) DrawSphereEx({ x, top + 0.05f, z }, 0.06f, 6, 8, lamp);
+
+    if (frozen || e.period <= 0.f) return;
+    float s = std::sin(2.f * PI * (moverTime / e.period + e.phase));
+    float len = std::sqrt(e.travel.x * e.travel.x + e.travel.y * e.travel.y + e.travel.z * e.travel.z);
+    if (std::fabs(s) < 0.1f || len <= 0.f) return;   // aux extremites : presque a l'arret
+    float k = (s > 0 ? 1.f : -1.f) / len;
+    Vector3 d = { e.travel.x * k, e.travel.y * k, e.travel.z * k };
+    Color col = ColorAlpha({ 255, 190, 60, 255 }, 0.45f + 0.25f * std::sin(t * 6.f));
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    if (std::fabs(d.y) < 0.5f) {   // horizontale : deux chevrons sur le dessus
+        Vector3 side = { -d.z, 0.f, d.x };
+        for (float o : { -0.3f, 0.2f })
+            drawChevron({ e.pos.x + d.x * o, top + 0.012f, e.pos.z + d.z * o }, d, side, 0.5f, 0.12f, col);
+    } else {   // ascenseur : un chevron vers le haut ou le bas sur chaque face
+        float hy = std::fmin(0.4f, e.size.y * 0.8f);
+        drawChevron({ x0 - 0.01f, e.pos.y, e.pos.z }, d, { 0.f, 0.f, 1.f }, hy, hy * 0.25f, col);
+        drawChevron({ x1 + 0.01f, e.pos.y, e.pos.z }, d, { 0.f, 0.f, 1.f }, hy, hy * 0.25f, col);
+        drawChevron({ e.pos.x, e.pos.y, z0 - 0.01f }, d, { 1.f, 0.f, 0.f }, hy, hy * 0.25f, col);
+        drawChevron({ e.pos.x, e.pos.y, z1 + 0.01f }, d, { 1.f, 0.f, 0.f }, hy, hy * 0.25f, col);
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+float distance3(Vector3 a, Vector3 b)
+{
+    float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Lumieres de l'image : lutin, foyer et ecran de la finale d'abord, puis pieges, cheminees et cadeaux
+// les plus proches du lutin (kMaxLights au plus). Envoie aussi camera, brouillard et sol de reference.
+// allDelivered : finale en phase 2 (l'ecran vacille).
+void updateLights(const World& w, const Camera3D& camera, float t, bool allDelivered)
+{
+    struct Light { Vector3 pos; float radius; Vector3 col; float key; bool gift = false; };   // key : priorite
+    std::vector<Light> lights;
+    const Vector3 pl = { w.player.pos.x, w.player.pos.y, w.player.pos.z };
+    auto key = [&](Vector3 p) { return distance3(p, pl); };
+    auto scaled = [](Vector3 c, float k) { return Vector3{ c.x * k, c.y * k, c.z * k }; };
+
+    const float up = w.gravity >= 0.f ? 1.f : -1.f;   // gravite inversee : la lumiere reste au-dessus de sa tete
+    lights.push_back({ { pl.x, pl.y + up * kElfLightHeight, pl.z }, kElfRadius, kElfLight, -3.f });
+    if (hasHearth) {
+        const Vector3& f = fireplaceFeet;
+        float flicker = 0.85f + 0.1f * std::sin(t * 7.f) + 0.05f * std::sin(t * 17.f + 1.f);
+        Vector3 fire = { f.x, f.y + kFireplaceHeight * (kFireBottom + kFireHeight * 0.4f), f.z + 0.8f };
+        lights.push_back({ fire, kHearthRadius, scaled(kHearthLight, flicker), -2.f });
+    }
+    float ground = 0.f;   // sol le plus bas (cave du niveau 5) : rien n'y est assombri
+    for (const Entity& e : w.entities) {
+        Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
+        if (e.visible && e.period <= 0.f && isWalkableFloor(e)) ground = std::fmin(ground, e.pos.y + e.size.y / 2);
+        if (e.model == kScreenModel) {   // finale : lumiere bleue devant l'ecran (vers -x), violette en phase 2
+            float k = allDelivered ? 0.7f + 0.3f * std::sin(t * 2.f * PI * 1.5f) : 1.f;
+            Vector3 c = allDelivered ? Vector3{ 0.3f, 0.12f, 0.5f } : kScreenLight;
+            lights.push_back({ { e.pos.x - e.size.x / 2 - 2.5f, e.pos.y, e.pos.z }, kScreenRadius, scaled(c, k), -1.f });
+        } else if (e.kind == Kind::Hazard) {
+            // Presse : sur la zone d'ecrasement (position de repos) ; laser : bas du plan, a hauteur du lutin
+            float low = e.travel.y != 0.f ? e.origin.y - e.size.y / 2 + 0.3f : e.pos.y - e.size.y / 2 + 1.f;
+            Vector3 at = { p.x, std::fmin(low, p.y), p.z };
+            Vector3 c = w.frozen ? kHazardFrozenLight : scaled(kHazardLight, 0.75f + 0.25f * std::sin(t * 6.f + p.x));
+            lights.push_back({ at, kHazardRadius, c, key(at) });
+        } else if (e.kind == Kind::Chimney && e.visible) {
+            if (e.used) lights.push_back({ p, kDeliveredRadius, kDeliveredLight, key(p) });
+            else if (w.carryingGift)
+                lights.push_back({ p, kTargetRadius, scaled(kTargetLight, 0.75f + 0.25f * std::sin(t * 4.f)), key(p) });
+        } else if (e.kind == Kind::Gift && e.visible) {
+            Vector3 c = { p.x, p.y - e.size.y / 2 + giftBob(e, t) + kGiftSpriteHeight / 2, p.z };
+            bool merged = false;   // pile de cadeaux : une seule lumiere
+            for (const Light& l : lights) merged = merged || (l.gift && distance3(l.pos, c) < 1.2f);
+            if (!merged) lights.push_back({ c, kGiftRadius, kGiftLight, key(c), true });
+        }
+    }
+    std::stable_sort(lights.begin(), lights.end(), [](const Light& a, const Light& b) { return a.key < b.key; });
+
+    float pos[kMaxLights * 4] = {}, col[kMaxLights * 3] = {};
+    const int n = (int)std::min(lights.size(), (size_t)kMaxLights);
+    for (int i = 0; i < n; ++i) {
+        const Light& l = lights[i];
+        pos[i * 4] = l.pos.x; pos[i * 4 + 1] = l.pos.y; pos[i * 4 + 2] = l.pos.z; pos[i * 4 + 3] = l.radius;
+        col[i * 3] = l.col.x; col[i * 3 + 1] = l.col.y; col[i * 3 + 2] = l.col.z;
+    }
+    const float focus = distance3(camera.position, camera.target);   // brouillard au-dela de la cible
+    const Vector3 fog = { focus + kFogNear, focus + kFogFar, kFogMax };
+    const Vector2 depth = { ground, kDepthDark };
+    const Shader& s = worldShader;
+    SetShaderValue(s, locs.camPos, &camera.position, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s, locs.lightCount, &n, SHADER_UNIFORM_INT);
+    SetShaderValueV(s, locs.lightPos, pos, SHADER_UNIFORM_VEC4, n);
+    SetShaderValueV(s, locs.lightCol, col, SHADER_UNIFORM_VEC3, n);
+    SetShaderValue(s, locs.fog, &fog, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s, locs.ground, &depth, SHADER_UNIFORM_VEC2);
+}
 }
 
 void loadLevel()
@@ -2885,12 +3771,15 @@ void loadLevel()
     windowSheet = loadSpriteAtlas("assets/decorations/window.png", { { 0, 0, 1243, 1266 } });
     for (int i = 0; i < kGarlandSheets; ++i)
         garlandSheets[i] = loadSpriteAtlas(kGarlandPaths[i], kGarlandRegions[i], kGlowAlphaCut);
-    carpet = makeCarpet();
+    for (int i = 0; i < kCarpets; ++i) carpets[i] = makeCarpet(kCarpetBases[i]);
+    missingTex = makeMissingTexture();
+    stripes = makeStripes();
+    glowTex = makeGlow();
     wood = makeWood();
     brick = makeBrick();
     doorTex = makeDoorTexture();
     snowTex = makeSnowTexture();
-    glowTex = makeGlowTexture();
+    lampGlowTex = makeGlowTexture();
     footprintTex = makeFootprintTexture();
     for (int i = 0; i < kTownHouseVariants; ++i) {
         const char* path = TextFormat("assets/models/town_house_%d.glb", i);
@@ -2902,6 +3791,8 @@ void loadLevel()
     }
     doorDecorSheet = loadSpriteAtlas("assets/decorations/decoration1.png", kDoorDecorRegions, kGlowAlphaCut);
     shingles = makeShingles();
+    screenTex = makeScreen();
+    loadWorldShader();
 }
 
 void unloadLevel()
@@ -2913,23 +3804,32 @@ void unloadLevel()
     unloadSpriteSheet(treeSheet);
     unloadSpriteSheet(windowSheet);
     for (SpriteSheet& g : garlandSheets) unloadSpriteSheet(g);
-    UnloadTexture(carpet);
+    for (Texture2D& c : carpets) { UnloadTexture(c); c = {}; }
+    UnloadTexture(missingTex);
+    missingTex = {};
+    UnloadTexture(stripes);
+    stripes = {};
+    UnloadTexture(glowTex);
+    glowTex = {};
     UnloadTexture(wood);
     UnloadTexture(brick);
     UnloadTexture(doorTex);
     UnloadTexture(snowTex);
-    UnloadTexture(glowTex);
+    UnloadTexture(lampGlowTex);
+    lampGlowTex = {};
     UnloadTexture(footprintTex);
     for (int i = 0; i < kTownHouseVariants; ++i)
         if (townModelOk[i]) { UnloadModel(townModels[i]); townModelOk[i] = false; }
     unloadSpriteSheet(doorDecorSheet);
     UnloadTexture(shingles);
-    carpet = {};
+    UnloadTexture(screenTex);
+    screenTex = {};
     wood = {};
     brick = {};
     doorTex = {};
     snowTex = {};
     shingles = {};
+    unloadWorldShader();
 }
 
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
@@ -2942,61 +3842,81 @@ void drawLevel(const World& w, const Camera3D& camera)
 {
     if (w.texturesVisible) drawSky(camera, (float)GetTime());   // glitch textures : fond uni
     std::vector<Vector3> usedChimneys;
+    const float t = (float)GetTime();
+    updateCutAway(camera.position, w.player.pos);
+    std::vector<const Entity*> glass, sprites, lasers;
+    const int chimneys = chimneyCount(w);
+    const bool allDelivered = chimneys > 0 && chimneysDelivered(w) == chimneys;   // finale : phase 2
+    // Eclairage par shader : geometrie seulement, jamais en fil de fer (TEXTURE_NOT_FOUND reste tres lisible)
+    litFrame = worldShaderOk && w.texturesVisible;
+    if (litFrame) updateLights(w, camera, t, allDelivered);
+    // Piege fige : il tremble, comme s'il forcait pour repartir
+    auto shaken = [&](const Entity& e) {
+        Entity shown = e;
+        if (w.frozen) {
+            float ph = t * 47.f + e.pos.x;
+            shown.pos.x += std::sin(ph) * 0.025f;
+            shown.pos.z += std::cos(ph * 1.3f) * 0.025f;
+        }
+        return shown;
+    };
     for (const Entity& e : w.entities) {
+        if (cutAway(w, e)) continue;   // vue en coupe : mur exterieur entre la camera et la piece
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
         if (!w.texturesVisible) {
             // Glitch textures : plus que des aretes... et la geometrie cachee apparait
             if (!e.visible) {
-                if (e.solid && !isChimneyBody(w, e))
-                    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, SKYBLUE);
+                if (e.solid && !isChimneyBody(w, e)) drawRevealedPlatform(e, t);
                 continue;
             }
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, e.kind == Kind::Floor ? VIOLET : LIME);
+            if (isWalkableFloor(e)) drawMissingFloor(e);   // damier "texture manquante" : le sol se distingue du vide
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, wireColorOf(e.kind));
             continue;
         }
         if (!e.visible) continue;
-        if (e.kind == Kind::Gift) {
-            // Cadeau qui flotte doucement (chacun a son rythme) et respire un peu
-            float t = (float)GetTime(), ph = e.pos.x * 1.7f + e.pos.z * 0.9f;
-            float bob = 0.1f + 0.08f * std::sin(t * 2.6f + ph);
-            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + bob, p.z });
-            continue;
-        }
-        if (e.kind == Kind::Chimney) {
-            // Sprite pose sur sa base, ou la tete en bas si la cheminee pend du plafond ; vert une fois livree
-            float side = isCeilingMounted(e) ? -1.f : 1.f;
-            Vector3 base = { p.x, p.y - side * (e.size.y / 2), p.z };
-            drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f },
-                                e.used ? kDeliveredTint : WHITE);
-            if (e.used && side > 0.f) usedChimneys.push_back({ p.x, p.y + e.size.y / 2, p.z });   // fumee apres le decor
-            continue;
-        }
+        // Sprites apres la geometrie eclairee (drawQuad coupe le shader)
+        if (e.kind == Kind::Gift || e.kind == Kind::Chimney) { sprites.push_back(&e); continue; }
         if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
+        if (e.model == kScreenModel) { setLit(false); drawScreen(e, t, allDelivered); continue; }   // finale : il brille
+        if (e.model == kGlassModel) { glass.push_back(&e); continue; }               // dessinees a la fin
+        setLit(true);   // geometrie
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         if (e.kind == Kind::Hazard) {
-            // Piege fige : il tremble, comme s'il forcait pour repartir
-            if (w.frozen) {
-                float t = (float)GetTime() * 47.f + e.pos.x;
-                p.x += std::sin(t) * 0.025f;
-                p.z += std::cos(t * 1.3f) * 0.025f;
-            }
-            // Piege : rouge vif qui pulse (fige = gris bleute)
-            float pulse = w.frozen ? 0.f : 0.5f + 0.5f * std::sin((float)GetTime() * 10.f);
-            Color hc = w.frozen ? Color{ 120, 140, 200, 230 } : ColorAlpha(c, 0.75f + 0.25f * pulse);
-            DrawCube(p, e.size.x, e.size.y, e.size.z, hc);
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, w.frozen ? SKYBLUE : YELLOW);
+            if (e.travel.y != 0.f) drawPress(shaken(e), t, w.frozen);   // presse, broyeur : monte et retombe
+            else lasers.push_back(&e);                                  // laser qui balaie : effet lumineux, apres
             continue;
         }
         if (e.kind == Kind::Wall) {
-            drawWoodBox(e);
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
+            if (e.model == kCoughModel && serverCoughs(w, t)) {   // niveau 0 : le serveur tousse deja
+                setLit(false);
+                DrawCubeWires(p, e.size.x, e.size.y, e.size.z, LIME);
+                continue;
+            }
+            if (w.noclip) {
+                // COLLISION_NOT_FOUND : bois fantome cyan, aretes qui pulsent (la brique reste solide).
+                // Effet de glitch qui brille : hors eclairage, aussi vif au fond de la piece.
+                setLit(false);
+                drawTexturedBox(e, wood, kWoodTile, 1.f, kNoclipWood);
+                // Lueur ajoutee par-dessus le bois : memes sommets que le bois (meme profondeur, pas de
+                // scintillement en vue rasante, contrairement a DrawCube)
+                BeginBlendMode(BLEND_ADDITIVE);
+                rlDisableDepthMask();
+                drawTexturedBox(e, whiteTexture(), 1.f, 1.f, kNoclipGlow);
+                EndBlendMode();
+                rlEnableDepthMask();
+                DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorAlpha(kNoclipEdge, 0.6f + 0.4f * std::sin(t * 6.f)));
+            } else {
+                drawWoodBox(e);
+                DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
+            }
             continue;
         }
         if (e.kind == Kind::Floor && e.model == kSnowGroundModel) {   // sol enneige du village
             drawSnowGround(e);
             continue;
         }
+        if (e.kind == Kind::Floor && e.period > 0.f) { drawMovingPlatform(e, t, w.frozen); continue; }
         if (e.kind == Kind::Floor) {
             // Indestructible : brique (moquette par-dessus les sols, lambris sous le plafond)
             drawTexturedBox(e, brick, kBrickTile);
@@ -3007,10 +3927,29 @@ void drawLevel(const World& w, const Camera3D& camera)
         DrawCube(p, e.size.x, e.size.y, e.size.z, c);
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }
+    setLit(false);
 
-    if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
-    float t = (float)GetTime();
+    for (const Entity* s : sprites) {
+        const Entity& e = *s;
+        Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
+        if (e.kind == Kind::Gift) {
+            // Cadeau qui flotte doucement (chacun a son rythme) et respire un peu
+            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + giftBob(e, t), p.z });
+            continue;
+        }
+        // Cheminee : sprite pose sur sa base, ou la tete en bas si elle pend du plafond ; vert une fois livree
+        float side = isCeilingMounted(e) ? -1.f : 1.f;
+        Vector3 base = { p.x, p.y - side * (e.size.y / 2), p.z };
+        drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f },
+                            e.used ? kDeliveredTint : WHITE);
+        if (e.used && side > 0.f) usedChimneys.push_back({ p.x, p.y + e.size.y / 2, p.z });   // fumee apres le decor
+    }
+    for (const Entity* l : lasers) drawLaser(shaken(*l), t, w.frozen);   // additif : apres ce qu'il traverse
+
+    if (!w.texturesVisible) { drawVoid(w, camera, true); return; }   // glitch textures : plus de sprites de decor
+    drawGroundShadows(w, t);
     drawHouse(w, t);
+    drawVoid(w, camera, false);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
     if (hasDoor) drawDoor();
@@ -3019,8 +3958,18 @@ void drawLevel(const World& w, const Camera3D& camera)
         drawWorkshopExterior(t);
     }
     drawDecor(camera, t);
+    drawGlows(w, camera, t);
     // Cheminees livrees : elles fument (chacune decalee dans le temps)
     for (size_t i = 0; i < usedChimneys.size(); ++i) drawSmoke(usedChimneys[i], w.frozen ? 0.f : t + i * 1.3f);
+    drawGlass(glass);   // transparent : apres tout le reste du niveau
+}
+
+void drawGlow(const Camera3D& camera, Vector3 pos, float size, Color color)
+{
+    if (glowTex.id == 0) return;
+    beginGlow();
+    DrawBillboard(camera, glowTex, pos, size, color);
+    endGlow();
 }
 
 namespace {

@@ -4,9 +4,10 @@
 #include <vector>
 
 // Menu vertical generique, clavier (fleches / ZQSD, Entree, Echap) et souris.
-// Un element est un bouton, un curseur (float) ou une case a cocher (bool).
+// Un element est un bouton, un curseur (float), une case a cocher (bool) ou un en-tete de section
+// (non selectionnable, dore, aligne a gauche).
 struct MenuItem {
-    enum class Type { Button, Slider, Toggle };
+    enum class Type { Button, Slider, Toggle, Header };
     int id = 0;                 // renvoye par update() quand un bouton est active
     std::string label;
     Type type = Type::Button;
@@ -23,11 +24,16 @@ public:
     static constexpr int kBack = -2;   // Echap / Retour arriere
     static constexpr int kNone = -1;
 
-    static constexpr int kDefaultItemH = 44, kCompactItemH = 36;   // px par element
+    static constexpr int kDefaultItemH = 44, kCompactItemH = 36, kTightItemH = 34;   // px par element
     void clear() { items.clear(); selected = 0; openTime = (float)GetTime(); selY = -1.f; hover.clear(); itemH = kDefaultItemH; }
     // Elements plus serres (longues listes, ex. choix du niveau)
-    void compact() { itemH = kCompactItemH; }
+    void compact(int h = kCompactItemH) { itemH = h; }
     void button(int id, const std::string& label, bool enabled = true);
+    void header(const std::string& label);   // titre de section, saute par la selection
+    // Zone d'un element au dernier draw (pour dessiner a cote : etoiles, cadenas...), vide avant le premier draw
+    Rectangle itemRect(int i) const { return i >= 0 && i < (int)rects.size() ? rects[i] : Rectangle{ 0, 0, 0, 0 }; }
+    // Opacite du fondu d'ouverture (0 a 1), pour ce qu'on dessine a cote du menu
+    float openFade() const;
     void slider(const std::string& label, float* value, float min, float max, float step,
                 const char* format = "%.0f %%", float scale = 100.f);
     void toggle(const std::string& label, bool* flag);
@@ -40,6 +46,8 @@ public:
     bool hovered() const { return selectionChanged; }
     // Dessine le menu centre horizontalement, premier element a la hauteur y.
     void draw(int y);
+    // Aide du bas : "Echap : retour" seulement si Echap fait quelque chose sur cet ecran
+    void showBackHint(bool on) { backHint = on; }
 
 private:
     int handleInput();              // entrees clavier / souris, appele par update()
@@ -54,6 +62,7 @@ private:
     bool selectionChanged = false;
     bool fresh = true;              // premier update apres clear() : pas de son de survol
     bool dragging = false;
+    bool backHint = true;
     // Animation : fondu a l'ouverture, cadre de selection qui glisse, bouton survole qui grossit
     float openTime = 0.f;
     float selY = -1.f;
