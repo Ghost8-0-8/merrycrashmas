@@ -924,6 +924,14 @@ int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
 int firstStoryLevel() { return 9; }
 const LevelInfo& levelInfo(int index) { return kLevels[index]; }
 
+float levelPar(int index)
+{
+    // Temps objectif (etoile du chrono) : 3 a 4 fois le temps du banc de test, a recaler en jouant
+    static const float kPar[] = { 25.f, 30.f, 35.f, 45.f, 60.f, 50.f, 55.f, 60.f, 70.f, 80.f, 90.f, 90.f, 105.f };
+    const int n = (int)(sizeof(kPar) / sizeof(kPar[0]));
+    return index >= 0 && index < n ? kPar[index] : kLevels[index].time * 0.5f;
+}
+
 void buildLevel(World& w, int index)
 {
     current = index;

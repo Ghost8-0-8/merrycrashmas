@@ -14,6 +14,8 @@ struct LevelInfo {
 
 int levelCount();
 const LevelInfo& levelInfo(int index);
+// Temps objectif (s) pour l'etoile du chrono (plus court que LevelInfo::time)
+float levelPar(int index);
 // Premier niveau du mode histoire : avant, le tutoriel (un bug de plus par niveau) ; ensuite, les 8 bugs combines
 int firstStoryLevel();
 
