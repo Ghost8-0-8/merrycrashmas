@@ -372,6 +372,12 @@ void Game::handleMenu(int id)
 
 void Game::update(float dt)
 {
+    // Musique : ost en partie (et dans le menu pause), musique de menu partout ailleurs
+    bool fromPause = (state == GameState::Settings || state == GameState::Controls) && returnState == GameState::Paused;
+    bool inGame = state == GameState::Playing || state == GameState::Boss || state == GameState::Paused
+               || state == GameState::LevelComplete || fromPause;
+    updateMusic(inGame ? MUSIC_GAME : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
+
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
     camera.fovy = settings().fov;
 
