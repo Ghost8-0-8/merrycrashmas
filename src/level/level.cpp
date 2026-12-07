@@ -428,33 +428,74 @@ void level8(World& w)
 }
 
 // ---------------------------------------------------------------------------
-// Foyer et decoration (piped.png), places dans chaque niveau d'apres sa taille et son depart
+// Foyer et decoration, places dans chaque niveau d'apres sa taille et son depart
 // ---------------------------------------------------------------------------
-// Le halo lumineux de cette planche est semi-transparent (alpha < 0,95), les objets non
+// Le halo lumineux de ces planches est semi-transparent, les objets non : on le coupe
 constexpr float kDecorAlphaCut = 0.95f;
-SpriteSheet decorSheet;   // atlas : une frame par element de DecorSprite
+constexpr float kGlowAlphaCut = 0.94f;
+SpriteSheet decorSheet;   // piped.png, atlas : une frame par element de DecorSprite
 SpriteSheet fireSheet;    // 6 frames de flammes
-enum DecorSprite { D_FIREPLACE, D_LOGS, D_GIFTS, D_CANDY, D_BELL, D_BOW, D_STOCKING, D_HOLLY, D_SNOW };
+SpriteSheet treeSheet;    // grand sapin (tree.png), detoure de son fond sombre
+SpriteSheet windowSheet;  // fenetre
+enum DecorSprite { D_FIREPLACE, D_LOGS, D_GIFTS, D_CANDY, D_STOCKING };
 const std::vector<Rectangle> kDecorRegions = {   // meme ordre que DecorSprite
     { 50, 40, 280, 390 },      // foyer de face
     { 985, 765, 150, 120 },    // panier de buches
     { 1295, 720, 210, 160 },   // pile de cadeaux
     { 790, 890, 75, 115 },     // sucre d'orge
-    { 905, 925, 65, 75 },      // cloche
-    { 1000, 912, 130, 90 },    // noeud
     { 1195, 902, 85, 105 },    // chaussette
-    { 1318, 922, 68, 66 },     // houx
-    { 1405, 908, 112, 70 },    // tas de neige
 };
 const Rectangle kFireArea = { 40, 440, 1040, 240 };   // rangee des flammes animees
 const SpriteAnim kFireAnim = { 0, 6, 10.f, true };
+// Grand sapin de face. Les petites frames animees de la planche ne sont pas utilisees : leurs
+// decorations bougent d'une frame a l'autre, le sapin tremblait. Le clignotement est simule.
+const std::vector<Rectangle> kTreeRegions = { { 52, 28, 380, 580 } };
+constexpr float kTreeHeight = 3.2f;
+constexpr float kTreeTwinkleSpeed = 2.5f;     // rad/s
+constexpr float kTreeTwinkle = 0.12f;         // amplitude de la pulsation de luminosite
+
+// --- Guirlandes : assets/decorations/decoration1-3.png, une zone approximative par guirlande ---
+const char* const kGarlandPaths[] = {
+    "assets/decorations/decoration1.png", "assets/decorations/decoration2.png", "assets/decorations/decoration3.png",
+};
+const std::vector<Rectangle> kGarlandRegions[] = {
+    {   // decoration1 : sapin + boules (droites, festons)
+        { 12, 56, 380, 108 }, { 412, 60, 352, 104 }, { 792, 64, 340, 100 }, { 1148, 56, 380, 112 },
+        { 8, 220, 384, 140 }, { 412, 224, 348, 148 }, { 788, 216, 352, 144 }, { 1148, 216, 380, 160 },
+        { 8, 548, 380, 124 }, { 408, 548, 356, 132 }, { 788, 544, 352, 132 }, { 1160, 560, 368, 124 },
+    },
+    {   // decoration2 : longues guirlandes enneigees
+        { 24, 12, 732, 140 }, { 796, 12, 716, 136 }, { 24, 160, 728, 152 }, { 792, 168, 720, 152 },
+        { 20, 308, 744, 120 }, { 20, 440, 740, 132 }, { 792, 436, 724, 164 }, { 24, 588, 736, 128 },
+        { 792, 596, 724, 152 }, { 20, 740, 740, 128 }, { 792, 748, 724, 140 }, { 40, 872, 708, 144 },
+    },
+    {   // decoration3 : festons lumineux
+        { 24, 68, 484, 128 }, { 536, 52, 464, 188 }, { 1024, 56, 488, 184 }, { 532, 264, 472, 128 },
+        { 20, 432, 484, 168 }, { 1040, 436, 464, 168 }, { 536, 624, 456, 160 }, { 1024, 636, 496, 156 },
+    },
+};
+constexpr int kGarlandSheets = 3;
+SpriteSheet garlandSheets[kGarlandSheets];
+constexpr float kGarlandWidth = 3.4f;       // m
+constexpr float kGarlandMaxHeight = 0.85f;  // m, les festons hauts sont reduits
+constexpr float kGarlandSpacing = 4.2f;     // m entre deux centres
+constexpr float kGarlandTop = 0.5f;         // m sous le plafond
+
+// --- Fenetres : sur les murs lateraux, nuit et neige derriere la vitre ---
+constexpr float kWindowHeight = 2.4f;
+constexpr float kWindowBottom = 1.3f;
+// Carreaux dans le sprite, en fraction de sa largeur / hauteur depuis le bas (mesure sur window.png)
+constexpr float kPaneX0 = 0.204f, kPaneX1 = 0.811f, kPaneY0 = 0.125f, kPaneY1 = 0.715f;
+const Color kNightSky = { 16, 26, 58, 255 };
+constexpr int kSnowPerWindow = 16;
 
 // Foyer contre le mur du fond (z-), en face du depart ; corps solide = Wall avec ce modele
 constexpr int kFireplaceModel = -1;
-constexpr float kFireplaceHeight = 2.6f;
-constexpr float kFireplaceWidth = 1.7f;              // largeur du sprite a cette hauteur
-constexpr float kFireplaceDepth = 0.8f;
+constexpr float kFireplaceHeight = 3.6f;
+constexpr float kFireplaceWidth = kFireplaceHeight * 240.f / 364.f;   // proportions du sprite
+constexpr float kFireplaceDepth = 1.f;
 Vector3 fireplaceFeet{};                             // bas-centre de la face avant
+bool hasHearth = false;                              // faux si le niveau n'a pas de place libre
 // Ouverture du foyer dans le sprite, en fraction de sa hauteur (mesure sur piped.png)
 constexpr float kFireBottom = 0.137f;
 constexpr float kFireHeight = 0.31f;
@@ -466,8 +507,17 @@ constexpr float kSmokeRise = 3.5f;
 
 // Orientation d'un decor : face camera, ou plaque contre un mur (direction ou il regarde)
 enum Facing { FACE_CAMERA, FACE_POS_Z, FACE_NEG_Z, FACE_POS_X, FACE_NEG_X };
-struct Decor { DecorSprite sprite; Vector3 feet; float height; Facing facing; };
+struct Decor {
+    const SpriteSheet* sheet;
+    int frame;           // colonne de la frame (ligne 0)
+    Vector3 feet;
+    float height;
+    Facing facing;
+    bool twinkle = false;   // luminosite qui pulse (guirlande du sapin)
+};
 std::vector<Decor> decors;
+struct Window { Vector3 feet; Facing facing; };
+std::vector<Window> windows;
 
 Vector3 rightOf(Facing f)
 {
@@ -480,46 +530,122 @@ Vector3 rightOf(Facing f)
     }
 }
 
+// Direction vers la piece d'un decor plaque au mur
+Vector3 normalOf(Facing f)
+{
+    Vector3 r = rightOf(f);
+    return { -r.z, 0.f, r.x };
+}
+
+// Largeur / hauteur (en pixels) d'une frame d'atlas, 1 si la planche n'est pas chargee
+float aspect(const SpriteSheet& s, int frame)
+{
+    Rectangle r = spriteFrame(s, frame, 0);
+    return r.height > 0 ? r.width / s.refHeights[frame] : 1.f;
+}
+
+// Frise de guirlandes le long d'un mur : centres espaces de kGarlandSpacing, en partant du milieu
+void addGarlands(float length, float y, Facing facing, Vector3 wallCenter, int& k)
+{
+    int n = (int)((length - 1.f) / kGarlandSpacing);
+    if (n < 1) n = 1;
+    Vector3 r = rightOf(facing);
+    for (int i = 0; i < n; ++i, ++k) {
+        const SpriteSheet& sh = garlandSheets[k % kGarlandSheets];
+        int count = (int)sh.frames.size();
+        if (count == 0) continue;
+        int frame = (k * 7 / kGarlandSheets) % count;   // ordre melange, different d'un mur a l'autre
+        float height = kGarlandWidth / aspect(sh, frame);
+        if (height > kGarlandMaxHeight) height = kGarlandMaxHeight;
+        float off = (i - (n - 1) / 2.f) * kGarlandSpacing;
+        Vector3 feet = { wallCenter.x + r.x * off, y - height, wallCenter.z + r.z * off };
+        decors.push_back({ &sh, frame, feet, height, facing });
+    }
+}
+
+// Coin du foyer (foyer, buches, cadeaux, sapin) : emprise au sol autour de son centre x
+constexpr float kHearthLeft = kFireplaceWidth / 2 + 0.9f;    // m a gauche du centre (buches)
+constexpr float kHearthRight = kFireplaceWidth / 2 + 3.f;    // m a droite (cadeaux, sapin)
+constexpr float kHearthDepth = 2.2f;                         // m depuis le mur (sapin compris)
+constexpr float kHearthSearchStep = 0.5f;
+
+// Point (x, z) sur un sol au niveau 0 ?
+bool onFloor(const World& w, float x, float z)
+{
+    for (const Entity& e : w.entities)
+        if (e.kind == Kind::Floor && std::fabs(e.pos.y + e.size.y / 2) < 0.05f
+            && std::fabs(x - e.pos.x) <= e.size.x / 2 && std::fabs(z - e.pos.z) <= e.size.z / 2)
+            return true;
+    return false;
+}
+
+// Le coin du foyer centre en x tient-il contre le mur du fond sans rien toucher, sur du sol ?
+bool hearthFits(const World& w, float x, float hx, float hz)
+{
+    float x0 = x - kHearthLeft, x1 = x + kHearthRight;
+    float z0 = -hz, z1 = -hz + kHearthDepth;
+    if (x0 < -hx || x1 > hx) return false;
+    for (const Entity& e : w.entities) {
+        // Boite de l'entite ; le sol (dessus a 0) et le plafond sont hors de la tranche 0,05..hauteur
+        float ex0 = e.pos.x - e.size.x / 2, ex1 = e.pos.x + e.size.x / 2;
+        float ey0 = e.pos.y - e.size.y / 2, ey1 = e.pos.y + e.size.y / 2;
+        float ez0 = e.pos.z - e.size.z / 2, ez1 = e.pos.z + e.size.z / 2;
+        if (ex1 > x0 && ex0 < x1 && ez1 > z0 + 0.01f && ez0 < z1 && ey1 > 0.05f && ey0 < kTreeHeight)
+            return false;
+    }
+    return onFloor(w, x0, z0 + 0.1f) && onFloor(w, x1, z0 + 0.1f)
+        && onFloor(w, x0, z1) && onFloor(w, x1, z1) && onFloor(w, x, z1);
+}
+
 // Foyer (solide) et decoration du niveau qui vient d'etre construit
 void addDecor(World& w)
 {
     const float hx = roomHX, hz = roomHZ, h = roomH;
+    constexpr float wall = 0.02f;   // decolle du mur : pas de scintillement
     decors.clear();
+    windows.clear();
 
-    // Foyer contre le mur du fond, a la verticale du depart
-    fireplaceFeet = { spawn.x, 0.f, -hz + kFireplaceDepth };
-    Entity hearth = box(Kind::Wall, { spawn.x, kFireplaceHeight / 2, -hz + kFireplaceDepth / 2 },
-                        { kFireplaceWidth, kFireplaceHeight, kFireplaceDepth });
-    hearth.model = kFireplaceModel;
-    w.entities.push_back(hearth);
-    const float fz = fireplaceFeet.z;
-    decors.push_back({ D_LOGS, { spawn.x - 1.4f, 0.f, fz - 0.3f }, 0.45f, FACE_POS_Z });
-    decors.push_back({ D_GIFTS, { spawn.x + 1.5f, 0.f, fz - 0.2f }, 0.75f, FACE_POS_Z });
+    // Foyer contre le mur du fond, au plus pres du depart sur une place libre (rien a toucher,
+    // du sol dessous) ; buches, cadeaux et sapin a cote. Pas de place : pas de foyer.
+    hasHearth = false;
+    for (float d = 0.f; d <= 2 * hx && !hasHearth; d += kHearthSearchStep)
+        for (float x : { spawn.x + d, spawn.x - d })
+            if (hearthFits(w, x, hx, hz)) { fireplaceFeet = { x, 0.f, -hz + kFireplaceDepth }; hasHearth = true; break; }
+    if (hasHearth) {
+        const float x = fireplaceFeet.x, fz = fireplaceFeet.z, side = kFireplaceWidth / 2;
+        Entity hearth = box(Kind::Wall, { x, kFireplaceHeight / 2, -hz + kFireplaceDepth / 2 },
+                            { kFireplaceWidth, kFireplaceHeight, kFireplaceDepth });
+        hearth.model = kFireplaceModel;
+        w.entities.push_back(hearth);
+        decors.push_back({ &decorSheet, D_LOGS, { x - side - 0.5f, 0.f, fz - 0.3f }, 0.55f, FACE_POS_Z });
+        decors.push_back({ &decorSheet, D_GIFTS, { x + side + 0.6f, 0.f, fz - 0.2f }, 0.9f, FACE_POS_Z });
+        decors.push_back({ &treeSheet, 0, { x + side + 2.2f, 0.f, -hz + 1.4f }, kTreeHeight, FACE_CAMERA, true });
+    }
 
     // Sucres d'orge de part et d'autre de la pile de cadeaux, chaussettes au mur derriere
     if (!pile.empty()) {
         float px = 0, py = 0, pz = 0;   // sucres d'orge poses a la hauteur de la pile (cave du niveau 5)
         for (const Vec3& s : pile) { px += s.x; py += s.y; pz += s.z; }
         px /= pile.size(); py /= pile.size(); pz /= pile.size();
-        decors.push_back({ D_CANDY, { px - 2.2f, py, pz + 0.6f }, 1.1f, FACE_CAMERA });
-        decors.push_back({ D_CANDY, { px + 2.2f, py, pz + 0.6f }, 1.1f, FACE_CAMERA });
+        decors.push_back({ &decorSheet, D_CANDY, { px - 2.2f, py, pz + 0.6f }, 1.1f, FACE_CAMERA });
+        decors.push_back({ &decorSheet, D_CANDY, { px + 2.2f, py, pz + 0.6f }, 1.1f, FACE_CAMERA });
         for (float dx : { -1.5f, 0.f, 1.5f })
-            decors.push_back({ D_STOCKING, { px + dx, 1.7f, hz - 0.02f }, 0.6f, FACE_NEG_Z });
+            decors.push_back({ &decorSheet, D_STOCKING, { px + dx, 1.7f, hz - wall }, 0.6f, FACE_NEG_Z });
     }
 
-    // Guirlande en haut des murs exterieurs : noeud, houx, cloche
-    const DecorSprite garland[] = { D_BOW, D_HOLLY, D_BELL, D_HOLLY };
-    const float heights[] = { 0.6f, 0.45f, 0.5f, 0.45f };
-    const float y = h - 1.6f, wall = 0.02f;
-    int k = 0;
-    for (float x = -hx + 2.f; x <= hx - 2.f; x += 2.f, ++k) {
-        decors.push_back({ garland[k % 4], { x, y, -hz + wall }, heights[k % 4], FACE_POS_Z });
-        decors.push_back({ garland[(k + 2) % 4], { x, y, hz - wall }, heights[(k + 2) % 4], FACE_NEG_Z });
+    // Deux fenetres sur chaque mur lateral
+    for (float z : { -hz / 2, hz / 2 }) {
+        windows.push_back({ { -hx + 3 * wall, kWindowBottom, z }, FACE_POS_X });
+        windows.push_back({ { hx - 3 * wall, kWindowBottom, z }, FACE_NEG_X });
     }
-    for (float z = -hz + 2.f; z <= hz - 2.f; z += 2.f, ++k) {
-        decors.push_back({ garland[k % 4], { -hx + wall, y, z }, heights[k % 4], FACE_POS_X });
-        decors.push_back({ garland[(k + 2) % 4], { hx - wall, y, z }, heights[(k + 2) % 4], FACE_NEG_X });
-    }
+
+    // Frise de guirlandes en haut des quatre murs, dans un ordre qui change a chaque niveau
+    int k = current * 5;
+    const float top = h - kGarlandTop;
+    addGarlands(2 * hx, top, FACE_POS_Z, { 0.f, 0.f, -hz + wall }, k);
+    addGarlands(2 * hz, top, FACE_NEG_X, { hx - wall, 0.f, 0.f }, k);
+    addGarlands(2 * hx, top, FACE_NEG_Z, { 0.f, 0.f, hz - wall }, k);
+    addGarlands(2 * hz, top, FACE_POS_X, { -hx + wall, 0.f, 0.f }, k);
 }
 
 const LevelInfo kLevels[] = {
@@ -621,6 +747,149 @@ Color colorOf(Kind k)
     return MAGENTA;
 }
 
+// --- Moquette : texture generee (bordeaux, grain de fibre, losanges dores), repetee sur les sols ---
+constexpr int kCarpetSize = 256;           // pixels, un motif complet
+constexpr float kCarpetTile = 1.5f;        // m couverts par un motif
+const Color kCarpetBase = { 118, 22, 34, 255 };
+const Color kCarpetThread = { 176, 128, 52, 255 };
+constexpr float kCarpetGrain = 22.f;       // amplitude du grain (niveaux de gris)
+constexpr float kCarpetLift = 0.003f;      // m au-dessus du sol : pas de scintillement
+Texture2D carpet{};
+
+// Bruit stable par pixel, periodique sur la taille de la texture (motif raccordable)
+float carpetNoise(int x, int y)
+{
+    unsigned h = (unsigned)(x % kCarpetSize) * 73856093u ^ (unsigned)(y % kCarpetSize) * 19349663u;
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return (h & 0xFFFF) / 65535.f;
+}
+
+Texture2D makeCarpet()
+{
+    Image img = GenImageColor(kCarpetSize, kCarpetSize, kCarpetBase);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < kCarpetSize; ++y)
+        for (int x = 0; x < kCarpetSize; ++x) {
+            // Fibres : bruit fin + un peu de bruit plus large (touffes)
+            float n = carpetNoise(x, y) - 0.5f;
+            float tuft = carpetNoise(x / 4 * 4, y / 4 * 4) - 0.5f;
+            float k = (n * 0.6f + tuft * 0.4f) * kCarpetGrain;
+            // Losange dore centre sur la case, et un point au centre
+            float u = (float)x / kCarpetSize - 0.5f, v = (float)y / kCarpetSize - 0.5f;
+            float diamond = std::fabs(std::fabs(u) + std::fabs(v) - 0.42f);
+            float dot = std::sqrt(u * u + v * v);
+            float thread = diamond < 0.012f ? 0.55f : (dot < 0.03f ? 0.45f : 0.f);
+            Color b = kCarpetBase, t = kCarpetThread;
+            auto mix = [&](unsigned char a, unsigned char c) {
+                float m = a + (c - a) * thread + k;
+                return (unsigned char)(m < 0 ? 0 : m > 255 ? 255 : m);
+            };
+            px[y * kCarpetSize + x] = { mix(b.r, t.r), mix(b.g, t.g), mix(b.b, t.b), 255 };
+        }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+// Un sol = dalle Floor fine dont le dessus est dans la piece (pas un plafond ni une baie serveur)
+bool isWalkableFloor(const Entity& e)
+{
+    float top = e.pos.y + e.size.y / 2;
+    return e.kind == Kind::Floor && e.size.y <= 1.f && top < roomH - 1.f;
+}
+
+// Moquette sur le dessus de la dalle, coordonnees de texture en metres monde (raccord entre dalles)
+void drawCarpet(const Entity& e)
+{
+    float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    float y = e.pos.y + e.size.y / 2 + kCarpetLift;
+    rlSetTexture(carpet.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255, 255, 255, 255);
+    rlNormal3f(0.f, 1.f, 0.f);
+    rlTexCoord2f(x0 / kCarpetTile, z0 / kCarpetTile); rlVertex3f(x0, y, z0);
+    rlTexCoord2f(x0 / kCarpetTile, z1 / kCarpetTile); rlVertex3f(x0, y, z1);
+    rlTexCoord2f(x1 / kCarpetTile, z1 / kCarpetTile); rlVertex3f(x1, y, z1);
+    rlTexCoord2f(x1 / kCarpetTile, z0 / kCarpetTile); rlVertex3f(x1, y, z0);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+// --- Bois : lambris de planches horizontales, texture generee, sur toutes les faces des murs ---
+constexpr int kWoodSize = 256;             // pixels, un motif complet
+constexpr float kWoodTile = 2.f;           // m couverts par un motif
+constexpr int kWoodPlanks = 8;             // planches par motif (25 cm chacune)
+const Color kWoodBase = { 150, 98, 58, 255 };
+constexpr float kWoodPlankShade = 18.f;    // variation de teinte d'une planche a l'autre
+constexpr float kWoodGrain = 16.f;         // amplitude du veinage
+Texture2D wood{};
+
+Texture2D makeWood()
+{
+    constexpr float kTau = 6.2831853f;
+    const int plankH = kWoodSize / kWoodPlanks;
+    Image img = GenImageColor(kWoodSize, kWoodSize, kWoodBase);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < kWoodSize; ++y) {
+        int plank = y / plankH, inPlank = y % plankH;
+        float shade = (carpetNoise(plank * 17, 3) - 0.5f) * 2.f * kWoodPlankShade;
+        int joint = (int)(carpetNoise(plank * 29, 7) * kWoodSize);   // raccord de planche, decale
+        float phase = carpetNoise(plank * 41, 11) * kTau;
+        for (int x = 0; x < kWoodSize; ++x) {
+            float u = (float)x / kWoodSize;
+            // Veinage : ondulations periodiques (raccord du motif) le long de la planche
+            float wave = std::sin(kTau * (3.f * u) + phase + inPlank * 0.35f);
+            float grain = std::sin(kTau * (2.f * u) + inPlank * 0.9f + 2.f * wave);
+            float k = shade + grain * kWoodGrain * 0.6f + (carpetNoise(x, y) - 0.5f) * 10.f;
+            if (inPlank == 0 || inPlank == plankH - 1) k -= 45.f;    // joint entre planches
+            else if (inPlank == 1) k += 12.f;                         // arete eclairee
+            if (x == joint || x == (joint + 1) % kWoodSize) k -= 40.f;
+            auto c = [&](unsigned char a) { float m = a + k; return (unsigned char)(m < 0 ? 0 : m > 255 ? 255 : m); };
+            px[y * kWoodSize + x] = { c(kWoodBase.r), c(kWoodBase.g), c(kWoodBase.b), 255 };
+        }
+    }
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+// Boite habillee de bois. Coordonnees de texture en metres monde : les planches restent
+// horizontales et alignees d'un mur a l'autre. Les faces sont un peu assombries selon leur
+// orientation pour garder du relief sans eclairage.
+void drawWoodBox(const Entity& e)
+{
+    float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    float y0 = e.pos.y - e.size.y / 2, y1 = e.pos.y + e.size.y / 2;
+    float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    const float t = kWoodTile;
+    auto v = [&](float u, float w, float x, float y, float z) { rlTexCoord2f(u / t, w / t); rlVertex3f(x, y, z); };
+    auto shade = [](unsigned char s) { rlColor4ub(s, s, s, 255); };
+
+    rlDisableBackfaceCulling();
+    rlSetTexture(wood.id);
+    rlBegin(RL_QUADS);
+    shade(235);   // faces x : planches le long de z
+    v(z0, -y0, x0, y0, z0); v(z1, -y0, x0, y0, z1); v(z1, -y1, x0, y1, z1); v(z0, -y1, x0, y1, z0);
+    v(z0, -y0, x1, y0, z0); v(z1, -y0, x1, y0, z1); v(z1, -y1, x1, y1, z1); v(z0, -y1, x1, y1, z0);
+    shade(255);   // faces z : planches le long de x
+    v(x0, -y0, x0, y0, z0); v(x1, -y0, x1, y0, z0); v(x1, -y1, x1, y1, z0); v(x0, -y1, x0, y1, z0);
+    v(x0, -y0, x0, y0, z1); v(x1, -y0, x1, y0, z1); v(x1, -y1, x1, y1, z1); v(x0, -y1, x0, y1, z1);
+    shade(210);   // dessus / dessous
+    v(x0, z0, x0, y1, z0); v(x1, z0, x1, y1, z0); v(x1, z1, x1, y1, z1); v(x0, z1, x0, y1, z1);
+    v(x0, z0, x0, y0, z0); v(x1, z0, x1, y0, z0); v(x1, z1, x1, y0, z1); v(x0, z1, x0, y0, z1);
+    rlEnd();
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();   // dessine avant de reactiver le culling
+    rlEnableBackfaceCulling();
+}
+
 // Pseudo-aleatoire stable (0..1) : les particules n'ont pas d'etat, tout depend du temps
 float hash01(int i)
 {
@@ -677,11 +946,53 @@ void drawFireplace(float t)
     drawSmoke({ f.x, f.y + kFireplaceHeight - 0.1f, f.z - kFireplaceDepth / 2 }, t);
 }
 
-void drawDecor(const Camera3D& camera)
+void drawDecor(const Camera3D& camera, float t)
 {
     for (const Decor& d : decors) {
-        if (d.facing == FACE_CAMERA) drawSpriteBillboard(camera, decorSheet, d.sprite, 0, d.feet, d.height);
-        else drawSpriteQuad(decorSheet, d.sprite, 0, d.feet, d.height, rightOf(d.facing));
+        Color tint = WHITE;
+        if (d.twinkle) {
+            float k = 1.f - kTreeTwinkle * (0.5f + 0.5f * std::sin(t * kTreeTwinkleSpeed));
+            tint = { (unsigned char)(255 * k), (unsigned char)(255 * k), (unsigned char)(255 * k), 255 };
+        }
+        if (d.facing == FACE_CAMERA) drawSpriteBillboard(camera, *d.sheet, d.frame, 0, d.feet, d.height, { 0.f, 1.f, 0.f }, tint);
+        else drawSpriteQuad(*d.sheet, d.frame, 0, d.feet, d.height, rightOf(d.facing), { 0.f, 1.f, 0.f }, tint);
+    }
+}
+
+// Rectangle plat (deux faces) de centre c, demi-axes r et u
+void drawPanel(Vector3 c, Vector3 r, Vector3 u, Color col)
+{
+    Vector3 a = { c.x - r.x - u.x, c.y - r.y - u.y, c.z - r.z - u.z };
+    Vector3 b = { c.x + r.x - u.x, c.y + r.y - u.y, c.z + r.z - u.z };
+    Vector3 d = { c.x + r.x + u.x, c.y + r.y + u.y, c.z + r.z + u.z };
+    Vector3 e = { c.x - r.x + u.x, c.y - r.y + u.y, c.z - r.z + u.z };
+    DrawTriangle3D(a, b, d, col); DrawTriangle3D(a, d, b, col);
+    DrawTriangle3D(a, d, e, col); DrawTriangle3D(a, e, d, col);
+}
+
+// Fenetres : ciel de nuit et neige qui tombe derriere les carreaux, puis le cadre
+void drawWindows(float t)
+{
+    float width = kWindowHeight * aspect(windowSheet, 0);
+    for (size_t wi = 0; wi < windows.size(); ++wi) {
+        const Window& win = windows[wi];
+        Vector3 r = rightOf(win.facing), n = normalOf(win.facing);
+        float x0 = (kPaneX0 - 0.5f) * width, x1 = (kPaneX1 - 0.5f) * width;
+        float y0 = kPaneY0 * kWindowHeight, y1 = kPaneY1 * kWindowHeight;
+        auto at = [&](float x, float y, float depth) {
+            return Vector3{ win.feet.x + r.x * x + n.x * depth, win.feet.y + y, win.feet.z + r.z * x + n.z * depth };
+        };
+        float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        drawPanel(at(cx, cy, -0.03f), { r.x * (x1 - x0) / 2, 0, r.z * (x1 - x0) / 2 }, { 0, (y1 - y0) / 2, 0 }, kNightSky);
+        for (int i = 0; i < kSnowPerWindow; ++i) {
+            int seed = (int)wi * 101 + i;
+            float p = std::fmod(t * (0.12f + 0.08f * hash01(seed * 3)) + hash01(seed), 1.f);
+            float x = x0 + (x1 - x0) * std::fmod(hash01(seed * 5 + 1) + 0.03f * std::sin(t * 1.5f + i), 1.f);
+            float y = y1 - (y1 - y0) * p;
+            float sz = 0.03f + 0.025f * hash01(seed * 7 + 2);
+            DrawCube(at(x, y, -0.02f), sz, sz, sz, { 235, 240, 255, 230 });
+        }
+        drawSpriteQuad(windowSheet, 0, 0, win.feet, kWindowHeight, r);
     }
 }
 
@@ -714,6 +1025,13 @@ void loadLevel()
     chimneySheet = loadSpriteAtlas("assets/piped/up-piped.png", kChimneyRegions);
     decorSheet = loadSpriteAtlas("assets/piped/piped.png", kDecorRegions, kDecorAlphaCut);
     fireSheet = loadSpriteSheet("assets/piped/piped.png", 6, 1, kDecorAlphaCut, kFireArea);
+    const BackdropKey treeKey;
+    treeSheet = loadSpriteAtlas("assets/decorations/tree.png", kTreeRegions, kGlowAlphaCut, &treeKey);
+    windowSheet = loadSpriteAtlas("assets/decorations/window.png", { { 0, 0, 1243, 1266 } });
+    for (int i = 0; i < kGarlandSheets; ++i)
+        garlandSheets[i] = loadSpriteAtlas(kGarlandPaths[i], kGarlandRegions[i], kGlowAlphaCut);
+    carpet = makeCarpet();
+    wood = makeWood();
 }
 
 void unloadLevel()
@@ -722,6 +1040,13 @@ void unloadLevel()
     unloadSpriteSheet(chimneySheet);
     unloadSpriteSheet(decorSheet);
     unloadSpriteSheet(fireSheet);
+    unloadSpriteSheet(treeSheet);
+    unloadSpriteSheet(windowSheet);
+    for (SpriteSheet& g : garlandSheets) unloadSpriteSheet(g);
+    UnloadTexture(carpet);
+    UnloadTexture(wood);
+    carpet = {};
+    wood = {};
 }
 
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
@@ -768,14 +1093,21 @@ void drawLevel(const World& w, const Camera3D& camera)
             DrawCubeWires(p, e.size.x, e.size.y, e.size.z, w.frozen ? SKYBLUE : YELLOW);
             continue;
         }
+        if (e.kind == Kind::Wall) {
+            drawWoodBox(e);
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
+            continue;
+        }
+        if (isWalkableFloor(e)) drawCarpet(e);
         DrawCube(p, e.size.x, e.size.y, e.size.z, c);
         DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorBrightness(c, -0.4f));
     }
 
     if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
     float t = (float)GetTime();
-    drawFireplace(t);
-    drawDecor(camera);
+    if (hasHearth) drawFireplace(t);
+    drawWindows(t);
+    drawDecor(camera, t);
 }
 
 namespace {
