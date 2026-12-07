@@ -1,0 +1,49 @@
+# Merry Crash Mass
+
+Jeu réalisé pour la Game Jam de Noël d'Epitech. Thème : "Merry Crash Mass" (crash).
+
+## Concept
+
+Tu joues un lutin stagiaire dans l'usine du Père Noël, la nuit du 24. Le serveur central qui gère les listes, les stocks et la physique du traîneau plante petit à petit. Toutes les 20 secondes, un nouveau bug apparaît dans le monde.
+
+Le principe : on ne répare pas les bugs, on les utilise.
+
+- Gravité inversée : on marche au plafond pour atteindre la cheminée.
+- Clipping : on traverse les murs, cadeau en main.
+- Rennes dupliqués : ils servent de plateformes ou d'obstacles.
+- Textures qui disparaissent : on joue à l'aveugle.
+
+La difficulté vient de la combinaison des glitchs.
+
+## Structure d'une partie
+
+- Un seul niveau : l'atelier du Père Noël.
+- Un compte à rebours avant le crash total.
+- Une jauge de stabilité qui monte à chaque cadeau livré.
+- Boss final : un écran bleu de Noël. Pour gagner, il faut provoquer volontairement le pire bug possible.
+
+## Équipe et répartition
+
+| Tâche | Contenu | Dossiers |
+|---|---|---|
+| 1 Moteur | Fenêtre, boucle, lutin, collisions, niveau, écrans titre, victoire, défaite | `CMakeLists.txt`, `src/main.cpp`, `src/core/`, `src/player/`, `src/level/` |
+| 2 Glitchs | Modules de bugs indépendants | `src/glitches/` |
+| 3 Assets, son, UI, boss | Sprites, sons, HUD, écran bleu final | `src/ui/`, `src/boss/`, `assets/` |
+
+Règle d'or : chacun ne modifie que ses dossiers.
+
+## Planning
+
+- Lundi avant 14h : tout compile, le lutin bouge, un glitch marche, un son joue.
+- Lundi soir : jeu jouable de bout en bout, même moche.
+- Mardi matin : polish, boss, équilibrage.
+- Mardi 14h : gel du code, builds Linux et Windows testés.
+- Mardi 16h : fin de la jam.
+
+## Contrôles
+
+À définir par la Tâche 1 (proposition : flèches ou WASD pour bouger, espace pour sauter, E pour ramasser ou livrer).
+
+## Lancer le jeu
+
+Voir `TECH.md`.
