@@ -1,4 +1,5 @@
 #include "core/game.hpp"
+#include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "level/level.hpp"
 #include "player/player.hpp"
@@ -79,14 +80,22 @@ void drawCentered(const char* text, int y, int size, Color c)
 {
     DrawText(text, (GetScreenWidth() - MeasureText(text, size)) / 2, y, size, c);
 }
+
+// Identifiants des boutons de menu
+enum MenuId {
+    ID_CONTINUE, ID_NEW_GAME, ID_LEVEL_SELECT, ID_SETTINGS, ID_CONTROLS, ID_QUIT,
+    ID_RESUME, ID_RESTART, ID_MAIN_MENU, ID_NEXT_LEVEL, ID_BACK,
+    ID_LEVEL_0 = 100,   // ID_LEVEL_0 + i : niveau i
+};
 }
 
 Game::Game()
 {
     glitches = makeGlitches();
-    camera.fovy = 60.f;
+    camera.fovy = settings().fov;
     camera.projection = CAMERA_PERSPECTIVE;
-    startLevel(0);
+    startLevel(0);   // decor du menu principal
+    openMenu(GameState::MainMenu);
 }
 
 Game::~Game() { stopAllGlitches(); }
@@ -101,9 +110,8 @@ void Game::startLevel(int index)
 {
     stopAllGlitches();
     level = index;
-    float stability = world.stability;
     world = World{};
-    world.stability = stability;
+    world.stability = (float)index / levelCount();
     buildLevel(world, index);
     bannerTitle = TextFormat("NIVEAU %d : %s", index, levelInfo(index).name);
     bannerText = levelInfo(index).intro;
@@ -111,6 +119,22 @@ void Game::startLevel(int index)
     camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
     camUp = 1.f;
     camera.position = { world.player.pos.x - kCamDistance, world.player.pos.y + 4.f, world.player.pos.z };
+    if (index > settings().maxLevelReached) {
+        settings().maxLevelReached = index;
+        saveSettings();
+    }
+}
+
+void Game::play(int index)
+{
+    startLevel(index);
+    resume();
+}
+
+void Game::resume()
+{
+    state = GameState::Playing;
+    DisableCursor();
 }
 
 void Game::stopAllGlitches()
@@ -152,9 +176,11 @@ void Game::updateCamera(float dt)
     camUp += (targetUp - camUp) * (1.f - std::exp(-6.f * dt));
     float up = camUp >= 0 ? 1.f : -1.f;
 
+    const Settings& st = settings();
     Vector2 md = GetMouseDelta();
-    camYaw -= md.x * kMouseSensitivity * up;
-    camPitch += md.y * kMouseSensitivity;
+    float sens = kMouseSensitivity * st.mouseSensitivity;
+    camYaw -= md.x * sens * up;
+    camPitch += md.y * sens * (st.invertY ? -1.f : 1.f);
     camPitch = std::clamp(camPitch, -0.2f, 1.2f);
 
     const Vec3& p = world.player.pos;
@@ -175,8 +201,22 @@ void Game::updateCamera(float dt)
     if (std::fabs(camUp) < 0.05f) camera.up = { 0.f, 0.05f, 0.f };   // evite un vecteur nul pendant le retournement
 }
 
+void Game::orbitCamera(float dt)
+{
+    // Vue d'ensemble du niveau qui tourne lentement, en restant dans la piece
+    static float angle = 0.f;
+    angle += dt * 0.12f;
+    float h = levelInfo(level).height;
+    camera.target = { 0.f, h * 0.2f, 0.f };
+    camera.position = { std::sin(angle) * 7.5f, h * 0.8f, std::cos(angle) * 5.f };
+    camera.up = { 0.f, 1.f, 0.f };
+}
+
 void Game::updatePlaying(float dt)
 {
+    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) { openMenu(GameState::Paused); return; }
+    if (IsKeyPressed(KEY_R)) { play(level); return; }
+
     // Bugs debloques : actives / coupes a volonte
     for (int k = 0; k < 9; ++k)
         if (IsKeyPressed(KEY_ONE + k)) toggleGlitch(k);
@@ -206,55 +246,142 @@ void Game::updatePlaying(float dt)
     if (total > 0 && done == total) {
         stopAllGlitches();
         playSfx(SFX_WIN);
-        state = GameState::LevelComplete;
-        EnableCursor();
+        if (level + 1 < levelCount() && level + 1 > settings().maxLevelReached) {
+            settings().maxLevelReached = level + 1;   // le niveau suivant est debloque
+            saveSettings();
+        }
+        openMenu(GameState::LevelComplete);
     } else if (world.timeLeft <= 0.f) {
         world.timeLeft = 0.f;
         stopAllGlitches();
         playSfx(SFX_CRASH);
-        state = GameState::Defeat;
-        EnableCursor();
+        openMenu(GameState::Defeat);
+    }
+}
+
+void Game::openMenu(GameState s)
+{
+    if (s == GameState::Settings || s == GameState::Controls || s == GameState::LevelSelect) {
+        bool fromSub = state == GameState::Settings || state == GameState::Controls || state == GameState::LevelSelect;
+        if (!fromSub) returnState = state;
+    }
+    state = s;
+    EnableCursor();
+    menu.clear();
+    Settings& st = settings();
+    switch (s) {
+    case GameState::MainMenu: {
+        int cont = std::min(st.maxLevelReached, levelCount() - 1);
+        menu.button(ID_CONTINUE, TextFormat("Continuer  (niveau %d)", cont), cont > 0);
+        menu.button(ID_NEW_GAME, "Nouvelle partie");
+        menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
+        menu.button(ID_SETTINGS, "Parametres");
+        menu.button(ID_CONTROLS, "Comment jouer");
+        menu.button(ID_QUIT, "Quitter");
+        break;
+    }
+    case GameState::LevelSelect:
+        for (int i = 0; i < levelCount(); ++i)
+            menu.button(ID_LEVEL_0 + i,
+                        i <= st.maxLevelReached ? TextFormat("%d - %s", i, levelInfo(i).name)
+                                                : TextFormat("%d - ???  (verrouille)", i),
+                        i <= st.maxLevelReached);
+        menu.button(ID_BACK, "Retour");
+        break;
+    case GameState::Settings:
+        menu.slider("Sensibilite souris", &st.mouseSensitivity, 0.2f, 3.f, 0.1f, "x%.1f", 1.f);
+        menu.toggle("Inverser l'axe vertical", &st.invertY);
+        menu.slider("Champ de vision", &st.fov, 45.f, 100.f, 5.f, "%.0f deg", 1.f);
+        menu.slider("Volume general", &st.masterVolume, 0.f, 1.f, 0.05f);
+        menu.slider("Volume musique", &st.musicVolume, 0.f, 1.f, 0.05f);
+        menu.slider("Volume effets", &st.sfxVolume, 0.f, 1.f, 0.05f);
+        menu.toggle("Plein ecran (F11)", &st.fullscreen);
+        menu.toggle("Afficher les FPS", &st.showFps);
+        menu.button(ID_BACK, "Retour");
+        break;
+    case GameState::Controls:
+        menu.button(ID_BACK, "Retour");
+        break;
+    case GameState::Paused:
+        menu.button(ID_RESUME, "Reprendre");
+        menu.button(ID_RESTART, "Recommencer le niveau  (R)");
+        menu.button(ID_SETTINGS, "Parametres");
+        menu.button(ID_CONTROLS, "Comment jouer");
+        menu.button(ID_MAIN_MENU, "Menu principal");
+        menu.button(ID_QUIT, "Quitter le jeu");
+        break;
+    case GameState::LevelComplete:
+        menu.button(ID_NEXT_LEVEL, level + 1 < levelCount() ? "Niveau suivant" : "Affronter l'ecran bleu");
+        menu.button(ID_MAIN_MENU, "Menu principal");
+        break;
+    case GameState::Defeat:
+        menu.button(ID_RESTART, "Reessayer le niveau");
+        menu.button(ID_MAIN_MENU, "Menu principal");
+        break;
+    case GameState::Victory:
+        menu.button(ID_MAIN_MENU, "Menu principal");
+        menu.button(ID_QUIT, "Quitter");
+        break;
+    case GameState::Playing:
+    case GameState::Boss:
+        DisableCursor();
+        break;
+    }
+}
+
+void Game::handleMenu(int id)
+{
+    if (id == Menu::kBack) {
+        switch (state) {
+        case GameState::Paused: resume(); return;
+        case GameState::LevelSelect:
+        case GameState::Settings:
+        case GameState::Controls: id = ID_BACK; break;
+        default: return;
+        }
+    }
+    if (id >= ID_LEVEL_0) { play(id - ID_LEVEL_0); return; }
+    switch (id) {
+    case ID_CONTINUE: play(std::min(settings().maxLevelReached, levelCount() - 1)); break;
+    case ID_NEW_GAME: play(0); break;
+    case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
+    case ID_SETTINGS: openMenu(GameState::Settings); break;
+    case ID_CONTROLS: openMenu(GameState::Controls); break;
+    case ID_QUIT: quitRequested = true; break;
+    case ID_RESUME: resume(); break;
+    case ID_RESTART: play(level); break;
+    case ID_MAIN_MENU:
+        startLevel(0);
+        openMenu(GameState::MainMenu);
+        break;
+    case ID_NEXT_LEVEL:
+        if (level + 1 < levelCount()) play(level + 1);
+        else {
+            world.stability = 1.f;
+            bossStart(world);
+            state = GameState::Boss;
+            DisableCursor();
+        }
+        break;
+    case ID_BACK:
+        if (state == GameState::Settings) saveSettings();
+        openMenu(returnState);
+        break;
     }
 }
 
 void Game::update(float dt)
 {
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
+    camera.fovy = settings().fov;
+
+    if (IsKeyPressed(KEY_F11)) {
+        settings().fullscreen = !settings().fullscreen;
+        applySettings();
+        saveSettings();
+    }
 
     switch (state) {
-    case GameState::Title:
-    case GameState::Victory:
-        if (IsKeyPressed(KEY_ENTER)) {
-            world.stability = 0.f;
-            startLevel(0);
-            state = GameState::Playing;
-            DisableCursor();
-        }
-        return;
-
-    case GameState::Defeat:   // on recommence le meme niveau
-        if (IsKeyPressed(KEY_ENTER)) {
-            world.stability = (float)level / levelCount();
-            startLevel(level);
-            state = GameState::Playing;
-            DisableCursor();
-        }
-        return;
-
-    case GameState::LevelComplete:
-        if (IsKeyPressed(KEY_ENTER)) {
-            if (level + 1 < levelCount()) {
-                startLevel(level + 1);
-                state = GameState::Playing;
-                DisableCursor();
-            } else {
-                world.stability = 1.f;
-                bossStart(world);
-                state = GameState::Boss;
-            }
-        }
-        return;
-
     case GameState::Playing:
         updatePlaying(dt);
         return;
@@ -265,62 +392,117 @@ void Game::update(float dt)
         bossUpdate(world, dt);
         if (bossDone()) {
             playSfx(SFX_WIN);
-            state = GameState::Victory;
-            EnableCursor();
+            openMenu(GameState::Victory);
         }
         return;
+
+    default: {
+        // Tous les menus
+        bool background = state == GameState::MainMenu || returnState == GameState::MainMenu;
+        if (state != GameState::Paused && background) orbitCamera(dt);
+        int id = menu.update();
+        if (menu.changed()) applySettings();
+        if (id != Menu::kNone) handleMenu(id);
+        return;
+    }
     }
 }
 
-void Game::drawScreen(const char* title, const char* subtitle, Color bg)
+void Game::drawOverlay(Color bg)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
-    DrawRectangle(0, 0, w, h, bg);
-    int tw = MeasureText(title, 64);
-    DrawText(title, (w - tw) / 2, h / 2 - 80, 64, RAYWHITE);
-    int sw = MeasureText(subtitle, 24);
-    DrawText(subtitle, (w - sw) / 2, h / 2 + 10, 24, LIGHTGRAY);
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), bg);
 }
 
-void Game::drawTitle()
+void Game::drawControlsText(int y)
 {
-    int h = GetScreenHeight();
-    DrawRectangle(0, 0, GetScreenWidth(), h, { 10, 20, 40, 230 });
-    int y = h / 2 - 220;
-    drawCentered("MERRY CRASH MASS", y, 64, RAYWHITE);
-    drawCentered("Nuit du 24. Le serveur du Pere Noel plante de plus en plus.", y + 100, 24, LIGHTGRAY);
-    drawCentered("Dans chaque piece, livre un cadeau dans chaque cheminee avant le crash.", y + 134, 22, GOLD);
-    drawCentered("Ramasse un cadeau (fleche jaune), pose-le dans une cheminee (fleche rouge).", y + 164, 20, GOLD);
-    drawCentered("A chaque niveau termine, le serveur plante un peu plus : tu gagnes un bug a utiliser.", y + 210, 20, LIGHTGRAY);
-    drawCentered("Les bugs se cumulent et les pieces deviennent plus vicieuses.", y + 236, 20, LIGHTGRAY);
-    drawCentered("ZQSD / fleches : bouger    Souris : camera    Espace : sauter    E : ramasser / livrer    1-4 : bugs",
-                 y + 290, 18, SKYBLUE);
-    drawCentered("Entree pour commencer", y + 350, 28, RAYWHITE);
+    drawCentered("Nuit du 24. Le serveur du Pere Noel plante de plus en plus.", y, 22, LIGHTGRAY);
+    drawCentered("Dans chaque piece, livre un cadeau dans chaque cheminee avant le crash.", y + 32, 22, GOLD);
+    drawCentered("Ramasse un cadeau (fleche jaune), pose-le dans une cheminee (fleche rouge).", y + 62, 20, GOLD);
+    drawCentered("A chaque niveau termine, le serveur plante un peu plus : tu gagnes un bug a utiliser.", y + 100, 20, LIGHTGRAY);
+    drawCentered("Les bugs se cumulent et les pieces deviennent plus vicieuses. Tomber dans le vide ramene au depart.", y + 126, 20, LIGHTGRAY);
+    const char* lines[] = {
+        "ZQSD / fleches : se deplacer",   "Souris : camera",
+        "Espace : sauter",                "E : ramasser / livrer",
+        "1 - 4 : activer / couper un bug","R : recommencer le niveau",
+        "Echap / P : pause",              "F11 : plein ecran",
+    };
+    int x0 = GetScreenWidth() / 2 - 300;
+    for (int i = 0; i < 8; ++i)
+        DrawText(lines[i], x0 + (i % 2) * 330, y + 176 + (i / 2) * 30, 20, SKYBLUE);
 }
 
-void Game::drawLevelComplete()
+void Game::drawLevelCompleteText(int y)
 {
-    int h = GetScreenHeight();
     bool last = level + 1 >= levelCount();
-    DrawRectangle(0, 0, GetScreenWidth(), h, { 0, 0, 110, 235 });   // ecran bleu
-    int y = h / 2 - 170;
     drawCentered(TextFormat("NIVEAU %d TERMINE", level), y, 56, RAYWHITE);
     if (last) {
-        drawCentered("Le serveur central ne repond plus...", y + 100, 26, LIGHTGRAY);
-        drawCentered("Un ecran bleu geant bloque la tournee du Pere Noel.", y + 136, 26, LIGHTGRAY);
-        drawCentered("Entree pour l'affronter", y + 230, 28, RAYWHITE);
+        drawCentered("Le serveur central ne repond plus...", y + 90, 26, LIGHTGRAY);
+        drawCentered("Un ecran bleu geant bloque la tournee du Pere Noel.", y + 126, 26, LIGHTGRAY);
         return;
     }
     int unlocked = levelInfo(level + 1).bugs - 1;   // bug debloque pour le niveau suivant
-    drawCentered("*** STOP 0x0000002A : SANTA_SERVER_EXCEPTION ***", y + 90, 22, LIGHTGRAY);
+    drawCentered("*** STOP 0x0000002A : SANTA_SERVER_EXCEPTION ***", y + 80, 22, LIGHTGRAY);
     if (unlocked >= 0 && unlocked < (int)glitches.size()) {
         const Glitch* g = glitches[unlocked].get();
-        drawCentered("NOUVEAU BUG DEBLOQUE", y + 140, 28, GOLD);
-        drawCentered(TextFormat("[%d] %s", unlocked + 1, g->name()), y + 180, 36, RAYWHITE);
-        drawCentered(g->description(), y + 226, 24, SKYBLUE);
-        drawCentered(TextFormat("Appuie sur %d pour l'activer ou le couper, quand tu veux.", unlocked + 1), y + 262, 20, LIGHTGRAY);
+        drawCentered("NOUVEAU BUG DEBLOQUE", y + 124, 28, GOLD);
+        drawCentered(TextFormat("[%d] %s", unlocked + 1, g->name()), y + 162, 36, RAYWHITE);
+        drawCentered(g->description(), y + 206, 24, SKYBLUE);
+        drawCentered(TextFormat("Appuie sur %d pour l'activer ou le couper, quand tu veux.", unlocked + 1), y + 240, 20, LIGHTGRAY);
     }
-    drawCentered(TextFormat("Entree : niveau %d - %s", level + 1, levelInfo(level + 1).name), y + 320, 24, RAYWHITE);
+}
+
+void Game::drawMenuScreen()
+{
+    int h = GetScreenHeight();
+    switch (state) {
+    case GameState::MainMenu:
+        drawOverlay({ 10, 20, 40, 170 });
+        drawCentered("MERRY CRASH MASS", h / 2 - 260, 72, RAYWHITE);
+        drawCentered("Le serveur du Pere Noel plante. Sers-toi de ses bugs.", h / 2 - 170, 22, GOLD);
+        menu.draw(h / 2 - 110);
+        break;
+    case GameState::LevelSelect:
+        drawOverlay({ 10, 20, 40, 200 });
+        drawCentered("CHOISIR UN NIVEAU", h / 2 - 250, 48, RAYWHITE);
+        menu.draw(h / 2 - 170);
+        break;
+    case GameState::Settings:
+        drawOverlay({ 10, 20, 40, 200 });
+        drawCentered("PARAMETRES", h / 2 - 280, 48, RAYWHITE);
+        menu.draw(h / 2 - 210);
+        break;
+    case GameState::Controls:
+        drawOverlay({ 10, 20, 40, 220 });
+        drawCentered("COMMENT JOUER", h / 2 - 280, 48, RAYWHITE);
+        drawControlsText(h / 2 - 200);
+        menu.draw(h / 2 + 130);
+        break;
+    case GameState::Paused:
+        drawOverlay({ 0, 0, 0, 160 });
+        drawCentered("PAUSE", h / 2 - 260, 56, RAYWHITE);
+        drawCentered(TextFormat("Niveau %d : %s", level, levelInfo(level).name), h / 2 - 190, 22, GOLD);
+        menu.draw(h / 2 - 140);
+        break;
+    case GameState::LevelComplete:
+        drawOverlay({ 0, 0, 110, 235 });   // ecran bleu
+        drawLevelCompleteText(h / 2 - 250);
+        menu.draw(h / 2 + 60);
+        break;
+    case GameState::Defeat:
+        drawOverlay({ 120, 20, 20, 220 });
+        drawCentered("CRASH TOTAL", h / 2 - 160, 64, RAYWHITE);
+        drawCentered("Le chrono est ecoule.", h / 2 - 80, 24, LIGHTGRAY);
+        menu.draw(h / 2 - 20);
+        break;
+    case GameState::Victory:
+        drawOverlay({ 20, 90, 40, 220 });
+        drawCentered("NOEL EST SAUVE", h / 2 - 160, 64, RAYWHITE);
+        drawCentered("Le serveur redemarre. Joyeux Noel !", h / 2 - 80, 24, LIGHTGRAY);
+        menu.draw(h / 2 - 20);
+        break;
+    default:
+        break;
+    }
 }
 
 void Game::drawGlitchPanel()
@@ -365,7 +547,7 @@ void Game::drawBanner()
     DrawText(text, (w - MeasureText(text, 20)) / 2, y + 40, 20, { 255, 220, 120, alpha });
 }
 
-void Game::drawPlayingHud()
+void Game::drawPlayingHud(bool banner)
 {
     drawHUD(world);
     int h = GetScreenHeight();
@@ -374,12 +556,12 @@ void Game::drawPlayingHud()
         : "Ramasse un cadeau (fleche jaune)";
     DrawRectangle(0, h - 70, GetScreenWidth(), 70, { 0, 0, 0, 140 });
     drawCentered(goal, h - 60, 24, world.carryingGift ? RED : GOLD);
-    drawCentered(TextFormat("Niveau %d / %d  -  Cheminees : %d / %d", level, levelCount() - 1,
+    drawCentered(TextFormat("Niveau %d / %d  -  Cheminees : %d / %d  -  Echap : pause", level, levelCount() - 1,
                             chimneysDelivered(world), chimneyCount(world)), h - 30, 20, RAYWHITE);
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);
     drawGlitchPanel();
-    drawBanner();
+    if (banner) drawBanner();
 }
 
 void Game::draw()
@@ -389,25 +571,23 @@ void Game::draw()
 
     BeginMode3D(camera);
     drawLevel(world);
-    drawPlayer(world);
+    if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world);
     if (state == GameState::Playing) drawMarkers(world);
     for (Glitch* g : active) g->draw(world);
     EndMode3D();
 
     switch (state) {
-    case GameState::Title: drawTitle(); break;
     case GameState::Playing: drawPlayingHud(); break;
-    case GameState::LevelComplete: drawLevelComplete(); break;
     case GameState::Boss:
         bossDraw(world);
         drawHUD(world);
         break;
-    case GameState::Victory:
-        drawScreen("NOEL EST SAUVE", "Entree pour rejouer", { 20, 90, 40, 220 });
+    case GameState::Paused:
+        drawPlayingHud(false);
+        drawMenuScreen();
         break;
-    case GameState::Defeat:
-        drawScreen("CRASH TOTAL", "Temps ecoule. Entree pour reessayer le niveau", { 120, 20, 20, 220 });
-        break;
+    default: drawMenuScreen(); break;
     }
+    if (settings().showFps) DrawFPS(10, GetScreenHeight() - 100);
     EndDrawing();
 }

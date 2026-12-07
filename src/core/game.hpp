@@ -1,9 +1,13 @@
 #pragma once
 #include "core/contract.hpp"
+#include "core/menu.hpp"
 #include "raylib.h"
 #include <string>
 
-enum class GameState { Title, Playing, LevelComplete, Boss, Victory, Defeat };
+enum class GameState {
+    MainMenu, LevelSelect, Settings, Controls,   // menus (scene du niveau en fond)
+    Playing, Paused, LevelComplete, Boss, Victory, Defeat,
+};
 
 class Game {
 public:
@@ -11,26 +15,39 @@ public:
     ~Game();
     void update(float dt);
     void draw();
+    bool shouldQuit() const { return quitRequested; }
 
 private:
+    // Progression
     void startLevel(int index);
+    void play(int index);          // demarre un niveau et passe en jeu
+    void resume();
     void stopAllGlitches();
     void toggleGlitch(size_t glitchIndex);
     bool isActive(const Glitch* g) const;
     int bugsAvailable() const;
     void updatePlaying(float dt);
     void updateCamera(float dt);
-    void drawScreen(const char* title, const char* subtitle, Color bg);
-    void drawTitle();
-    void drawLevelComplete();
+    void orbitCamera(float dt);    // camera qui tourne lentement derriere les menus
+
+    // Menus
+    void openMenu(GameState s);
+    void handleMenu(int id);
+    void drawMenuScreen();
+    void drawOverlay(Color bg);
+    void drawLevelCompleteText(int y);
+    void drawControlsText(int y);
     void drawGlitchPanel();
     void drawBanner();
-    void drawPlayingHud();
+    void drawPlayingHud(bool banner = true);
 
     World world;
-    GameState state = GameState::Title;
+    GameState state = GameState::MainMenu;
+    GameState returnState = GameState::MainMenu;   // ou revenir depuis Parametres / Commandes / Niveaux
+    Menu menu;
     int level = 0;
     bool debugAllBugs = false;   // F6 : tous les bugs disponibles
+    bool quitRequested = false;
 
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;

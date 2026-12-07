@@ -30,6 +30,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
 - Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 4) ; un panneau à droite montre lesquels sont actifs.
 - Tomber dans un trou ramène au départ du niveau. Chrono écoulé : on recommence le niveau.
 - La jauge de stabilité suit la progression sur l'ensemble des niveaux.
+- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide), menu pause, paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS).
 - Boss final : un écran bleu de Noël. Pour gagner, il faut provoquer volontairement le pire bug possible.
 
 ## Équipe et répartition
@@ -59,8 +60,10 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Sauter | Espace |
 | Ramasser / livrer un cadeau | E |
 | Activer / couper un bug débloqué | 1, 2, 3, 4 |
-| Commencer / rejouer | Entrée |
-| Quitter | Échap |
+| Recommencer le niveau | R |
+| Pause | Échap ou P |
+| Plein écran | F11 |
+| Menus | flèches / ZQSD ou souris, Entrée pour valider, Échap pour revenir |
 
 ## Lancer le jeu
 
