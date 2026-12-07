@@ -667,6 +667,64 @@ void story4(World& w)
 }
 
 // ---------------------------------------------------------------------------
+// Finale : Ecran bleu. Salle du serveur central, ecran bleu geant sur le mur est (face au depart).
+// Trois cheminees a deux bugs ; une fois livrees, la phase 2 commence (game.cpp) : faire planter
+// le serveur, la surchauffe devient la victoire.
+// ---------------------------------------------------------------------------
+constexpr int kScreenModel = -2;   // Entity::model : ecran bleu (image tournee vers -x), voir drawScreen
+constexpr int kGlassModel = -3;    // Entity::model : vitre (mur transparent, dessine en dernier)
+
+void finale(World& w)
+{
+    auto& E = w.entities;
+    const float hx = 14.f, hz = 9.f, h = 10.f;
+    begin(w, { -11.f, 0.6f, 0.f }, { { -11.f, 0, 3.f }, { -12.f, 0, 3.5f }, { -10.f, 0, 3.5f } });
+    setRoom(hx, hz, h);
+    floorRect(E, -hx, hx, -hz, hz);
+    ceilingRect(E, h, -hx, hx, -hz, hz);
+    // Murs exterieurs indestructibles, conduits de 50 cm face a face au ras du sol (x -6,75..-6,25) au nord et au sud
+    add(E, Kind::Floor, -hx - kThick, -hx, 0.f, h, -hz, hz);
+    add(E, Kind::Floor, hx, hx + kThick, 0.f, h, -hz, hz);
+    for (float z0 : { -hz - kThick, hz }) {
+        add(E, Kind::Floor, -hx, -6.75f, 0.f, h, z0, z0 + kThick);
+        add(E, Kind::Floor, -6.25f, hx, 0.f, h, z0, z0 + kThick);
+        add(E, Kind::Floor, -6.75f, -6.25f, 0.5f, h, z0, z0 + kThick);
+    }
+    add(E, Kind::Floor, hx - 0.3f, hx, 0.8f, 8.8f, -6.5f, 6.5f);   // l'ecran bleu
+    E.back().model = kScreenModel;
+
+    // C1 : coeur du serveur, estrade de 2,5 m dans une cage de verre qui monte jusqu'au plafond
+    // -> gravite inversee pour passer par le plafond, clipping pour entrer dans la cage, puis retomber
+    add(E, Kind::Floor, -2.f, 2.f, 0.f, 2.5f, -2.f, 2.f);
+    add(E, Kind::Wall, -2.f, -1.7f, 2.5f, h, -2.f, 2.f);
+    add(E, Kind::Wall, 1.7f, 2.f, 2.5f, h, -2.f, 2.f);
+    add(E, Kind::Wall, -1.7f, 1.7f, 2.5f, h, -2.f, -1.7f);
+    add(E, Kind::Wall, -1.7f, 1.7f, 2.5f, h, 1.7f, 2.f);
+    for (size_t i = E.size() - 4; i < E.size(); ++i) E[i].model = kGlassModel;
+    chimney(E, { 0.8f, 3.5f, 0.f }, { 1.f, 2.f, 1.f },
+            "Le coeur est enferme jusqu'au plafond : marche au plafond, traverse la cage, retombe sur l'estrade.");
+
+    // C2 : debordement de pile, compartiment ferme contre le mur sud, jusqu'au plafond
+    // -> miniature pour le conduit du mur nord, le monde boucle et pose le lutin dedans (sortie : conduit sud)
+    add(E, Kind::Floor, -8.f, -7.5f, 0.f, h, -hz, -6.f);
+    add(E, Kind::Floor, -4.5f, -4.f, 0.f, h, -hz, -6.f);
+    add(E, Kind::Floor, -7.5f, -4.5f, 0.f, h, -6.5f, -6.f);
+    chimney(E, { -5.5f, 1.f, -7.9f }, { 1.f, 2.f, 1.f },
+            "La pile deborde : rapetisse, sors par le conduit du mur nord, le monde boucle et te pose dedans.");
+
+    // C3 : pare-feu, corniche de 4,2 m le long du mur nord, fermee jusqu'au plafond sauf une
+    // ouverture de 1,4 m en haut de l'escalier de rennes, et une presse trop rapide devant la cheminee
+    // -> rennes pour monter, figer la presse pour passer
+    add(E, Kind::Floor, 6.f, hx, 0.f, 4.2f, 7.f, hz);
+    add(E, Kind::Floor, 6.f, hx, 4.2f, h, 7.f, 7.25f);
+    add(E, Kind::Floor, 6.f, 6.25f, 5.6f, h, 7.25f, hz);
+    reindeer(E, -1.2f, 8.f, 1, 0);
+    mover(E, Kind::Hazard, 8.5f, 10.5f, 4.2f, h, 7.25f, hz, { 0, 1.6f, 0 }, 0.8f);
+    chimney(E, { 12.5f, 5.2f, 8.1f }, { 1.f, 2.f, 1.f },
+            "Monte par l'escalier de rennes jusqu'a la corniche, puis fige le pare-feu quand il est en haut.");
+}
+
+// ---------------------------------------------------------------------------
 // Foyer et decoration, places dans chaque niveau d'apres sa taille et son depart
 // ---------------------------------------------------------------------------
 // Le halo lumineux de ces planches est semi-transparent, les objets non : on le coupe
@@ -915,9 +973,11 @@ const LevelInfo kLevels[] = {
       "Fige, retrecis, retourne-toi. Trois bugs a la fois chauffent tres vite.", 220.f, 8, 9.f },
     { "Mise en production",
       "Dernier test avant la tournee : trois bugs par cheminee, les huit y passent.", 260.f, 8, 10.f },
+    { "Ecran bleu", "Livre les trois cheminees du serveur central... puis fais-le planter.", 240.f, 8, 10.f, true },
 };
 void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, level5, level6, level7, level8,
-                                       story1, story2, story3, story4 };
+                                       story1, story2, story3, story4,
+                                       finale };
 }
 
 int levelCount() { return (int)(sizeof(kLevels) / sizeof(kLevels[0])); }
@@ -927,7 +987,7 @@ const LevelInfo& levelInfo(int index) { return kLevels[index]; }
 float levelPar(int index)
 {
     // Temps objectif (etoile du chrono) : 3 a 4 fois le temps du banc de test, a recaler en jouant
-    static const float kPar[] = { 25.f, 30.f, 35.f, 45.f, 60.f, 50.f, 55.f, 60.f, 70.f, 80.f, 90.f, 90.f, 105.f };
+    static const float kPar[] = { 25.f, 30.f, 35.f, 45.f, 60.f, 50.f, 55.f, 60.f, 70.f, 80.f, 90.f, 90.f, 105.f, 90.f };
     const int n = (int)(sizeof(kPar) / sizeof(kPar[0]));
     return index >= 0 && index < n ? kPar[index] : kLevels[index].time * 0.5f;
 }
@@ -1515,6 +1575,67 @@ void drawWindows(float t)
     }
 }
 
+// --- Finale : ecran bleu geant (texture generee au chargement) et vitres de la cage du coeur ---
+constexpr int kScreenTexW = 1024, kScreenTexH = 640;
+const Color kScreenBlue = { 0, 90, 200, 255 };
+const Color kScreenFrame = { 18, 22, 40, 255 };
+const Color kGlassTint = { 120, 210, 255, 45 };
+const Color kGlassEdge = { 160, 230, 255, 220 };
+Texture2D screenTex{};
+
+// Facon Windows 10 : ":(", message, pourcentage, faux QR code, code d'arret (police par defaut, sans accent)
+Texture2D makeScreen()
+{
+    Image img = GenImageColor(kScreenTexW, kScreenTexH, kScreenBlue);
+    const Color pale = { 200, 222, 255, 255 };
+    ImageDrawText(&img, ":(", 80, 40, 200, RAYWHITE);
+    ImageDrawText(&img, "Le serveur du Pere Noel a rencontre un probleme", 80, 290, 30, RAYWHITE);
+    ImageDrawText(&img, "et doit redemarrer. Il ne s'en remettra pas.", 80, 330, 30, RAYWHITE);
+    ImageDrawText(&img, "Collecte des cadeaux : 99 %", 80, 390, 30, RAYWHITE);
+    for (int i = 0; i < 13; ++i)   // faux QR code
+        for (int j = 0; j < 13; ++j)
+            if (hash01(i * 31 + j * 7 + 3) > 0.45f || (i < 3 && j < 3) || (i > 9 && j < 3) || (i < 3 && j > 9))
+                ImageDrawRectangle(&img, 80 + i * 10, 460 + j * 10, 10, 10, RAYWHITE);
+    ImageDrawText(&img, "Pour en savoir plus, demande au lutin de garde.", 240, 470, 22, pale);
+    ImageDrawText(&img, "Code d'arret : SANTA_SERVER_EXCEPTION", 240, 520, 22, pale);
+    ImageDrawText(&img, "Ce qui a echoue : naughty_list.sys", 240, 552, 22, pale);
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
+// Cadre sombre, image sur la face tournee vers -x (mur est), qui gresille un peu
+void drawScreen(const Entity& e, float t)
+{
+    DrawCube({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kScreenFrame);
+    const float m = 0.15f, x = e.pos.x - e.size.x / 2 - 0.01f;
+    const float y0 = e.pos.y - e.size.y / 2 + m, y1 = e.pos.y + e.size.y / 2 - m;
+    const float z0 = e.pos.z - e.size.z / 2 + m, z1 = e.pos.z + e.size.z / 2 - m;
+    // Vu depuis la piece (on regarde vers +x), la droite de l'image est vers +z
+    const Vector3 q[4] = { { x, y0, z0 }, { x, y0, z1 }, { x, y1, z1 }, { x, y1, z0 } };
+    const Vector2 uv[4] = { { 0.f, 1.f }, { 1.f, 1.f }, { 1.f, 0.f }, { 0.f, 0.f } };
+    unsigned char k = (unsigned char)(232 + 23 * hash01((int)(t * 12.f)));
+    rlDisableBackfaceCulling();
+    texQuad(screenTex.id, q, uv, { k, k, k, 255 });
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+}
+
+// Vitres transparentes, sans ecrire la profondeur (ce qui est derriere reste visible)
+void drawGlass(const std::vector<const Entity*>& glass)
+{
+    if (glass.empty()) return;
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for (const Entity* g : glass) DrawCube({ g->pos.x, g->pos.y, g->pos.z }, g->size.x, g->size.y, g->size.z, kGlassTint);
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+    for (const Entity* g : glass) DrawCubeWires({ g->pos.x, g->pos.y, g->pos.z }, g->size.x, g->size.y, g->size.z, kGlassEdge);
+}
+
 // Corps invisible d'une cheminee (pas une plateforme cachee) ?
 bool isChimneyBody(const World& w, const Entity& e)
 {
@@ -1627,6 +1748,7 @@ void loadLevel()
     wood = makeWood();
     brick = makeBrick();
     shingles = makeShingles();
+    screenTex = makeScreen();
 }
 
 void unloadLevel()
@@ -1642,6 +1764,8 @@ void unloadLevel()
     UnloadTexture(wood);
     UnloadTexture(brick);
     UnloadTexture(shingles);
+    UnloadTexture(screenTex);
+    screenTex = {};
     carpet = {};
     wood = {};
     brick = {};
@@ -1657,6 +1781,7 @@ void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 void drawLevel(const World& w, const Camera3D& camera)
 {
     std::vector<Vector3> usedChimneys;
+    std::vector<const Entity*> glass;
     for (const Entity& e : w.entities) {
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
@@ -1688,6 +1813,8 @@ void drawLevel(const World& w, const Camera3D& camera)
             continue;
         }
         if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
+        if (e.model == kScreenModel) { drawScreen(e, (float)GetTime()); continue; }   // finale
+        if (e.model == kGlassModel) { glass.push_back(&e); continue; }               // dessinees a la fin
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         if (e.kind == Kind::Hazard) {
             // Piege fige : il tremble, comme s'il forcait pour repartir
@@ -1727,6 +1854,7 @@ void drawLevel(const World& w, const Camera3D& camera)
     drawDecor(camera, t);
     // Cheminees livrees : elles fument (chacune decalee dans le temps)
     for (size_t i = 0; i < usedChimneys.size(); ++i) drawSmoke(usedChimneys[i], w.frozen ? 0.f : t + i * 1.3f);
+    drawGlass(glass);   // transparent : apres tout le reste du niveau
 }
 
 namespace {

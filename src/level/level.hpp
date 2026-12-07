@@ -10,6 +10,7 @@ struct LevelInfo {
     float time;           // secondes avant le crash
     int bugs;             // nombre de bugs utilisables (dans l'ordre de makeGlitches)
     float height;         // hauteur sous plafond
+    bool finale = false;  // finale "Ecran bleu" : cheminees livrees, il faut faire planter le serveur (game.cpp)
 };
 
 int levelCount();
