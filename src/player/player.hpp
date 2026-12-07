@@ -3,10 +3,31 @@
 #include "raylib.h"
 
 
-// Deplacement, saut, gravite, collisions et interaction (E) du lutin.
-// camYaw : orientation de la camera (radians), les deplacements lui sont relatifs.
-// mirrored : vrai quand la camera est retournee (gravite inversee), inverse gauche/droite.
-void updatePlayer(World& world, float dt, float camYaw, bool mirrored);
+// Ce qui s'est passe pendant la frame (pour les particules, le son, la camera)
+struct PlayerEvents {
+    bool jumped = false;
+    bool landed = false;
+    float impact = 0.f;      // vitesse de chute a l'atterrissage (m/s)
+    bool footstep = false;   // un pas au sol (poussiere)
+    bool picked = false;     // cadeau ramasse a giftPos
+    Vec3 giftPos;
+    bool delivered = false;  // cadeau livre dans la cheminee a chimneyPos
+    Vec3 chimneyPos;
+};
+
+// Commandes du lutin, lues une fois par image (la physique peut avancer en plusieurs pas)
+struct PlayerInput {
+    float fwd = 0.f, side = 0.f;   // -1 a 1
+    bool jumpPressed = false;      // Espace vient d'etre appuye
+    bool jumpDown = false;         // Espace tenu
+    bool interact = false;         // E vient d'etre appuye
+    float camYaw = 0.f;            // orientation de la camera (radians), les deplacements lui sont relatifs
+    bool mirrored = false;         // camera retournee (gravite inversee) : gauche/droite inverses
+};
+PlayerInput readPlayerInput(float camYaw, bool mirrored);
+
+// Deplacement, saut, gravite, collisions et interaction (E) du lutin, pour un pas de dt secondes.
+PlayerEvents updatePlayer(World& world, float dt, const PlayerInput& input);
 // Planches de sprites du lutin : a charger apres InitWindow, a liberer avant CloseWindow.
 void loadPlayer();
 void unloadPlayer();
@@ -18,8 +39,8 @@ bool playerStuck(const World& world);
 // d'abord par la face la plus proche (on prefere remonter dessus), sinon position libre la plus proche (3 m max).
 // Renvoie false s'il n'y a aucune place libre : le lutin n'est pas deplace.
 bool unstickPlayer(World& world);
-// Oublie l'etat du saut (au sol, coyote time, appui memorise) : a appeler apres une teleportation
-// (nouveau niveau, retour au depart, retour en arriere).
+// Oublie l'etat du saut (au sol, coyote time, appui memorise, ecrasement) : a appeler apres une
+// teleportation (nouveau niveau, retour au depart, retour en arriere). Le lutin se rematerialise.
 void resetPlayerMotion();
 // Pour les invites a l'ecran : une action E est possible maintenant
 bool canPickup(const World& world);

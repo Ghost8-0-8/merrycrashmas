@@ -1278,6 +1278,7 @@ void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 
 void drawLevel(const World& w, const Camera3D& camera)
 {
+    std::vector<Vector3> usedChimneys;
     for (const Entity& e : w.entities) {
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
@@ -1293,7 +1294,10 @@ void drawLevel(const World& w, const Camera3D& camera)
         }
         if (!e.visible) continue;
         if (e.kind == Kind::Gift) {
-            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2, p.z });
+            // Cadeau qui flotte doucement (chacun a son rythme) et respire un peu
+            float t = (float)GetTime(), ph = e.pos.x * 1.7f + e.pos.z * 0.9f;
+            float bob = 0.1f + 0.08f * std::sin(t * 2.6f + ph);
+            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + bob, p.z });
             continue;
         }
         if (e.kind == Kind::Chimney) {
@@ -1302,11 +1306,18 @@ void drawLevel(const World& w, const Camera3D& camera)
             Vector3 base = { p.x, p.y - side * (e.size.y / 2), p.z };
             drawSpriteBillboard(camera, chimneySheet, e.model, 0, base, e.size.y, { 0.f, side, 0.f },
                                 e.used ? kDeliveredTint : WHITE);
+            if (e.used && side > 0.f) usedChimneys.push_back({ p.x, p.y + e.size.y / 2, p.z });   // fumee apres le decor
             continue;
         }
         if (e.kind == Kind::Wall && e.model == kFireplaceModel) continue;   // foyer : dessine en sprite
         if (e.kind == Kind::Reindeer) { drawReindeer(p, e, c); continue; }
         if (e.kind == Kind::Hazard) {
+            // Piege fige : il tremble, comme s'il forcait pour repartir
+            if (w.frozen) {
+                float t = (float)GetTime() * 47.f + e.pos.x;
+                p.x += std::sin(t) * 0.025f;
+                p.z += std::cos(t * 1.3f) * 0.025f;
+            }
             // Piege : rouge vif qui pulse (fige = gris bleute)
             float pulse = w.frozen ? 0.f : 0.5f + 0.5f * std::sin((float)GetTime() * 10.f);
             Color hc = w.frozen ? Color{ 120, 140, 200, 230 } : ColorAlpha(c, 0.75f + 0.25f * pulse);
@@ -1330,6 +1341,8 @@ void drawLevel(const World& w, const Camera3D& camera)
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
     drawDecor(camera, t);
+    // Cheminees livrees : elles fument (chacune decalee dans le temps)
+    for (size_t i = 0; i < usedChimneys.size(); ++i) drawSmoke(usedChimneys[i], w.frozen ? 0.f : t + i * 1.3f);
 }
 
 namespace {
