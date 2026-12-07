@@ -19,6 +19,7 @@ constexpr float kJumpBuffer = 0.12f;   // s : Espace appuye juste avant d'atterr
 constexpr float kMaxFall = 30.f;       // m/s
 constexpr float kPickupRange = 1.5f;   // m
 constexpr float kEps = 0.001f;
+constexpr float kMaxUnstick = 1.2f;    // m, deplacement max pour sortir le lutin d'un solide apparu sur lui
 
 // --- Ombre (repere d'atterrissage) ---
 constexpr float kShadowRadius = 0.45f;     // m, au contact du sol
@@ -45,6 +46,17 @@ bool blocks(const World& w, const Entity& e)
     if (!e.solid) return false;
     if (e.kind == Kind::Wall) return !w.noclip;
     return true;   // sol, plafond, rennes : toujours solides
+}
+
+float& axisOf(Vec3& v, int axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+float axisOf(const Vec3& v, int axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+
+// Le lutin, place en p, est-il dans un solide ?
+bool stuckAt(const World& w, const Entity& p)
+{
+    for (const Entity& e : w.entities)
+        if (blocks(w, e) && overlaps(p, e)) return true;
+    return false;
 }
 
 // Deplace sur un axe puis repousse hors des solides. axis : 0 = x, 1 = y, 2 = z
@@ -159,6 +171,40 @@ void drawShadow(const World& w)
     else
         DrawCircle3D(c, r, { 1.f, 0.f, 0.f }, 90.f, { 255, 255, 255, alpha });   // monde en fil de fer
 }
+}
+
+bool playerStuck(const World& w) { return stuckAt(w, w.player); }
+
+bool unstickPlayer(World& w)
+{
+    if (!playerStuck(w)) return true;
+    Entity& p = w.player;
+    float up = w.gravity >= 0 ? 1.f : -1.f;
+    bool found = false;
+    float best = 0.f;
+    Vec3 bestPos{};
+    // Candidats : sortir de chaque solide touche par l'une de ses 6 faces, sur un seul axe
+    for (const Entity& e : w.entities) {
+        if (!blocks(w, e) || !overlaps(p, e)) continue;
+        for (int axis = 0; axis < 3; ++axis) {
+            float half = (axisOf(e.size, axis) + axisOf(p.size, axis)) / 2 + kEps;
+            for (float side : { -1.f, 1.f }) {
+                Entity c = p;
+                axisOf(c.pos, axis) = axisOf(e.pos, axis) + side * half;
+                float dist = std::fabs(axisOf(c.pos, axis) - axisOf(p.pos, axis));
+                if (dist > kMaxUnstick) continue;
+                if (axis == 1 && side == up) dist *= 0.5f;   // on prefere remonter sur l'obstacle
+                if ((found && dist >= best) || stuckAt(w, c)) continue;
+                found = true;
+                best = dist;
+                bestPos = c.pos;
+            }
+        }
+    }
+    if (!found) return false;
+    p.pos = bestPos;
+    p.vel.y = 0;
+    return true;
 }
 
 bool canPickup(const World& w) { return !w.carryingGift && giftInReach(w) >= 0; }

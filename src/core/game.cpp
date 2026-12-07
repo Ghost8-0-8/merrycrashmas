@@ -154,19 +154,41 @@ void Game::toggleGlitch(size_t index)
     if ((int)index >= bugsAvailable()) return;   // bug pas encore debloque
     Glitch* g = glitches[index].get();
     auto it = std::find(active.begin(), active.end(), g);
+    bool wasStuck = playerStuck(world);
     if (it != active.end()) {
         g->stop(world);
+        if (!wasStuck && playerStuck(world)) {
+            // Couper ce bug coincerait le lutin dans un solide (clipping au milieu d'un mur) : refuse
+            g->start(world);
+            showBanner("ACCESS DENIED", TextFormat("%s ne se coupe pas dans un mur : sors d'abord", g->name()));
+            playSfx(SFX_CRASH);
+            return;
+        }
         active.erase(it);
         auto& names = world.activeGlitches;
         names.erase(std::find(names.begin(), names.end(), g->name()));
         TraceLog(LOG_INFO, "GLITCH stop : %s", g->name());
     } else {
         g->start(world);
+        // Un solide est apparu sur le lutin (copie de renne) : on le pose dessus ou a cote
+        if (!wasStuck && playerStuck(world) && !unstickPlayer(world)) {
+            g->stop(world);
+            showBanner("OUT OF MEMORY", TextFormat("Pas assez de place ici pour %s", g->name()));
+            playSfx(SFX_CRASH);
+            return;
+        }
         active.push_back(g);
         world.activeGlitches.push_back(g->name());
         playSfx(SFX_GLITCH);
         TraceLog(LOG_INFO, "GLITCH start : %s", g->name());
     }
+}
+
+void Game::showBanner(const char* title, const char* text)
+{
+    bannerTitle = title;
+    bannerText = text;
+    bannerTime = kFallBannerDuration;
 }
 
 void Game::updateCamera(float dt)
@@ -235,9 +257,7 @@ void Game::updatePlaying(float dt)
     if (isOutOfLevel(world)) {
         respawnPlayer(world);
         playSfx(SFX_CRASH);
-        bannerTitle = "SEGMENTATION FAULT";
-        bannerText = "Tombe hors du niveau : retour au depart";
-        bannerTime = kFallBannerDuration;
+        showBanner("SEGMENTATION FAULT", "Tombe hors du niveau : retour au depart");
     }
 
     int total = chimneyCount(world), done = chimneysDelivered(world);

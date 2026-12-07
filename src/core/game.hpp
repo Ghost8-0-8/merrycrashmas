@@ -24,6 +24,7 @@ private:
     void resume();
     void stopAllGlitches();
     void toggleGlitch(size_t glitchIndex);
+    void showBanner(const char* title, const char* text);   // bandeau court (chute, bug refuse)
     bool isActive(const Glitch* g) const;
     int bugsAvailable() const;
     void updatePlaying(float dt);
