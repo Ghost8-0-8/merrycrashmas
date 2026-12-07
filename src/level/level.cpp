@@ -1009,11 +1009,16 @@ Color colorOf(Kind k)
 // --- Moquette : texture generee (bordeaux, grain de fibre, losanges dores), repetee sur les sols ---
 constexpr int kCarpetSize = 256;           // pixels, un motif complet
 constexpr float kCarpetTile = 1.5f;        // m couverts par un motif
-const Color kCarpetBase = { 118, 22, 34, 255 };
+// Une couleur de moquette par niveau du tutoriel (le mode histoire garde la premiere)
+const Color kCarpetBases[] = {
+    { 118, 22, 34, 255 }, { 26, 76, 46, 255 }, { 30, 44, 96, 255 }, { 88, 34, 96, 255 }, { 20, 80, 86, 255 },
+    { 110, 62, 24, 255 }, { 90, 18, 50, 255 }, { 40, 70, 30, 255 }, { 60, 60, 80, 255 },
+};
+constexpr int kCarpets = (int)(sizeof(kCarpetBases) / sizeof(kCarpetBases[0]));
 const Color kCarpetThread = { 176, 128, 52, 255 };
 constexpr float kCarpetGrain = 22.f;       // amplitude du grain (niveaux de gris)
 constexpr float kCarpetLift = 0.003f;      // m au-dessus du sol : pas de scintillement
-Texture2D carpet{};
+Texture2D carpets[kCarpets]{};
 
 // Bruit stable par pixel, periodique sur la taille de la texture (motif raccordable)
 float carpetNoise(int x, int y)
@@ -1023,9 +1028,9 @@ float carpetNoise(int x, int y)
     return (h & 0xFFFF) / 65535.f;
 }
 
-Texture2D makeCarpet()
+Texture2D makeCarpet(Color base)
 {
-    Image img = GenImageColor(kCarpetSize, kCarpetSize, kCarpetBase);
+    Image img = GenImageColor(kCarpetSize, kCarpetSize, base);
     Color* px = (Color*)img.data;
     for (int y = 0; y < kCarpetSize; ++y)
         for (int x = 0; x < kCarpetSize; ++x) {
@@ -1038,7 +1043,7 @@ Texture2D makeCarpet()
             float diamond = std::fabs(std::fabs(u) + std::fabs(v) - 0.42f);
             float dot = std::sqrt(u * u + v * v);
             float thread = diamond < 0.012f ? 0.55f : (dot < 0.03f ? 0.45f : 0.f);
-            Color b = kCarpetBase, t = kCarpetThread;
+            Color b = base, t = kCarpetThread;
             auto mix = [&](unsigned char a, unsigned char c) {
                 float m = a + (c - a) * thread + k;
                 return (unsigned char)(m < 0 ? 0 : m > 255 ? 255 : m);
@@ -1060,22 +1065,77 @@ bool isWalkableFloor(const Entity& e)
     return e.kind == Kind::Floor && e.size.y <= 1.f && top < roomH - 1.f;
 }
 
-// Moquette sur le dessus de la dalle, coordonnees de texture en metres monde (raccord entre dalles)
-void drawCarpet(const Entity& e)
+// Texture sur le dessus de la dalle, coordonnees de texture en metres monde (raccord entre dalles)
+void drawTopTexture(const Entity& e, unsigned int texId, float tile)
 {
     float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
     float y = e.pos.y + e.size.y / 2 + kCarpetLift;
-    rlSetTexture(carpet.id);
+    rlSetTexture(texId);
     rlBegin(RL_QUADS);
     rlColor4ub(255, 255, 255, 255);
     rlNormal3f(0.f, 1.f, 0.f);
-    rlTexCoord2f(x0 / kCarpetTile, z0 / kCarpetTile); rlVertex3f(x0, y, z0);
-    rlTexCoord2f(x0 / kCarpetTile, z1 / kCarpetTile); rlVertex3f(x0, y, z1);
-    rlTexCoord2f(x1 / kCarpetTile, z1 / kCarpetTile); rlVertex3f(x1, y, z1);
-    rlTexCoord2f(x1 / kCarpetTile, z0 / kCarpetTile); rlVertex3f(x1, y, z0);
+    rlTexCoord2f(x0 / tile, z0 / tile); rlVertex3f(x0, y, z0);
+    rlTexCoord2f(x0 / tile, z1 / tile); rlVertex3f(x0, y, z1);
+    rlTexCoord2f(x1 / tile, z1 / tile); rlVertex3f(x1, y, z1);
+    rlTexCoord2f(x1 / tile, z0 / tile); rlVertex3f(x1, y, z0);
     rlEnd();
     rlSetTexture(0);
+}
+
+void drawCarpet(const Entity& e) { drawTopTexture(e, carpets[current < kCarpets ? current : 0].id, kCarpetTile); }
+
+// --- TEXTURE_NOT_FOUND : damier magenta / noir de texture manquante sur les sols visibles ---
+constexpr float kMissingTile = 1.f;        // m couverts par un motif (2 x 2 cases de 50 cm)
+const Color kMissingMagenta = { 150, 0, 150, 255 };
+Texture2D missingTex{};
+
+Texture2D makeMissingTexture()
+{
+    Image img = GenImageChecked(256, 256, 128, 128, kMissingMagenta, BLACK);
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+    return tex;
+}
+
+void drawMissingFloor(const Entity& e) { drawTopTexture(e, missingTex.id, kMissingTile); }
+
+// Aretes par type en fil de fer (au lieu du meme vert partout)
+Color wireColorOf(Kind k)
+{
+    switch (k) {
+    case Kind::Floor:    return { 190, 120, 255, 255 };
+    case Kind::Gift:     return GOLD;
+    case Kind::Chimney:  return { 255, 70, 50, 255 };
+    case Kind::Hazard:   return RED;
+    case Kind::Reindeer: return ORANGE;
+    case Kind::Wall:     return LIME;
+    }
+    return LIME;
+}
+
+// Plateforme cachee revelee : aretes bleues, remplissage additif qui pulse, lignes tous les 50 cm
+// sur les faces du dessus et du dessous (chemins au sol et au plafond)
+constexpr float kRevealGrid = 0.5f;
+void drawRevealedPlatform(const Entity& e, float t)
+{
+    Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
+    float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    DrawCube(p, e.size.x, e.size.y, e.size.z, ColorAlpha(SKYBLUE, 0.10f + 0.06f * std::sin(t * 4.f)));
+    Color line = ColorAlpha(SKYBLUE, 0.45f);
+    for (float y : { e.pos.y - e.size.y / 2 - 0.005f, e.pos.y + e.size.y / 2 + 0.005f }) {
+        for (float x = x0 + kRevealGrid; x < x1 - 0.01f; x += kRevealGrid) DrawLine3D({ x, y, z0 }, { x, y, z1 }, line);
+        for (float z = z0 + kRevealGrid; z < z1 - 0.01f; z += kRevealGrid) DrawLine3D({ x0, y, z }, { x1, y, z }, line);
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, SKYBLUE);
 }
 
 // --- Bois : lambris de planches horizontales, texture generee, sur toutes les faces des murs ---
@@ -1120,27 +1180,33 @@ Texture2D makeWood()
 }
 
 // Boite habillee de bois. Coordonnees de texture en metres monde : les planches restent
-// horizontales et alignees d'un mur a l'autre. Les faces sont un peu assombries selon leur
-// orientation pour garder du relief sans eclairage.
-void drawTexturedBox(const Entity& e, const Texture2D& tex, float t, float tint = 1.f)
+// horizontales et alignees d'un mur a l'autre. Les faces sont ombrees selon leur orientation
+// (lumiere qui vient d'en haut) pour garder du relief sans eclairage. hue : teinte (noclip).
+constexpr unsigned char kShadeX = 195, kShadeZ = 220, kShadeTop = 255, kShadeBottom = 140;
+void drawTexturedBox(const Entity& e, const Texture2D& tex, float t, float tint = 1.f, Color hue = WHITE)
 {
     float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
     float y0 = e.pos.y - e.size.y / 2, y1 = e.pos.y + e.size.y / 2;
     float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
     auto v = [&](float u, float w, float x, float y, float z) { rlTexCoord2f(u / t, w / t); rlVertex3f(x, y, z); };
-    auto shade = [&](unsigned char s) { unsigned char k = (unsigned char)(s * tint); rlColor4ub(k, k, k, 255); };
+    auto shade = [&](unsigned char s) {
+        float k = s * tint;
+        auto ch = [&](unsigned char c) { float m = k * c / 255.f; return (unsigned char)(m > 255.f ? 255.f : m); };
+        rlColor4ub(ch(hue.r), ch(hue.g), ch(hue.b), 255);
+    };
 
     rlDisableBackfaceCulling();
     rlSetTexture(tex.id);
     rlBegin(RL_QUADS);
-    shade(235);   // faces x : motif le long de z
+    shade(kShadeX);   // faces x : motif le long de z
     v(z0, -y0, x0, y0, z0); v(z1, -y0, x0, y0, z1); v(z1, -y1, x0, y1, z1); v(z0, -y1, x0, y1, z0);
     v(z0, -y0, x1, y0, z0); v(z1, -y0, x1, y0, z1); v(z1, -y1, x1, y1, z1); v(z0, -y1, x1, y1, z0);
-    shade(255);   // faces z : motif le long de x
+    shade(kShadeZ);   // faces z : motif le long de x
     v(x0, -y0, x0, y0, z0); v(x1, -y0, x1, y0, z0); v(x1, -y1, x1, y1, z0); v(x0, -y1, x0, y1, z0);
     v(x0, -y0, x0, y0, z1); v(x1, -y0, x1, y0, z1); v(x1, -y1, x1, y1, z1); v(x0, -y1, x0, y1, z1);
-    shade(210);   // dessus / dessous
+    shade(kShadeTop);   // dessus
     v(x0, z0, x0, y1, z0); v(x1, z0, x1, y1, z0); v(x1, z1, x1, y1, z1); v(x0, z1, x0, y1, z1);
+    shade(kShadeBottom);   // dessous
     v(x0, z0, x0, y0, z0); v(x1, z0, x1, y0, z0); v(x1, z1, x1, y0, z1); v(x0, z1, x0, y0, z1);
     rlEnd();
     rlSetTexture(0);
@@ -1602,6 +1668,43 @@ void drawReindeer(Vector3 p, const Entity& e, Color)
     }
     rlPopMatrix();
 }
+
+// COLLISION_NOT_FOUND : murs traversables en cyan fantome (meme couleur que le lutin qui gresille)
+const Color kNoclipWood = { 120, 215, 255, 255 };
+const Color kNoclipGlow = { 0, 70, 100, 255 };   // ajoute en additif : le bois vire au cyan
+const Color kNoclipEdge = { 80, 230, 255, 255 };
+
+// Hauteur de flottement d'un cadeau (chacun a son rythme)
+float giftBob(const Entity& e, float t)
+{
+    return 0.1f + 0.08f * std::sin(t * 2.6f + e.pos.x * 1.7f + e.pos.z * 0.9f);
+}
+
+// Ombres au sol : disque sous chaque cadeau (plus petit quand il flotte), ovale sous les rennes
+// poses au sol. Transparentes : n'ecrivent pas la profondeur.
+void drawGroundShadows(const World& w, float t)
+{
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for (const Entity& e : w.entities) {
+        float bottom = e.pos.y - e.size.y / 2;
+        if (e.kind == Kind::Gift) {
+            float bob = giftBob(e, t);
+            float r = 0.34f * (1.f - 1.5f * bob);
+            DrawCylinder({ e.pos.x, bottom + 0.01f, e.pos.z }, r, r, 0.004f, 16,
+                         { 0, 0, 0, (unsigned char)(120.f * (1.f - 2.f * bob)) });
+        } else if (e.kind == Kind::Reindeer && std::fabs(bottom) < 0.02f) {
+            // Copies de l'escalier (en l'air) : pas d'ombre
+            rlPushMatrix();
+            rlTranslatef(e.pos.x, bottom + 0.012f, e.pos.z);
+            rlScalef(e.size.x, 1.f, e.size.z);
+            DrawCylinder({ 0.f, 0.f, 0.f }, 0.55f, 0.55f, 0.004f, 24, { 0, 0, 0, 90 });
+            rlPopMatrix();
+        }
+    }
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
 }
 
 void loadLevel()
@@ -1615,7 +1718,8 @@ void loadLevel()
     windowSheet = loadSpriteAtlas("assets/decorations/window.png", { { 0, 0, 1243, 1266 } });
     for (int i = 0; i < kGarlandSheets; ++i)
         garlandSheets[i] = loadSpriteAtlas(kGarlandPaths[i], kGarlandRegions[i], kGlowAlphaCut);
-    carpet = makeCarpet();
+    for (int i = 0; i < kCarpets; ++i) carpets[i] = makeCarpet(kCarpetBases[i]);
+    missingTex = makeMissingTexture();
     wood = makeWood();
     brick = makeBrick();
     shingles = makeShingles();
@@ -1630,11 +1734,12 @@ void unloadLevel()
     unloadSpriteSheet(treeSheet);
     unloadSpriteSheet(windowSheet);
     for (SpriteSheet& g : garlandSheets) unloadSpriteSheet(g);
-    UnloadTexture(carpet);
+    for (Texture2D& c : carpets) { UnloadTexture(c); c = {}; }
+    UnloadTexture(missingTex);
+    missingTex = {};
     UnloadTexture(wood);
     UnloadTexture(brick);
     UnloadTexture(shingles);
-    carpet = {};
     wood = {};
     brick = {};
     shingles = {};
@@ -1649,25 +1754,24 @@ void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 void drawLevel(const World& w, const Camera3D& camera)
 {
     std::vector<Vector3> usedChimneys;
+    const float t = (float)GetTime();
     for (const Entity& e : w.entities) {
         Vector3 p = { e.pos.x, e.pos.y, e.pos.z };
         Color c = colorOf(e.kind);
         if (!w.texturesVisible) {
             // Glitch textures : plus que des aretes... et la geometrie cachee apparait
             if (!e.visible) {
-                if (e.solid && !isChimneyBody(w, e))
-                    DrawCubeWires(p, e.size.x, e.size.y, e.size.z, SKYBLUE);
+                if (e.solid && !isChimneyBody(w, e)) drawRevealedPlatform(e, t);
                 continue;
             }
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, e.kind == Kind::Floor ? VIOLET : LIME);
+            if (isWalkableFloor(e)) drawMissingFloor(e);   // damier "texture manquante" : le sol se distingue du vide
+            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, wireColorOf(e.kind));
             continue;
         }
         if (!e.visible) continue;
         if (e.kind == Kind::Gift) {
             // Cadeau qui flotte doucement (chacun a son rythme) et respire un peu
-            float t = (float)GetTime(), ph = e.pos.x * 1.7f + e.pos.z * 0.9f;
-            float bob = 0.1f + 0.08f * std::sin(t * 2.6f + ph);
-            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + bob, p.z });
+            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2 + giftBob(e, t), p.z });
             continue;
         }
         if (e.kind == Kind::Chimney) {
@@ -1684,20 +1788,31 @@ void drawLevel(const World& w, const Camera3D& camera)
         if (e.kind == Kind::Hazard) {
             // Piege fige : il tremble, comme s'il forcait pour repartir
             if (w.frozen) {
-                float t = (float)GetTime() * 47.f + e.pos.x;
-                p.x += std::sin(t) * 0.025f;
-                p.z += std::cos(t * 1.3f) * 0.025f;
+                float ph = t * 47.f + e.pos.x;
+                p.x += std::sin(ph) * 0.025f;
+                p.z += std::cos(ph * 1.3f) * 0.025f;
             }
             // Piege : rouge vif qui pulse (fige = gris bleute)
-            float pulse = w.frozen ? 0.f : 0.5f + 0.5f * std::sin((float)GetTime() * 10.f);
+            float pulse = w.frozen ? 0.f : 0.5f + 0.5f * std::sin(t * 10.f);
             Color hc = w.frozen ? Color{ 120, 140, 200, 230 } : ColorAlpha(c, 0.75f + 0.25f * pulse);
             DrawCube(p, e.size.x, e.size.y, e.size.z, hc);
             DrawCubeWires(p, e.size.x, e.size.y, e.size.z, w.frozen ? SKYBLUE : YELLOW);
             continue;
         }
         if (e.kind == Kind::Wall) {
-            drawWoodBox(e);
-            DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
+            if (w.noclip) {
+                // COLLISION_NOT_FOUND : bois fantome cyan, aretes qui pulsent (la brique reste solide)
+                drawTexturedBox(e, wood, kWoodTile, 1.f, kNoclipWood);
+                BeginBlendMode(BLEND_ADDITIVE);   // lueur ajoutee par-dessus le bois (meme geometrie)
+                rlDisableDepthMask();
+                DrawCube(p, e.size.x, e.size.y, e.size.z, kNoclipGlow);
+                EndBlendMode();
+                rlEnableDepthMask();
+                DrawCubeWires(p, e.size.x, e.size.y, e.size.z, ColorAlpha(kNoclipEdge, 0.6f + 0.4f * std::sin(t * 6.f)));
+            } else {
+                drawWoodBox(e);
+                DrawCubeWires(p, e.size.x, e.size.y, e.size.z, { 70, 42, 24, 255 });
+            }
             continue;
         }
         if (e.kind == Kind::Floor) {
@@ -1712,7 +1827,7 @@ void drawLevel(const World& w, const Camera3D& camera)
     }
 
     if (!w.texturesVisible) return;   // glitch textures : plus de sprites de decor
-    float t = (float)GetTime();
+    drawGroundShadows(w, t);
     drawHouse(w, t);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);

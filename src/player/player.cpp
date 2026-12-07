@@ -513,7 +513,7 @@ void drawPlayer(const World& w, const Camera3D& cam)
     drawShadow(w);
     if (!w.texturesVisible) {
         // Glitch textures : plus de sprite, juste la boite de collision
-        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, MAROON);
+        DrawCubeWires(c, p.size.x, p.size.y, p.size.z, { 255, 110, 110, 255 });
     } else {
         // Planche selon la direction du lutin vue depuis la camera (marche aussi camera retournee)
         Vector3 f = { cam.target.x - cam.position.x, cam.target.y - cam.position.y, cam.target.z - cam.position.z };
