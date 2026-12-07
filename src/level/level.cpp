@@ -1,5 +1,6 @@
 #include "level/level.hpp"
 #include "raylib.h"
+#include "utils/spritesheet.hpp"
 
 namespace {
 // --- Dimensions de l'atelier (metres) ---
@@ -27,7 +28,17 @@ void chimney(std::vector<Entity>& E, Vec3 pos, Vec3 size)
     E.push_back(box(Kind::Chimney, pos, size));
 }
 
-Entity gift(float x, float y, float z) { return box(Kind::Gift, { x, y + 0.25f, z }, { 0.5f, 0.5f, 0.5f }); }
+// --- Cadeaux : planche de 6 x 4 modeles, un modele au hasard par cadeau (dans Entity::model) ---
+constexpr int kGiftCols = 6, kGiftRows = 4;
+constexpr float kGiftSpriteHeight = 0.6f;   // m, un peu plus que la boite de collision (0,5 m)
+SpriteSheet giftSheet;
+
+Entity gift(float x, float y, float z)
+{
+    Entity e = box(Kind::Gift, { x, y + 0.25f, z }, { 0.5f, 0.5f, 0.5f });
+    e.model = GetRandomValue(0, kGiftCols * kGiftRows - 1);
+    return e;
+}
 
 // Pile de cadeaux pres du depart (un nouveau cadeau y reapparait a chaque livraison)
 const Vec3 kPileSpawns[] = { { -10.f, 0.f, 6.f }, { -11.f, 0.f, 7.f }, { -9.f, 0.f, 7.5f } };
@@ -98,7 +109,23 @@ void spawnGiftAtPile(World& w)
     w.entities.push_back(gift(s.x + GetRandomValue(-5, 5) / 10.f, s.y, s.z + GetRandomValue(-5, 5) / 10.f));
 }
 
-void drawLevel(const World& w)
+void loadLevel()
+{
+    giftSheet = loadSpriteSheet("assets/gifts-sideprofil.png", kGiftCols, kGiftRows);
+}
+
+void unloadLevel()
+{
+    unloadSpriteSheet(giftSheet);
+}
+
+void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
+{
+    int i = variant % (kGiftCols * kGiftRows);
+    drawSpriteBillboard(camera, giftSheet, i % kGiftCols, i / kGiftCols, bottom, kGiftSpriteHeight, up);
+}
+
+void drawLevel(const World& w, const Camera3D& camera)
 {
     for (const Entity& e : w.entities) {
         if (!e.visible) continue;
@@ -107,6 +134,10 @@ void drawLevel(const World& w)
         if (!w.texturesVisible) {
             // Glitch textures : plus que des aretes
             DrawCubeWires(p, e.size.x, e.size.y, e.size.z, LIME);
+            continue;
+        }
+        if (e.kind == Kind::Gift) {
+            drawGift(camera, e.model, { p.x, p.y - e.size.y / 2, p.z });
             continue;
         }
         if (e.kind == Kind::Chimney) {

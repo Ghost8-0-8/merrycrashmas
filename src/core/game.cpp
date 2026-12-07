@@ -247,8 +247,8 @@ void Game::draw()
     ClearBackground({ 20, 24, 40, 255 });
 
     BeginMode3D(camera);
-    drawLevel(world);
-    drawPlayer(world);
+    drawLevel(world, camera);
+    drawPlayer(world, camera);
     if (state == GameState::Playing) drawMarkers(world);
     for (auto& a : active) a.glitch->draw(world);
     EndMode3D();
