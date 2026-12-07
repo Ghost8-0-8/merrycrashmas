@@ -2037,9 +2037,11 @@ void Game::drawPlayingHud(bool banner)
                      : carry ? "Livre le cadeau dans une cheminee (fleche rouge)" : "Ramasse un cadeau (fleche jaune)";
     const Color gc = crashPhase ? SKYBLUE : carry ? Color{ 255, 120, 100, 255 } : kGiftColor;
     DrawRectangleGradientV(0, h - 90, w, 90, { 0, 0, 0, 0 }, { 0, 0, 0, 170 });
-    int gw = MeasureText(goal, 20), gx = (w - gw - 32) / 2;
-    drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
-    drawShadowed(goal, gx + 32, h - 63, 20, gc);
+    // Icone cadeau ou cheminee ; pas en phase 2 de la finale (plus rien a ramasser)
+    const int icon = crashPhase ? 0 : 32;
+    int gw = MeasureText(goal, 20), gx = (w - gw - icon) / 2;
+    if (!crashPhase) drawObjectiveIcon({ gx + 11.f, h - 54.f }, !carry, carry ? kChimneyColor : kGiftColor);
+    drawShadowed(goal, gx + icon, h - 63, 20, gc);
     drawCentered(TextFormat("%s  -  Cheminees : %d / %d%s", levelLabel(level), chimneysDelivered(world), chimneyCount(world),
                             playTime < 20.f ? "  -  Echap : pause" : ""),
                  h - 30, 16, { 230, 230, 240, 255 });
