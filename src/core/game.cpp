@@ -839,7 +839,11 @@ void Game::updatePlaying(float dt)
         }
         return;
     }
-    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) { openMenu(GameState::Paused); return; }
+    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) {
+        restartHold = 0.f;   // sinon la barre "Maintiens R" reste figee sous le menu pause
+        openMenu(GameState::Paused);
+        return;
+    }
     // R maintenu pour recommencer : un appui rate (R est a cote de E) n'efface plus les livraisons
     if (!IsKeyDown(KEY_R)) restartHold = 0.f;
     else if (restartHold >= 0.f) restartHold += dt;
