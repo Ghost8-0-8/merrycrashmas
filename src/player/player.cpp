@@ -662,7 +662,9 @@ void drawPlayer(const World& w, const Camera3D& cam)
     Vector3 r = { f.y * cam.up.z - f.z * cam.up.y, f.z * cam.up.x - f.x * cam.up.z, f.x * cam.up.y - f.y * cam.up.x };
     // Le lutin penche dans le sens ou il court, vu de la camera : haut du sprite decale vers la droite de l'ecran
     static float lean = 0.f;
-    float rl = std::sqrt(r.x * r.x + r.z * r.z);
+    // Norme complete (pas seulement horizontale) : pendant le roulis de la camera (gravite qui s'inverse),
+    // la droite de l'ecran passe par la verticale ; le penche s'annule alors au lieu de sauter de cote
+    float rl = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z);
     Vector3 rHat = rl > 0.f ? Vector3{ r.x / rl, 0.f, r.z / rl } : Vector3{ 0.f, 0.f, 0.f };
     float lateral = (p.vel.x * rHat.x + p.vel.z * rHat.z) / (kSpeed * std::sqrt(scale));
     lean += (std::clamp(lateral, -1.f, 1.f) * kLean - lean) * (1.f - std::exp(-12.f * std::fmin(GetFrameTime(), 0.1f)));
