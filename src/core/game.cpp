@@ -68,6 +68,7 @@ constexpr float kMouseSensitivity = 0.003f;
 constexpr float kCamSmoothing = 10.f;
 constexpr float kCamMargin = 0.25f;           // distance minimale camera / mur, a taille normale (lutin : 0,3)
 constexpr float kCamHeightSmoothing = 8.f;    // la camera suit les sauts avec un peu de retard
+constexpr float kStartYaw = 1.5708f;          // cap de depart (camera et lutin) : les niveaux se lisent de gauche a droite
 
 // --- Effets ---
 constexpr float kShakeDecay = 1.8f;           // par seconde
@@ -492,7 +493,8 @@ void Game::startLevel(int index)
     bannerTime = bannerDuration = kIntroBannerDuration;
     bannerColor = kIntroBannerColor;
     toastTime = 0.f;
-    camYaw = 1.5708f;   // les niveaux se lisent de gauche (depart) a droite
+    camYaw = kStartYaw;   // les niveaux se lisent de gauche (depart) a droite
+    setPlayerFacing(kStartYaw);   // lutin tourne vers la suite, pas dans le sens de la fin du niveau precedent
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = stuckTime = 0.f;
@@ -678,6 +680,11 @@ void Game::crash(const char* title, const char* text)
     ++crashes;
     respawnPlayer(world);
     resetPlayerMotion();
+    // Meme orientation qu'au debut du niveau (lutin et camera vers la suite) : on se resitue d'un coup d'oeil.
+    // Coupe nette, meme si le depart est tout pres (pas de camera qui tourne autour du lutin)
+    setPlayerFacing(kStartYaw);
+    camYaw = kStartYaw;
+    camSnap = true;
     spawnFx();
     trail.clear();
     playSfx(SFX_CRASH);
@@ -2412,6 +2419,14 @@ void Game::captureStart(const CaptureSetup& c)
     captureFwd = c.fwd;
     captureSide = c.side;
     juryMode = c.jury;
+    if (c.level >= 0 && c.from >= 0) {
+        // Niveau precedent : le lutin y court vers la camera, puis on passe au niveau demande (orientation de depart)
+        play(std::min(c.from, levelCount() - 1));
+        PlayerInput back;
+        back.fwd = -1.f;
+        back.camYaw = camYaw;
+        for (int i = 0; i < 60; ++i) updatePlayer(world, kFixedStep, back);
+    }
     if (c.level >= 0) {
         play(std::min(c.level, levelCount() - 1));
         if (!c.banner) bannerTime = 0.f;   // avant les bugs : leur message central se place comme sans bandeau

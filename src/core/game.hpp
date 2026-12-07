@@ -37,6 +37,7 @@ public:
         int crashes = 0;                        // plantages deja comptes (etoiles)
         bool hint = false;                      // indice affiche dans la pause
         bool delivered = false;                 // cheminees deja livrees (finale : phase 2)
+        int from = -1;                          // niveau joue juste avant (lutin retourne) : passage de niveau
     };
     void captureStart(const CaptureSetup& c);
     void screenshot(const std::string& path) { shotPath = path; }

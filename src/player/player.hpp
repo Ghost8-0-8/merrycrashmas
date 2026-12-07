@@ -54,3 +54,6 @@ bool canPickup(const World& world);
 bool canDeliver(const World& world);
 // Direction du lutin (radians, memes axes que PlayerInput::camYaw) : recentrer la camera derriere lui
 float playerFacing();
+// Tourne le lutin d'un coup vers yaw (memes axes) : debut de niveau, retour au depart apres un plantage.
+// resetPlayerMotion() ne touche pas a la direction (retour en arriere : le lutin garde son cap).
+void setPlayerFacing(float yaw);
