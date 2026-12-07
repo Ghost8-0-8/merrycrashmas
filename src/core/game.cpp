@@ -912,7 +912,9 @@ void Game::updateCamera(float dt, Vec3 p)
     // Plan d'ensemble du debut de niveau : toute la piece (cheminees et fleches) vue de dehors, cote
     // depart (vue en coupe), puis glissement vers la camera de suivi. Le jeu tourne normalement.
     if (introCam > 0.f) {
-        introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
+        // Glitch de transition (Niveau suivant) encore a l'ecran : le plan d'ensemble attend qu'il se dissipe
+        if (introSkip || !screenGlitchActive())
+            introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
         float s = std::min(introCam, 1.f), b = s * s * (3.f - 2.f * s);
         Vector3 lo = toV(world.boundsMin), hi = toV(world.boundsMax);
         float h = hi.y - lo.y;
