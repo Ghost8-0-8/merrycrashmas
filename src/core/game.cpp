@@ -251,8 +251,8 @@ void drawCentered(const char* text, int y, int size, Color c)
 struct Author { const char* name; const char* url; };
 const Author kAuthors[] = {
     { "Elisa Huang", "https://github.com/Ghost8-0-8" },
-    { "Leyy", "https://github.com/CrOwOleyy" },
-    { "dam", "https://github.com/quidam213" },
+    { "Ryad Younes", "https://github.com/CrOwOleyy" },
+    { "Adam Benzidane", "https://github.com/quidam213" },
 };
 constexpr int kAuthorCount = sizeof(kAuthors) / sizeof(kAuthors[0]);
 constexpr int kCreditW = 520, kCreditH = 64, kCreditGap = 80;   // cartes des auteurs (px)
