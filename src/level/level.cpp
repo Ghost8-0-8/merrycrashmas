@@ -908,6 +908,12 @@ void addDecor(World& w)
     addGarlands(2 * hz, top, FACE_NEG_X, { hx - wall, 0.f, 0.f }, k);
     addGarlands(2 * hx, top, FACE_NEG_Z, { 0.f, 0.f, hz - wall }, k);
     addGarlands(2 * hz, top, FACE_POS_X, { -hx + wall, 0.f, 0.f }, k);
+
+    // Reperes des passages secrets : deux sucres d'orge en portique (sans collision)
+    if (current == 4)   // debut du chemin invisible, au bord du gouffre
+        for (float z : { -1.4f, 1.4f }) decors.push_back({ &decorSheet, D_CANDY, { -6.3f, 0.f, z }, 1.1f, FACE_CAMERA });
+    if (current == 6)   // ouverture du mur ouest
+        for (float z : { -1.9f, 1.9f }) decors.push_back({ &decorSheet, D_CANDY, { -11.6f, 0.f, z }, 1.1f, FACE_CAMERA });
 }
 
 const LevelInfo kLevels[] = {
