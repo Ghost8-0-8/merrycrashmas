@@ -25,6 +25,9 @@ void buildLevel(World& world, int index);
 // Orientation de depart de la camera (radians) pour le niveau construit : le niveau 0 commence
 // dehors, face a l'atelier.
 float spawnYaw();
+// Village (niveau 0) : le lutin est encore dehors, hors de l'atelier (le chrono attend qu'il entre).
+// Toujours false dans les autres niveaux.
+bool outsideWorkshop(const World& world);
 // Neige du village (niveau 0) : le lutin y est-il pose ? Empreinte de botte a `feet`,
 // orientee selon `facing` (radians, 0 = +z), pied gauche (side = 0) ou droit (1).
 bool isOnSnow(const World& world);
