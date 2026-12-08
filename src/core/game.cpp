@@ -582,7 +582,7 @@ void Game::startLevel(int index)
     setPlayerFacing(camYaw);   // lutin tourne vers la suite, pas dans le sens de la fin du niveau precedent
     camUp = 1.f;
     camRoll = 0.f;
-    hitStop = completeDelay = playTime = stuckTime = 0.f;
+    hitStop = completeDelay = playTime = aliveTime = stuckTime = 0.f;
     crashes = bugUses = runStars = 0;
     skipped = newRecord = timeWarned = hintShown = false;
     restartHold = 0.f;
@@ -868,6 +868,7 @@ void Game::drawRecordGhost()
 {
     // En jeu et en pause ; pas pendant le crash de fin de niveau (le record vient peut-etre de changer)
     if ((state != GameState::Playing && !levelPaused()) || completeDelay > 0.f || !settings().showGhost) return;
+    if (!clockOn) return;   // niveau 0 : le fantome attend que le chrono parte (porte de l'atelier)
     const GhostRun* run = bestGhost(level);
     if (!run) return;
     const float t = playTime - (1.f - renderAlpha) * kFixedStep;   // meme instant que le lutin affiche (interpole)
@@ -1160,7 +1161,7 @@ void Game::rollbackTrailFx()
     int i = 0;
     for (const auto& s : trail) {
         if (i++ % 4) continue;
-        ghost.life = 0.35f + 0.5f * (playTime - s.first) / kTrailSeconds;   // le chemin s'efface du plus recent au plus ancien
+        ghost.life = 0.35f + 0.5f * (aliveTime - s.first) / kTrailSeconds;   // le chemin s'efface du plus recent au plus ancien
         particles().burst(s.second, ghost);
     }
     trail.clear();
@@ -1426,8 +1427,12 @@ void Game::stepPlaying(float dt)
         // Le Pere Noel appelle depuis la salle des serveurs, une fois la consigne lue
         santaCallStart(level, levelCount(), std::max(bannerTime + kCallAfterBanner, 0.8f));
     }
-    if (clockOn) world.timeLeft -= dt;
-    playTime += dt;
+    // Chrono et compte a rebours : seulement une fois la porte de l'atelier franchie (niveau 0)
+    if (clockOn) {
+        world.timeLeft -= dt;
+        playTime += dt;
+    }
+    aliveTime += dt;
     stuckTime += dt;
     Vector3 before = toV(world.player.pos);
     for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
@@ -1446,9 +1451,9 @@ void Game::stepPlaying(float dt)
         glitchFx(after, { 255, 200, 0, 255 }, { 255, 255, 255, 255 });
         feedback(0.05f, 0.3f, { 255, 160, 0, 255 }, 0.f);
     }
-    trail.push_back({ playTime, after });
-    while (!trail.empty() && playTime - trail.front().first > kTrailSeconds) trail.pop_front();
-    recordGhost();
+    trail.push_back({ aliveTime, after });
+    while (!trail.empty() && aliveTime - trail.front().first > kTrailSeconds) trail.pop_front();
+    if (clockOn) recordGhost();   // le fantome part de la porte, comme le chrono
 
     // Gravite qui s'inverse : le champ de vision s'ouvre d'un coup puis revient
     float gravitySign = world.gravity >= 0 ? 1.f : -1.f;
@@ -2186,7 +2191,7 @@ int Game::panelHeight() const
     for (int i = 0; i < rows; ++i) h += kRowShort + (kRowLong - kRowShort) * rowOpen[i];
     if (rows < (int)glitches.size()) h += kLockedRow;
     if (rows >= 2) h += kGaugeH;   // avec un seul bug, la jauge ne bouge jamais
-    if (playTime < kFooterTime) h += kFooterH;
+    if (aliveTime < kFooterTime) h += kFooterH;
     return (int)h + 6;
 }
 
@@ -2269,7 +2274,7 @@ void Game::drawGlitchPanel()
         DrawRectangle(x + 12, gy + 18, (int)((kPanelWidth - 24) * heat), 8, blink ? WHITE : gc);
         y += kGaugeH;
     }
-    if (playTime < kFooterTime) {
+    if (aliveTime < kFooterTime) {
         const char* keys = rows > 1 ? TextFormat("Touches 1-%d : activer / couper", rows) : "Touche 1 : activer / couper";
         DrawText(keys, x + 12, y + 4, 14, GRAY);
     }
@@ -2412,7 +2417,7 @@ void Game::drawPlayingHud(bool banner)
         drawShadowed(goal, gx + iw, h - 63, 20, gc);
     }
     drawCentered(TextFormat("%s  -  Cheminees : %d / %d%s", levelLabel(level), chimneysDelivered(world), chimneyCount(world),
-                            playTime < 20.f ? "  -  Echap : pause" : ""),
+                            aliveTime < 20.f ? "  -  Echap : pause" : ""),
                  h - 30, 16, { 230, 230, 240, 255 });
     if (canPickup(world)) drawCentered("[E] Ramasser", h - 120, 30, RAYWHITE);
     if (canDeliver(world)) drawCentered("[E] Livrer", h - 120, 30, RAYWHITE);

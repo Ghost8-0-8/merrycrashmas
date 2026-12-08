@@ -228,7 +228,8 @@ private:
     float newBugTime = 0.f;       // le bug tout juste debloque clignote au debut du niveau
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
-    float playTime = 0.f;
+    float playTime = 0.f;      // chrono de la partie (etoiles, record, fantome) : au niveau 0, part a la porte
+    float aliveTime = 0.f;     // temps passe dans le niveau, village compris (trainee, aides a l'ecran)
     bool bossPaused = false;      // menu pause ouvert pendant le boss : Reprendre y retourne
     bool levelPaused() const { return state == GameState::Paused && !bossPaused; }   // pause d'un niveau (pas du boss)
     bool clockOn = true;          // compte a rebours lance (niveau 0 : quand le lutin entre dans l'atelier)
