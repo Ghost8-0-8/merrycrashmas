@@ -23,11 +23,11 @@ const Spot kSpots[] = {
     { true, { 11.f, 7.4f, 7.f } },          // 1 : au plafond, coin nord-est derriere le grand mur (gravite)
     { true, { 0.f, 7.4f, 8.45f } },         // 2 : dans le haut du mur nord (gravite, puis clipping au plafond)
     { true, { -1.4f, 6.55f, 3.75f } },      // 3 : au-dessus du gouffre, en haut du pont de rennes du retour (rennes, saut)
-    { true, { 5.75f, 0.6f, 4.75f } },       // 4 : au-dessus du gouffre, au coin d'une dalle invisible (textures)
+    { true, { 1.f, 0.6f, 7.f } },           // 4 : dalle invisible isolee contre le mur nord, un saut a cote du chemin (textures)
     { true, { 1.f, 1.3f, -7.f } },          // 5 : en plein vide : sauter, l'attraper, revenir en arriere
     { true, { 3.f, 7.f, -2.9f } },          // 6 : dans le ciel, au bord du gouffre : y tomber, le monde boucle, se decaler
     { true, { 10.5f, 7.75f, -3.4f } },      // 7 : sur la baie du coin ferme, sous le plafond (miniature + gravite)
-    { true, { -6.75f, 0.5f, -4.6f } },      // 8 : sous la premiere presse, contre le mur (figer en haut)
+    { true, { 2.f, 3.f, 4.25f } },          // 8 : sur le toit du tunnel du tapis (gravite, rennes, ou ascenseur fige)
     { true, { 11.2f, 10.6f, 5.f } },        // 9 : sur le toit, a cote du trou du plafond (gravite, coupee au vol)
     { true, { -3.8f, -4.5f, 4.8f } },       // 10 : sous la bonde du puits (miniature + retour en arriere)
     { true, { 6.f, 7.9f, 6.f } },           // 11 : sous le plafond de la halle aux lasers (figer + gravite)

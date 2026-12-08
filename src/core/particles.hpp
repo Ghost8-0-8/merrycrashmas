@@ -30,6 +30,8 @@ public:
     void clear();
     // Neige qui tombe dans la piece (count = 0 : pas de neige)
     void setSnow(Vector3 min, Vector3 max, int count);
+    // Abri : pas de flocon dessine dans cette boite (interieur de l'atelier du village). Retire par setSnow
+    void setSnowShelter(Vector3 min, Vector3 max);
 
 private:
     struct P {
@@ -44,6 +46,8 @@ private:
     Flake flakes[400];
     int flakeCount = 0;
     Vector3 snowMin{}, snowMax{};
+    bool shelter = false;
+    Vector3 shelterMin{}, shelterMax{};
     float clock = 0.f;
 };
 
