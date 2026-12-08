@@ -1,4 +1,5 @@
 #include "level/level.hpp"
+#include "level/npc.hpp"
 #include "player/player.hpp"
 #include "raylib.h"
 #include "rlgl.h"
@@ -347,6 +348,8 @@ void level0(World& w)
     add(E, Kind::Wall, 3.75f, 8.75f, 0, 2.6f, 2.75f, 5.25f);
     chimney(E, { 7.5f, 3.6f, 4.f }, { 1.5f, 2.f, 1.5f },       // sur le bloc
             "Monte l'escalier de caisses : maintiens Espace pour sauter plus haut.");
+    addNpc({ -5.6f, 0.f, 17.2f }, TALK_VILLAGE, HAT_GREEN, 1.f);   // PNJ : au bord de l'allee
+    addNpc({ 5.3f, 0.f, 11.9f }, TALK_SNOWMAN, HAT_BLUE, 0.9f);    // PNJ : a cote du bonhomme de neige
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +376,7 @@ void level1(World& w)
     add(E, Kind::Wall, 6.5f, 9.5f, 0, 5.f, -7, -4);
     chimney(E, { 8.9f, 6.f, -6.4f }, { 1.2f, 2.f, 1.2f },      // C3 : sur le pilier
             "Marche au plafond jusqu'au-dessus du pilier, puis 1 pour retomber dessus.");
+    addNpc({ -9.5f, 0.f, -3.f }, TALK_GRAVITY, HAT_PURPLE, 1.f);   // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +417,7 @@ void level2(World& w)
     add(E, Kind::Wall, 6.f, 7.f, 0, 2.6f, 4.75f, 6.25f);
     chimney(E, { 9.f, 1.f, 5.5f }, { 1.2f, 2.f, 1.2f },
             "Bunker en brique : monte sur son toit en bois par les caisses, puis 2 pour passer a travers.");
+    addNpc({ -9.5f, 0.f, -3.f }, TALK_CLIP, HAT_GOLD, 0.95f);      // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -446,6 +451,7 @@ void level3(World& w)
     add(E, Kind::Wall, 9.75f, 10.25f, 0, h, 5.5f, 8.f);
     add(E, Kind::Wall, 10.f, 14.f, 0, h, 5.25f, 5.75f);
     chimney(E, { 12.f, 1.f, 7.f }, { 1.5f, 2.f, 1.5f }, "Reserve fermee : traverse son mur en bois (2).");
+    addNpc({ -10.5f, 0.f, -3.f }, TALK_REINDEER, HAT_BLUE, 1.05f); // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -480,6 +486,7 @@ void level4(World& w)
     reindeer(E, 11.f, -7.2f, 0, 1);
     add(E, Kind::Wall, 10.f, 14.f, 3.8f, 4.2f, 0.f, 3.f);
     chimney(E, { 12.5f, 5.2f, 1.5f }, { 1.5f, 2.f, 1.5f }, "Corniche : l'escalier de rennes (3) de l'autre rive y monte.");
+    addNpc({ -8.f, 0.f, -3.2f }, TALK_TEXTURES, HAT_GREEN, 0.9f);  // PNJ : pres du bord du gouffre
 }
 
 
@@ -512,6 +519,7 @@ void level5(World& w)
     reindeer(E, -4.8f, -5.f, 1, 0);
     chimney(E, { 5.f, 5.5f, -5.f }, { 1.5f, 2.f, 1.5f },
             "Monte l'escalier de rennes (3), saute vers la cheminee haute et livre en plein vol.");
+    addNpc({ -12.5f, 0.f, 1.5f }, TALK_ROLLBACK, HAT_GOLD, 1.f);    // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -558,6 +566,7 @@ void level6(World& w)
     add(E, Kind::Floor, -8.25f, -3.75f, 0, h, -5.25f, -4.75f);
     chimney(E, { -6.f, 1.f, -6.8f }, { 1.5f, 2.f, 1.5f },
             "Compartiment sud : avec 2 et 6, traverse le mur exterieur nord, tu reviens au sud.");
+    addNpc({ -10.5f, 0.f, -3.5f }, TALK_WRAP, HAT_PURPLE, 0.95f);  // PNJ : pres de l'ouverture ouest
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +619,7 @@ void level7(World& w)
     add(E, Kind::Floor, 5.75f, 6.25f, 0, 7.5f, -hz, -3.f);
     chimney(E, { 10.f, 1.f, -6.f }, { 1.5f, 2.f, 1.5f },
             "Coin ferme presque jusqu'au plafond : 7 puis 1, passe dans la fente du haut.");
+    addNpc({ -11.2f, 0.f, 0.9f }, TALK_SCALE, HAT_BLUE, 0.8f);     // PNJ : pres du depart (petit)
 }
 
 // ---------------------------------------------------------------------------
@@ -645,6 +655,7 @@ void level8(World& w)
     mover(E, Kind::Floor, -9.f, -7.f, -0.5f, 0.f, 6.f, 8.f, { 0, 6.f, 0 }, 3.f);
     chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f },
             "Ascenseur trop rapide : monte dessus et 8 quand il est en haut.");
+    addNpc({ -12.6f, 0.f, -2.4f }, TALK_FREEZE, HAT_GOLD, 1.f);    // PNJ : pres du depart
 }
 
 // ===========================================================================
@@ -694,6 +705,7 @@ void story1(World& w)
     floorRect(E, -12.6f, -10.6f, 5.2f, 7.6f, false);
     chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f },
             "La reserve n'a pas de sol : traverse son mur et marche sur un chemin invisible.");
+    addNpc({ -10.5f, 0.f, -3.f }, TALK_STORY1, HAT_PURPLE, 1.1f);  // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -749,6 +761,7 @@ void story2(World& w)
     add(E, Kind::Floor, 7.5f, 10.5f, 6.5f, 7.f, -hz, -5.f);
     chimney(E, { 8.6f, 1.f, -6.2f }, { 1.f, 2.f, 1.f },
             "Les rennes menent a l'ouverture nord : saute dans le vide, le monde boucle.");
+    addNpc({ -10.5f, 0.f, -1.5f }, TALK_STORY2, HAT_GREEN, 1.f);   // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -800,6 +813,7 @@ void story3(World& w)
     floorRect(E, -0.5f, 1.5f, -hz, -5.5f, false);
     chimney(E, { 0.9f, 1.f, -7.3f }, { 1.f, 2.f, 1.f },
             "Le conduit est en haut du mur : gravite inversee et miniature. Le sol est invisible.");
+    addNpc({ -11.5f, 0.f, -3.f }, TALK_STORY3, HAT_BLUE, 0.95f);   // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -848,6 +862,7 @@ void story4(World& w)
     add(E, Kind::Floor, 7.5f, 11.5f, 8.f, 9.f, -7.5f, -3.5f, false);
     chimney(E, { 10.f, 7.f, -6.f }, { 1.f, 2.f, 1.f },
             "L'ile est invisible, au-dessus du gouffre : gravite inversee, le monde boucle, tu l'atteins par dessous.");
+    addNpc({ -6.8f, 0.f, 0.8f }, TALK_STORY4, HAT_GOLD, 1.05f);    // PNJ : pres du depart
 }
 
 // ---------------------------------------------------------------------------
@@ -906,6 +921,8 @@ void finale(World& w)
     mover(E, Kind::Hazard, 8.5f, 10.5f, 4.2f, h, 7.25f, hz, { 0, 1.6f, 0 }, 0.8f);
     chimney(E, { 12.5f, 5.2f, 8.1f }, { 1.f, 2.f, 1.f },
             "Monte par l'escalier de rennes jusqu'a la corniche, puis fige le pare-feu quand il est en haut.");
+    addNpc({ -11.5f, 0.f, -3.f }, TALK_FINALE, HAT_PURPLE, 1.05f); // PNJ : pres du depart
+    addNpc({ 11.f, 0.f, -7.6f }, TALK_SCREEN, HAT_BLUE, 0.9f);     // PNJ : au pied de l'ecran bleu
 }
 
 // ---------------------------------------------------------------------------
@@ -1312,6 +1329,7 @@ void buildLevel(World& w, int index)
     townProps.clear();
     footprints.clear();
     moverTime = 0.f;
+    clearNpcs();   // lutins PNJ, poses par la fonction du niveau
     kBuilders[index](w);
     w.boundsMin = roomMin;
     w.boundsMax = roomMax;
@@ -3800,6 +3818,7 @@ void loadLevel()
     shingles = makeShingles();
     screenTex = makeScreen();
     loadWorldShader();
+    loadNpcs();
 }
 
 void unloadLevel()
@@ -3837,6 +3856,7 @@ void unloadLevel()
     snowTex = {};
     shingles = {};
     unloadWorldShader();
+    unloadNpcs();
 }
 
 void setWorldLighting(bool on) { lightingWanted = on; }
@@ -3954,6 +3974,7 @@ void drawLevel(const World& w, const Camera3D& camera)
         if (e.used && side > 0.f) usedChimneys.push_back({ p.x, p.y + e.size.y / 2, p.z });   // fumee apres le decor
     }
     for (const Entity* l : lasers) drawLaser(shaken(*l), t, w.frozen);   // additif : apres ce qu'il traverse
+    drawNpcs(w, camera, nearCutFace);   // lutins PNJ (fil de fer sans textures)
 
     if (!w.texturesVisible) { drawVoid(w, camera, true); return; }   // glitch textures : plus de sprites de decor
     drawGroundShadows(w, t);
@@ -4026,6 +4047,7 @@ void updateDoor(const World& w, float dt)
 
 bool updateMovers(World& w, float dt)
 {
+    updateNpcs(w, dt);   // lutins PNJ : animation (figee en deadlock), regard, bulle
     updateDoor(w, dt);
     if (w.frozen) return false;   // THREAD_DEADLOCK
     moverTime += dt;

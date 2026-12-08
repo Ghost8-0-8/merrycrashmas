@@ -5,6 +5,7 @@
 #include "glitches/registry.hpp"
 #include "glitches/screen_glitch.hpp"
 #include "level/level.hpp"
+#include "level/npc.hpp"
 #include "player/player.hpp"
 #include "ui/ui.hpp"
 #include "boss/boss.hpp"
@@ -2167,6 +2168,7 @@ void Game::drawPlayingHud(bool banner)
 {
     // Fond sous le chrono et la stabilite du HUD (Tache 3), dans le prolongement de celui des etoiles :
     // lisibles sur un sprite clair (bois, neige, renne tout pres de la camera)
+    if (state == GameState::Playing && completeDelay <= 0.f) drawNpcTalk();   // bulles des lutins PNJ, sous le HUD
     DrawRectangle(6, 6, 232, 52, { 0, 0, 0, 110 });
     drawHUD(world);
     drawRunHud();   // etoiles en direct, R maintenu (lot progression)
@@ -2205,6 +2207,17 @@ void Game::drawPlayingHud(bool banner)
     // Pas pendant le crash de fin de niveau : bannerTime y est fige (bandeau d'intro a moitie entre apres
     // un F5 du mode jury, bandeau de la phase 2 quand le serveur de la finale plante)
     if (banner && completeDelay <= 0.f) drawBanner();
+}
+
+// Bulles des lutins PNJ (npc.cpp), estompees sur le HUD central : bandeau, message, bas d'ecran, panneau
+void Game::drawNpcTalk()
+{
+    const float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
+    std::vector<Rectangle> avoid = { { 0.f, h - 130.f, w, 130.f } };
+    if (bannerTime > 0.f) avoid.push_back({ 0.f, h / 4.f - 10.f, w, 80.f });
+    if (toastTime > 0.f) avoid.push_back({ playCenterX() - 260.f, h * 0.26f - 30.f, 520.f, h / 4.f + 130.f - h * 0.26f });
+    if (panelHeight() > 0) avoid.push_back({ w - kPanelWidth - 10.f, 0.f, kPanelWidth + 10.f, (float)panelHeight() + 20.f });
+    drawNpcBubbles(world, camera, avoid);
 }
 
 void Game::drawHeatGauge()
