@@ -43,7 +43,8 @@ void playGlitchSfx(int sound, float pitch = 1.f);
 // Musique de fond, en streaming. A appeler a chaque frame : fondu enchaine vers `track`,
 // volume = settings().musicVolume (applique en direct).
 // MUSIC_BOSS : finale (boss.ogg, avec des glitchs) ; MUSIC_SANTA_EXE : combat contre SANTA.EXE (epicboss.ogg)
-enum MusicTrack { MUSIC_NONE, MUSIC_MENU, MUSIC_GAME, MUSIC_BOSS, MUSIC_SANTA_EXE, MUSIC_COUNT };
+// MUSIC_VICTORY : ecran de victoire (victory.ogg)
+enum MusicTrack { MUSIC_NONE, MUSIC_MENU, MUSIC_GAME, MUSIC_BOSS, MUSIC_SANTA_EXE, MUSIC_VICTORY, MUSIC_COUNT };
 void updateMusic(int track, float dt);
 // Menu pause : la musique en cours s'arrete la ou elle en est, et reprend au meme endroit
 void setMusicPaused(bool paused);

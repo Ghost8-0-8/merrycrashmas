@@ -1755,7 +1755,7 @@ void Game::update(float dt)
     bool santaExe = state == GameState::Boss || bossPaused;
     int track = santaExe ? MUSIC_SANTA_EXE : levelInfo(level).finale ? MUSIC_BOSS : MUSIC_GAME;
     setMusicPaused(state == GameState::Paused || fromPause);   // pause : la musique s'arrete aussi
-    updateMusic(inGame ? track : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
+    updateMusic(inGame ? track : state == GameState::Victory ? MUSIC_VICTORY : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
 
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
     camera.fovy = settings().fov;

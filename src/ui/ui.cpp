@@ -9,9 +9,10 @@ namespace {
 // --- Musique ---
 constexpr float kMusicFade = 1.f;   // secondes pour un fondu entrant ou sortant
 const char* const kMusicPaths[MUSIC_COUNT] = { nullptr, "assets/music/menu.ogg", "assets/music/ost1.ogg",
-                                               "assets/music/boss.ogg", "assets/music/epicboss.ogg" };
+                                               "assets/music/boss.ogg", "assets/music/epicboss.ogg",
+                                               "assets/music/victory.ogg" };
 // Volume propre a chaque morceau (boss.ogg est mixe plus bas que les autres)
-const float kMusicTrackGain[MUSIC_COUNT] = { 0.f, 1.f, 1.f, 1.45f, 1.9f };
+const float kMusicTrackGain[MUSIC_COUNT] = { 0.f, 1.f, 1.f, 1.45f, 1.9f, 1.f };
 Music music[MUSIC_COUNT]{};
 bool musicOk[MUSIC_COUNT]{};
 float musicGain[MUSIC_COUNT]{};      // 0 a 1, suit le fondu
