@@ -1805,6 +1805,15 @@ void Game::update(float dt)
         for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
         for (Glitch* g : active) g->update(world, dt);
         updatePlayer(world, dt, readPlayerInput(camYaw, camUp < 0));
+        if (isOutOfLevel(world)) {
+            // Sorti de la salle (miniature par un conduit, gravite) : retour au depart, le patch reste en main
+            // (respawnPlayer le reposerait sur la pile, et le boss n'aurait plus assez de patchs)
+            bool patch = world.carryingGift;
+            world.carryingGift = false;
+            respawnPlayer(world);
+            world.carryingGift = patch;
+            spawnFx();
+        }
         updateNpcs(world, dt);   // lutins de la salle : regard et bulles (astuces contre SANTA.EXE)
         updateCamera(dt, world.player.pos);
         bossUpdate(world, dt);
