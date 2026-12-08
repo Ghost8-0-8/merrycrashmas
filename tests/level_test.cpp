@@ -36,6 +36,7 @@ void playSnowStep(float) {}
 void playDoorSfx(int) {}
 void playGlitchSfx(int, float) {}
 void updateMusic(int, float) {}
+void musicRewind(float) {}
 
 namespace {
 constexpr float kDt = 1.f / 120.f;   // pas fixe du jeu (Game::kFixedStep)
