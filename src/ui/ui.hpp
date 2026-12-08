@@ -7,6 +7,8 @@ void drawHUD(const World&);
 void playSfx(int id);
 // Voix robot "bug ajoute" : a jouer quand l'ecran de niveau termine s'affiche (volume des effets)
 void playLevelUp();
+// Voix du Pere Noel corrompu (assets/sfx/robot/lastlevel.ogg) : "Ho, ho, ho. Joie, joie, joyeux Noel", finale
+void playSantaVoice();
 // Clic sur un bouton de menu (meme son que le ramassage d'un cadeau : collectgift.ogg)
 void playMenuClick();
 // Survol d'un bouton de menu : meme son, plus aigu et plus doux

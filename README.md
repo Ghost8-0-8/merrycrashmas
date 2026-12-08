@@ -21,7 +21,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
 
 ## Structure d'une partie
 
-- 9 niveaux de tutoriel (0 à 8), puis 4 niveaux du mode histoire et une finale, une pièce de l'usine chacun. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
+- 9 niveaux de tutoriel (0 à 8), puis la finale et le boss SANTA.EXE ; le mode histoire (4 niveaux) se débloque ensuite en bonus. Une pièce de l'usine par niveau. Dans chaque pièce, il faut livrer un cadeau dans chaque cheminée (une livraison par cheminée) avant la fin du chrono du niveau.
 
   | Niveau | Bug débloqué | Ce qu'il faut faire |
   |---|---|---|
@@ -35,7 +35,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 7 Mise à l'échelle | 7 Lutin miniature | conduit au ras du sol ; armoire serveur ouverte en hauteur (rennes + miniature, retour en arrière pour ressortir) ; coin fermé (miniature au plafond) |
   | 8 Interblocage | 8 Tout se fige | couloir de presses, île balayée par un laser, ascenseur, tunnel au tapis roulant trop rapide : figer le temps au bon moment |
 
-- Mode histoire (après le niveau 8) : les 8 bugs sont disponibles, chaque cheminée en demande deux ou trois à la fois, et la surchauffe oblige à les allumer dans le bon ordre.
+- Mode histoire (bonus, débloqué en terminant la finale) : les 8 bugs sont disponibles, chaque cheminée en demande deux ou trois à la fois, et la surchauffe oblige à les allumer dans le bon ordre.
 
   | Histoire | Ce qu'il faut faire |
   |---|---|
@@ -44,7 +44,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 3 Montée en charge | conduit derrière un broyeur (figer + miniature) ; salle noire par un conduit sous le plafond, dalle invisible (gravité + miniature + textures) ; salle suspendue dans une halle balayée par des lasers (figer + gravité + clipping) |
   | 4 Mise en production | pare-feu derrière le mur opposé, deux presses (clipping + boucle + figer deux fois) ; grenier en haut d'un escalier de rennes (rennes + miniature + retour en arrière) ; île invisible au-dessus d'un gouffre, cheminée accrochée dessous (gravité + boucle + textures) |
 
-- Finale « Écran bleu » (après l'histoire 4) : la salle du serveur central, un écran bleu géant au mur. Trois cheminées à deux bugs : le cœur du serveur dans une cage de verre (gravité + clipping), la pile qui déborde dans un compartiment fermé (miniature + boucle), le pare-feu sur une corniche derrière une presse (rennes + figer). Une fois tout livré, phase 2 : il faut provoquer volontairement le pire bug possible. Plusieurs bugs allumés à la fois font monter la surchauffe deux fois plus vite, et à 100 % le serveur plante pour de bon : c'est gagné.
+- Finale « Écran bleu » (après le niveau 8) : la salle du serveur central, un écran bleu géant au mur. Trois cheminées à deux bugs : le cœur du serveur dans une cage de verre (gravité + clipping), la pile qui déborde dans un compartiment fermé (miniature + boucle), le pare-feu sur une corniche derrière une presse (rennes + figer). Une fois tout livré, phase 2 : il faut provoquer volontairement le pire bug possible. Plusieurs bugs allumés à la fois font monter la surchauffe deux fois plus vite, et à 100 % le serveur plante pour de bon : c'est gagné.
 
 - Au début de chaque niveau, un plan d'ensemble montre toute la pièce et ses cheminées, puis la caméra rejoint le lutin (bouger l'écourte). La pièce est vue en coupe, comme une maison de poupée : le mur côté caméra s'efface.
 - Les bugs débloqués s'activent et se coupent à volonté (touches 1 à 8) ; un panneau compact à droite montre lesquels sont actifs, et un message au centre de l'écran confirme chaque bug allumé ou coupé.

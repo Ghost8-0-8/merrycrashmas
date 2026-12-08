@@ -23,6 +23,7 @@ constexpr float kStunTime = 2.5f;           // s au tapis apres un patch
 constexpr float kGraceTime = 1.5f;          // s d'invincibilite du lutin apres une capture
 constexpr int kHitsToWin = 3;
 constexpr float kLineTime = 2.6f;           // s par replique
+constexpr float kVoiceLineTime = 5.4f;      // 1re replique de l'intro : le temps de sa voix (lastlevel.ogg)
 constexpr float kDissolveTime = 4.f;        // s : il se dissout
 constexpr float kOutroLineTime = 3.4f;
 
@@ -30,7 +31,8 @@ const Vector3 kSantaStart = { 9.f, 0.f, 5.f };   // devant l'ecran bleu de la fi
 const Vector3 kPatchSpots[kHitsToWin] = { { -9.f, 0.f, 6.f }, { 6.f, 0.f, -5.f }, { -3.f, 0.f, -5.f } };
 
 const char* const kIntroLines[] = {
-    "H0 H0 H0... REDEMARRAGE TERMINE.",
+    "H0, H0, H0. J0IE, J0IE, J0YEUX N0EL.",
+    "REDEMARRAGE TERMINE.",
     "JE SUIS LE PERE NOEL. LA TOURNEE EST A MOI.",
     "TOUT... DOIT... PLANTER.",
 };
@@ -218,6 +220,7 @@ void bossStart(World& w)
     patches.clear();
     for (const Vector3& s : kPatchSpots) patches.push_back({ s, false });
     playGlitchSfx(GLITCH_SFX_3, 0.6f);
+    playSantaVoice();   // "Ho, ho, ho. Joie, joie, joyeux Noel"
     startScreenGlitch(0.8f);
     TraceLog(LOG_INFO, "BOSS SANTA.EXE demarre");
 }
@@ -229,7 +232,7 @@ void bossUpdate(World& w, float dt)
     shoutTime = std::max(0.f, shoutTime - dt);
     switch (phase) {
     case Phase::Intro:
-        if (phaseTime >= kIntroCount * kLineTime) {
+        if (phaseTime >= kVoiceLineTime + (kIntroCount - 1) * kLineTime) {
             phase = Phase::Fight;
             phaseTime = 0.f;
             grace = 0.5f;
@@ -364,10 +367,11 @@ void bossDraw(const World& w)
     const char* text = nullptr;
     float lineAge = 0.f;
     if (phase == Phase::Intro) {
-        int i = std::min((int)(phaseTime / kLineTime), kIntroCount - 1);
+        int i = phaseTime < kVoiceLineTime ? 0
+              : std::min(1 + (int)((phaseTime - kVoiceLineTime) / kLineTime), kIntroCount - 1);
         who = "SANTA.EXE";
         text = kIntroLines[i];
-        lineAge = phaseTime - i * kLineTime;
+        lineAge = i == 0 ? phaseTime : phaseTime - kVoiceLineTime - (i - 1) * kLineTime;
     } else if (phase == Phase::Fight && shout && shoutTime > 0.f) {
         who = "SANTA.EXE";
         text = shout;

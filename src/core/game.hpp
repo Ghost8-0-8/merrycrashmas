@@ -71,6 +71,10 @@ private:
     void crash(const char* title, const char* text);   // chute, piege, surchauffe : retour au depart, compte
     void completeLevel();          // niveau fini : confettis, etoiles, crash anime puis ecran bleu de fin
     void finishRun();              // niveau fini : etoiles, record, sauvegarde (ni en mode jury, ni apres F5)
+    bool bossUnlocked() const;
+    bool levelDone(int index) const;        // termine au moins une fois (record)
+    bool isUnlocked(int index) const;       // jouable dans Choisir un niveau (finale apres le 8, histoire apres la finale)
+    int continueLevel() const;              // niveau du bouton Continuer          // finale terminee (ou mode jury) : boss dans Choisir un niveau
     int bestStars(int index) const;     // record d'etoiles (sauvegarde ou session en cours)
     float bestTime(int index) const;    // meilleur temps (s), 0 si jamais termine
     void drawRunHud();             // en jeu : chrono, objectif et etoiles encore possibles, R maintenu

@@ -441,8 +441,25 @@ int drawWrapped(const char* text, int x, int y, int maxW, int size, Color c)
     return lines * (size + 6);
 }
 
-// Position dans le menu Choisir un niveau : en-tete TUTORIEL, niveaux, en-tete MODE HISTOIRE, histoires
-int levelSelectRow(int index) { return index + 1 + (index >= firstStoryLevel() ? 1 : 0); }
+// Parcours : niveaux 0 a 8, finale, boss (SANTA.EXE) ; le mode histoire est un bonus, debloque par la finale
+int finaleIndex() { return levelCount() - 1; }
+bool isStory(int index) { return index >= firstStoryLevel() && index < finaleIndex(); }
+// Niveau apres `index` : levelCount() = boss (apres la finale), -1 = fin (derniere histoire)
+int nextLevelIndex(int index)
+{
+    if (index == firstStoryLevel() - 1) return finaleIndex();
+    if (index == finaleIndex()) return levelCount();
+    return index + 1 < finaleIndex() ? index + 1 : -1;
+}
+
+// Position dans le menu Choisir un niveau : en-tete TUTORIEL, niveaux 0-8, finale, boss,
+// en-tete MODE HISTOIRE, histoires (index == levelCount() : boss)
+int levelSelectRow(int index)
+{
+    if (index >= levelCount()) return firstStoryLevel() + 2;
+    if (index == finaleIndex()) return firstStoryLevel() + 1;
+    return index < firstStoryLevel() ? index + 1 : index + 4;
+}
 
 // Petit cadenas (niveau verrouille)
 void drawLock(int x, int y, Color c)
@@ -796,8 +813,8 @@ void Game::finishRun()
     if (juryMode || juryRun) return;   // soutenance : la sauvegarde n'est pas touchee
     Settings& st = settings();
     bool save = bonusSave;
-    if (level + 1 < levelCount() && level + 1 > st.maxLevelReached) {
-        st.maxLevelReached = level + 1;   // le niveau suivant est debloque
+    if (int nxt = nextLevelIndex(level); nxt >= 0 && nxt < levelCount() && nxt > st.maxLevelReached) {
+        st.maxLevelReached = nxt;   // le niveau suivant est debloque (apres le 8 : la finale)
         save = true;
     }
     if (slot && !skipped) {
@@ -1280,7 +1297,9 @@ void Game::updatePlaying(float dt)
         fxGlitch = std::max(fxGlitch, 0.3f + 0.7f * crash);
         if (completeDelay <= 0.f) {
             openMenu(GameState::LevelComplete);
-            playLevelUp();
+            // Avant la finale : la voix de SANTA.EXE ("Ho, ho, ho. Joie, joie, joyeux Noel") au lieu de "bug ajoute"
+            if (nextLevelIndex(level) == finaleIndex()) playSantaVoice();
+            else playLevelUp();
         }
         return;
     }
@@ -1486,7 +1505,7 @@ void Game::openMenu(GameState s)
     Settings& st = settings();
     switch (s) {
     case GameState::MainMenu: {
-        int cont = std::min(lastUnlocked(), levelCount() - 1);
+        int cont = continueLevel();
         if (cont > 0) menu.button(ID_CONTINUE, TextFormat("Continuer  (%s)", levelLabel(cont)));   // rien a continuer au premier lancement
         menu.button(ID_NEW_GAME, "Nouvelle partie");
         menu.button(ID_LEVEL_SELECT, "Choisir un niveau");
@@ -1501,14 +1520,21 @@ void Game::openMenu(GameState s)
         // levelSelectRow() doit suivre cet ordre.
         // Niveaux + 2 en-tetes + Retour : doit tenir en 720 px, ligne d'aide comprise et au-dessus du
         // bandeau "MODE JURY" (h - 28), lignes resserrees si besoin
-        menu.compact(std::min(Menu::kTightItemH, (GetScreenHeight() / 2 + 170) / (levelCount() + 3)));
+        menu.compact(std::min(Menu::kTightItemH, (GetScreenHeight() / 2 + 170) / (levelCount() + 4)));
         menu.header("TUTORIEL");
-        for (int i = 0; i < levelCount(); ++i) {
-            if (i == firstStoryLevel()) menu.header("MODE HISTOIRE");
-            menu.button(ID_LEVEL_0 + i,
-                        i <= lastUnlocked() ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
-                                            : TextFormat("%s - ???", levelLabel(i)),
-                        i <= lastUnlocked());
+        {
+            auto levelButton = [&](int i) {
+                menu.button(ID_LEVEL_0 + i,
+                            isUnlocked(i) ? TextFormat("%s - %s", levelLabel(i), levelInfo(i).name)
+                                          : TextFormat("%s - ???", levelLabel(i)),
+                            isUnlocked(i));
+            };
+            for (int i = 0; i < firstStoryLevel(); ++i) levelButton(i);
+            levelButton(finaleIndex());
+            // Combat contre SANTA.EXE : rejouable une fois la finale terminee (ID_LEVEL_0 + levelCount())
+            menu.button(ID_LEVEL_0 + levelCount(), bossUnlocked() ? "Boss - SANTA.EXE" : "Boss - ???", bossUnlocked());
+            menu.header("MODE HISTOIRE  (BONUS)");
+            for (int i = firstStoryLevel(); i < finaleIndex(); ++i) levelButton(i);
         }
         menu.button(ID_BACK, "Retour");
         break;
@@ -1549,8 +1575,11 @@ void Game::openMenu(GameState s)
         completeTime = GetTime();   // les etoiles apparaissent une a une
         starsShown = 0;
         // Apres l'histoire 4 : la finale ; apres la finale : boss (Tache 3) puis victoire
-        menu.button(ID_NEXT_LEVEL, level + 1 >= levelCount() ? "Continuer"
-                                   : levelInfo(level + 1).finale ? "Affronter l'ecran bleu" : "Niveau suivant");
+        {
+            int nxt = nextLevelIndex(level);
+            menu.button(ID_NEXT_LEVEL, nxt < 0 ? "Terminer" : nxt >= levelCount() ? "Continuer"
+                                       : nxt == finaleIndex() ? "Affronter l'ecran bleu" : "Niveau suivant");
+        }
         menu.button(ID_REPLAY, "Rejouer  (battre le record)");
         menu.button(ID_MAIN_MENU, "Menu principal");
         break;
@@ -1587,7 +1616,7 @@ void Game::handleMenu(int id)
     }
     if (id >= ID_LEVEL_0) { transitionTo(Go::Level, id - ID_LEVEL_0); return; }
     switch (id) {
-    case ID_CONTINUE: transitionTo(Go::Level, std::min(lastUnlocked(), levelCount() - 1)); break;
+    case ID_CONTINUE: transitionTo(Go::Level, continueLevel()); break;
     case ID_NEW_GAME: transitionTo(Go::Level, 0); break;
     case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
     case ID_SETTINGS: openMenu(GameState::Settings); break;
@@ -1597,7 +1626,10 @@ void Game::handleMenu(int id)
     case ID_RESUME: resume(); break;
     case ID_RESTART: transitionTo(Go::Restart); break;
     case ID_MAIN_MENU: transitionTo(Go::MainMenu); break;
-    case ID_NEXT_LEVEL: nextLevel(); break;
+    case ID_NEXT_LEVEL:   // derniere histoire : fin du bonus, retour au menu
+        if (nextLevelIndex(level) < 0) transitionTo(Go::MainMenu);
+        else nextLevel();
+        break;
     case ID_REPLAY: transitionTo(Go::Replay); break;
     case ID_EXTEND:   // chrono ecoule : on reprend avec les livraisons deja faites (l'etoile du temps est perdue)
         world.timeLeft = kExtendTime;
@@ -1616,12 +1648,38 @@ int Game::lastUnlocked() const
     return juryMode ? levelCount() - 1 : settings().maxLevelReached;
 }
 
+bool Game::levelDone(int index) const { return bestTime(index) > 0.f || bestStars(index) > 0; }
+
+bool Game::isUnlocked(int index) const
+{
+    if (juryMode) return true;
+    const int reached = settings().maxLevelReached;
+    if (index == finaleIndex()) return reached >= firstStoryLevel();   // niveau 8 termine
+    if (isStory(index)) return levelDone(finaleIndex()) && (index == firstStoryLevel() || levelDone(index - 1));
+    return index <= reached;
+}
+
+int Game::continueLevel() const
+{
+    const int reached = settings().maxLevelReached;
+    if (reached < firstStoryLevel()) return std::min(reached, firstStoryLevel() - 1);
+    if (!levelDone(finaleIndex())) return finaleIndex();
+    for (int i = firstStoryLevel(); i < finaleIndex(); ++i)   // bonus : premiere histoire pas encore terminee
+        if (isUnlocked(i) && !levelDone(i)) return i;
+    return finaleIndex();
+}
+
+bool Game::bossUnlocked() const
+{
+    return juryMode || bestTime(levelCount() - 1) > 0.f || bestStars(levelCount() - 1) > 0;
+}
+
 void Game::nextLevel() { transitionTo(Go::NextLevel); }
 
 void Game::transitionTo(Go action, int index)
 {
     if (transit.waiting()) return;   // double clic : seule la premiere action compte
-    int target = action == Go::Level ? index : action == Go::NextLevel ? level + 1 : level;
+    int target = action == Go::Level ? index : action == Go::NextLevel ? nextLevelIndex(level) : level;
     // Carte de titre facon demarrage de serveur : niveau et nom, ou ce qui se charge ; rien pour un recommencement
     std::string title, sub;
     Transition::Speed speed = Transition::Speed::Level;
@@ -1648,6 +1706,12 @@ void Game::runTransition()
 {
     switch (goAction) {
     case Go::Level:
+        if (goLevel >= levelCount()) {   // Choisir un niveau > Boss : salle de la finale, puis SANTA.EXE
+            startLevel(levelCount() - 1);
+            goToNextLevel();
+            break;
+        }
+        [[fallthrough]];
     case Go::Replay:
     case Go::Restart:
         play(goLevel);   // plan d'ensemble sauf pour un recommencement (etat du clic : jeu, pause, defaite)
@@ -1665,7 +1729,7 @@ void Game::runTransition()
 
 void Game::goToNextLevel()
 {
-    if (level + 1 < levelCount()) play(level + 1);
+    if (int nxt = nextLevelIndex(level); nxt >= 0 && nxt < levelCount()) play(nxt);
     else {
         world.stability = 1.f;
         bossStart(world);
@@ -1905,28 +1969,32 @@ void Game::drawLevelCompleteText(int y)
         drawWrapped("Il redemarre enfin, sans ses bugs. La tournee du Pere Noel peut partir.", x1, ry, colW, 22, SKYBLUE);
         return;
     }
-    if (level + 1 >= levelCount() || levelInfo(level + 1).finale) {
+    const int nxt = nextLevelIndex(level);
+    if (nxt < 0) {   // derniere histoire (bonus)
+        DrawText("MODE HISTOIRE TERMINE", x1, ry, 24, GOLD);
+        ry += 38;
+        ry += 8 + drawWrapped("Tous les tests du serveur sont passes. Il ne reste plus un seul bug.", x1, ry, colW, 26, RAYWHITE);
+        drawWrapped("Le Pere Noel t'embauche. En CDI. Meme le 25.", x1, ry, colW, 22, SKYBLUE);
+        return;
+    }
+    if (nxt == finaleIndex()) {
         DrawText("DERNIER TEST REUSSI", x1, ry, 24, GOLD);
         ry += 38;
         ry += drawWrapped("Le serveur central ne repond plus...", x1, ry, colW, 26, RAYWHITE);
         ry += 8 + drawWrapped("Un ecran bleu geant bloque la tournee.", x1, ry + 8, colW, 22, SKYBLUE);
         ry += 8 + drawWrapped("Le Pere Noel compte sur toi.", x1, ry, colW, 22, SKYBLUE);
-        if (level + 1 < levelCount())
-            drawWrapped("FINALE : livre ses cheminees, puis fais-le planter pour de bon.", x1, ry + 8, colW, 20, GOLD);
+        drawWrapped("FINALE : livre ses cheminees, puis fais-le planter pour de bon.", x1, ry + 8, colW, 20, GOLD);
         return;
     }
-    if (levelInfo(level + 1).bugs <= levelInfo(level).bugs) {
-        // Pas de nouveau bug : entree dans le mode histoire, ou test suivant
-        bool entering = level + 1 == firstStoryLevel();
-        DrawText(entering ? "MODE HISTOIRE DEBLOQUE" : "TEST SUIVANT", x1, ry, 24, GOLD);
+    if (levelInfo(nxt).bugs <= levelInfo(level).bugs) {
+        // Pas de nouveau bug : test suivant du mode histoire
+        DrawText("TEST SUIVANT", x1, ry, 24, GOLD);
         ry += 38;
-        ry += 8 + drawWrapped(TextFormat("%s : %s", levelLabel(level + 1), levelInfo(level + 1).name), x1, ry, colW, 30, RAYWHITE);
-        drawWrapped(entering ? "Fini le tutoriel : tous les bugs a la fois, chaque cheminee en demande plusieurs."
-                             : levelInfo(level + 1).intro,
-                    x1, ry, colW, 20, SKYBLUE);
+        ry += 8 + drawWrapped(TextFormat("%s : %s", levelLabel(nxt), levelInfo(nxt).name), x1, ry, colW, 30, RAYWHITE);
+        drawWrapped(levelInfo(nxt).intro, x1, ry, colW, 20, SKYBLUE);
         return;
     }
-    int unlocked = levelInfo(level + 1).bugs - 1;   // bug debloque pour le niveau suivant
+    int unlocked = levelInfo(nxt).bugs - 1;   // bug debloque pour le niveau suivant
     if (unlocked >= 0 && unlocked < (int)glitches.size()) {
         const Glitch* g = glitches[unlocked].get();
         DrawText("NOUVEAU BUG DEBLOQUE", x1, ry, 24, GOLD);
@@ -1964,7 +2032,7 @@ void Game::drawMenuScreen()
             Rectangle r = menu.itemRect(levelSelectRow(i));
             if (r.width <= 0.f) continue;
             float cy = r.y + r.height / 2.f;
-            if (i > lastUnlocked()) {
+            if (!isUnlocked(i)) {
                 drawLock((int)r.x + 14, (int)cy - 10, ColorAlpha({ 110, 110, 120, 255 }, a));
                 continue;
             }
@@ -1974,6 +2042,10 @@ void Game::drawMenuScreen()
             float best = bestTime(i);
             if (best > 0.f) DrawText(formatTime(best).c_str(), (int)(r.x + r.width + 104.f), (int)cy - 9, 18, ColorAlpha(RAYWHITE, a));
             if (hasBonus(i)) drawBonusIcon(r.x + r.width + 190.f, cy - 9.f, 18.f, bonusFound(i), a);   // fichier corrompu
+        }
+        if (!bossUnlocked()) {   // boss : cadenas tant que la finale n'est pas terminee
+            Rectangle r = menu.itemRect(levelSelectRow(levelCount()));
+            if (r.width > 0.f) drawLock((int)r.x + 14, (int)(r.y + r.height / 2.f) - 10, ColorAlpha({ 110, 110, 120, 255 }, a));
         }
         drawBonusTotal(a);
         break;
@@ -2758,7 +2830,7 @@ void Game::captureTransition(const std::string& go)
 {
     // Comme le joueur : bouton du menu ouvert (menu=...), ou R maintenu en jeu
     if (go == "hold") transitionTo(Go::Restart);
-    else if (!go.empty() && go[0] >= '0' && go[0] <= '9') handleMenu(ID_LEVEL_0 + std::min(std::atoi(go.c_str()), levelCount() - 1));
+    else if (!go.empty() && go[0] >= '0' && go[0] <= '9') handleMenu(ID_LEVEL_0 + std::min(std::atoi(go.c_str()), levelCount()));   // levelCount() : boss
     else if (go == "next") handleMenu(ID_NEXT_LEVEL);
     else if (go == "replay") handleMenu(ID_REPLAY);
     else if (go == "restart") handleMenu(ID_RESTART);
