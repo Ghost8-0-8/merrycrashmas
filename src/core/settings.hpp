@@ -24,6 +24,7 @@ struct Settings {
     static constexpr int kMaxSavedLevels = 16;
     float bestTime[kMaxSavedLevels] = {};   // meilleur temps (s), 0 = jamais termine
     int stars[kMaxSavedLevels] = {};        // meilleur nombre d'etoiles, 0 a 3
+    bool bonus[kMaxSavedLevels] = {};       // fichier corrompu trouve (ligne bonus<i>, level/bonus.hpp)
 };
 
 Settings& settings();

@@ -78,6 +78,7 @@ private:
     void recordGhost();
     void drawRecordGhost();        // dans BeginMode3D, apres le lutin
     void drawGhostHud(int x, int y);
+    void bonusFx();                // fichier corrompu ramasse (level/bonus.hpp) : message, son, particules
 
     // Retours visuels : secousse de camera, flash, parasites a l'ecran (reglages en haut de game.cpp)
     // shakeMeters : amplitude de secousse voulue (m), glitch : parasites 0 a 1, flash : couleur et opacite
@@ -110,6 +111,7 @@ private:
     int panelHeight() const;       // hauteur du panneau des bugs en px (0 : pas de panneau)
     void drawBanner();
     void drawPlayingHud(bool banner = true);
+    void drawNpcTalk();            // bulles des lutins PNJ (npc.cpp), estompees sur le HUD central
     void drawHeatGauge();          // surchauffe au-dessus du lutin : la ou le joueur regarde
 
     // Effets (particules, secousses, flash) : rendent le jeu plus vivant
