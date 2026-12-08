@@ -191,6 +191,7 @@ private:
     Camera3D camera{};
     float camYaw = 0.f;
     float camPitch = 0.35f;
+    Vector3 camLead{};   // avance de la visee dans le sens de la course (lissee)
     float camUp = 1.f;   // 1 normal, -1 retourne (gravite inversee), interpole
     float camTargetY = 0.f;   // hauteur visee, lissee (sauts moins secs)
     float camRoll = 0.f;      // 0 normal, pi retourne : la camera roule pendant le retournement

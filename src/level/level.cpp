@@ -1395,10 +1395,14 @@ constexpr float kCutDecor = 0.3f;   // m : decor plaque a moins de cette distanc
 // dans la piece, le voit tomber au lieu de fixer le mur
 void updateCutAway(Vector3 cam, Vec3 pl)
 {
-    // Village (niveau 0) : les murs de l'atelier sont de vraies facades et le village est hors
-    // de la piece ; pas de vue en coupe (la camera est ramenee devant les murs a l'interieur)
+    // Village (niveau 0) : dehors, les murs de l'atelier sont de vraies facades (pas de coupe) ;
+    // lutin dans l'atelier et camera restee dehors (passage de la porte) : on coupe le mur entre les deux
     if (hasTown) {
-        cutFace[0] = cutFace[1] = cutFace[2] = cutFace[3] = false;
+        bool inside = pl.x > roomMin.x && pl.x < roomMax.x && pl.z > roomMin.z && pl.z < roomMax.z;
+        cutFace[0] = inside && cam.x < roomMin.x;
+        cutFace[1] = inside && cam.x > roomMax.x;
+        cutFace[2] = inside && cam.z < roomMin.z;
+        cutFace[3] = inside && cam.z > roomMax.z;
         return;
     }
     cutFace[0] = cam.x < roomMin.x || pl.x < roomMin.x - kThick;
@@ -1410,6 +1414,11 @@ void updateCutAway(Vector3 cam, Vec3 pl)
 // Mur exterieur entre la camera et la piece
 bool cutAway(const World& w, const Entity& e)
 {
+    // Village : seuls les murs de l'atelier sont coupes, jamais le sol enneige ni les maisons
+    if (hasTown && (e.kind != Kind::Wall || e.pos.x - e.size.x / 2 < roomMin.x - kThick - 0.01f
+                    || e.pos.x + e.size.x / 2 > roomMax.x + kThick + 0.01f || e.pos.z - e.size.z / 2 < roomMin.z - kThick - 0.01f
+                    || e.pos.z + e.size.z / 2 > roomMax.z + kThick + 0.01f))
+        return false;
     return isOuterShell(w, e)
         && ((cutFace[0] && e.pos.x < roomMin.x) || (cutFace[1] && e.pos.x > roomMax.x)
             || (cutFace[2] && e.pos.z < roomMin.z) || (cutFace[3] && e.pos.z > roomMax.z));
@@ -3961,10 +3970,12 @@ void drawLevel(const World& w, const Camera3D& camera)
     drawVoid(w, camera, false);
     if (hasHearth) drawFireplace(t);
     drawWindows(t);
-    if (hasDoor) drawDoor();
+    // Village, lutin entre : le mur avant est coupe, la porte et la facade decoree aussi
+    const bool frontCut = hasTown && cutFace[3];
+    if (hasDoor && !frontCut) drawDoor();
     if (hasTown) {
         drawTown(camera, t);
-        drawWorkshopExterior(t);
+        if (!frontCut) drawWorkshopExterior(t);
     }
     drawDecor(camera, t);
     drawGlows(w, camera, t);

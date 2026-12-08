@@ -61,8 +61,14 @@ float hash01(int i)
 }
 
 // --- Camera troisieme personne ---
-constexpr float kCamDistance = 7.f;
-constexpr float kCamTargetHeight = 1.f;
+constexpr float kCamDistance = 8.5f;
+constexpr float kCamTargetHeight = 1.6f;      // vise au-dessus de la tete : le lutin dans le tiers bas de l'image
+// Cadrage : visee decalee sur le cote (le lutin ne masque plus l'objectif) et en avance dans le
+// sens de la course (on voit ou on va). Reduits quand la camera est rapprochee par un mur.
+constexpr float kCamShoulder = 0.7f;          // m vers la droite de l'ecran
+constexpr float kCamLeadTime = 0.22f;         // s d'avance sur la vitesse horizontale
+constexpr float kCamLeadMax = 1.4f;           // m
+constexpr float kCamLeadSmoothing = 2.5f;     // l'avance se met en place en douceur
 constexpr float kMouseSensitivity = 0.003f;
 constexpr float kCamSmoothing = 10.f;
 constexpr float kCamMargin = 0.25f;           // distance minimale camera / mur, a taille normale (lutin : 0,3)
@@ -926,6 +932,19 @@ void Game::updateCamera(float dt, Vec3 p)
     if (std::fabs(target.y - camTargetY) > 1e-4f) {
         float back = std::min(0.5f * margin, std::fabs(target.y - p.y));
         target.y += target.y > p.y ? -back : back;
+    }
+    // Visee decalee : sur le cote (epaule) et en avance dans le sens de la course, jamais dans un mur
+    {
+        const Vec3& v = world.player.vel;
+        float lx = v.x * kCamLeadTime, lz = v.z * kCamLeadTime, ll = std::sqrt(lx * lx + lz * lz);
+        if (ll > kCamLeadMax) { lx *= kCamLeadMax / ll; lz *= kCamLeadMax / ll; }
+        float kl = snap ? 1.f : 1.f - std::exp(-kCamLeadSmoothing * dt);
+        camLead.x += (lx * scale - camLead.x) * kl;
+        camLead.z += (lz * scale - camLead.z) * kl;
+        float room = camDist > 0.f ? std::clamp(camDist / dist, 0.3f, 1.f) : 1.f;   // pres d'un mur : on recentre
+        float sh = kCamShoulder * scale * room * up;   // gravite inversee : l'ecran est en miroir
+        Vector3 offset = { camLead.x * room - std::cos(camYaw) * sh, 0.f, camLead.z * room + std::sin(camYaw) * sh };
+        target = unoccluded(world, target, { target.x + offset.x, target.y, target.z + offset.z }, margin);
     }
     bool targetFree = !insideSolid(world, target, margin);   // faux : lutin dans un mur (clipping)
 
