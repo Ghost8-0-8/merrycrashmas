@@ -1,5 +1,6 @@
 #include "level/npc.hpp"
 #include "utils/spritesheet.hpp"
+#include "boss/santa.hpp"
 #include "raylib.h"
 #include "rlgl.h"
 #include <algorithm>
@@ -77,6 +78,10 @@ const Talk kTalks[TALK_COUNT] = {
                     "Faire planter le serveur ? Enfin une bonne idee.", "As-tu essaye de l'eteindre et de le rallumer ?" } },
     { "Kevin", { "Ecran bleu. C'est mon fond d'ecran prefere.", "Le Pere Noel est en reunion. Depuis trois jours.",
                  "Si tu lis ceci, le serveur respire encore.", "Erreur 0xNOEL : trop de cadeaux en memoire." } },
+    { "Pere Noel", { "Ho ho ho ! Te voila, mon petit stagiaire !", "Cette nuit, le serveur central pilote toute ma tournee.",
+                     "Il imite ma voix, mon rire... ca me donne des frissons.",
+                     "Si un jour je deviens bizarre... fais tout planter, d'accord ?",
+                     "Allez, file a l'atelier ! Les cadeaux t'attendent." } },
 };
 
 std::vector<Npc> list;
@@ -195,6 +200,12 @@ void addNpc(Vec3 feet, NpcTalk talk, NpcHat hat, float height)
     list.push_back(n);
 }
 
+void addSanta(Vec3 feet, NpcTalk talk, float height)
+{
+    addNpc(feet, talk, HAT_RED, height);
+    list.back().santa = true;
+}
+
 const std::vector<Npc>& npcs() { return list; }
 
 void loadNpcs()
@@ -204,6 +215,7 @@ void loadNpcs()
         for (int h = 0; h < HAT_COUNT; ++h) sheets[h][d] = idleVariant(base, kHatHues[h]);
         unloadSpriteSheet(base);
     }
+    loadSanta();
     loaded = true;
 }
 
@@ -215,6 +227,7 @@ void unloadNpcs()
             if (s.texture.id != 0) UnloadTexture(s.texture);   // pas unloadSpriteSheet : compteur du shader
             s = SpriteSheet{};
         }
+    unloadSanta();
     loaded = false;
 }
 
@@ -295,6 +308,15 @@ void drawNpcs(const World& w, const Camera3D& cam, bool (*hidden)(Vector3))
         if (dir != n.shownDir && score(dir) < score(n.shownDir) + kDirMargin) dir = n.shownDir;
         n.shownDir = dir;
         int col = spriteAnimFrame(kIdleAnim, n.clock);
+        if (n.santa) {
+            // Pere Noel : face (rit, salue), de dos, ou de profil en tendant un cadeau (planche tournee a droite)
+            float hop = n.hop > 0.f ? std::sin(PI * (1.f - n.hop / kHopTime)) * kHopHeight * 0.6f * n.height : 0.f;
+            Vector3 at = { feet.x, feet.y + hop, feet.z };
+            if (dir == DIR_FACE) drawSanta(cam, SANTA_NORMAL, (int)(n.clock * 5.f) % 8, 0, at, n.height);
+            else if (dir == DIR_BACK) drawSanta(cam, SANTA_NORMAL, 4 + (int)(n.clock * 3.f) % 4, 4, at, n.height);
+            else drawSanta(cam, SANTA_NORMAL, (int)(n.clock * 3.f) % 3, 4, at, n.height, dir == DIR_LEFT);
+            continue;
+        }
         // Respiration, et petit saut quand il commence a parler
         float breathe = 1.f + 0.02f * std::sin(n.clock * 2.6f);
         float hop = n.hop > 0.f ? std::sin(PI * (1.f - n.hop / kHopTime)) * kHopHeight * n.height : 0.f;

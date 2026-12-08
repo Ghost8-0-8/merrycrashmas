@@ -386,6 +386,7 @@ void level0(World& w)
             "Monte l'escalier de caisses : maintiens Espace pour sauter plus haut.");
     addNpc({ -5.6f, 0.f, 17.2f }, TALK_VILLAGE, HAT_GREEN, 1.f);   // PNJ : au bord de l'allee
     addNpc({ 5.3f, 0.f, 11.9f }, TALK_SNOWMAN, HAT_BLUE, 0.9f);    // PNJ : a cote du bonhomme de neige
+    addSanta({ 1.8f, 0.f, 13.f }, TALK_SANTA);                      // le Pere Noel accueille le lutin
 }
 
 // ---------------------------------------------------------------------------
