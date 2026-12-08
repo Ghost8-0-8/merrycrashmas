@@ -1378,6 +1378,9 @@ bool isCeilingMounted(const Entity& c)
 
 bool isOuterShell(const World& w, const Entity& e)
 {
+    // Village (niveau 0) : les murs de l'atelier sont de vraies facades, sans vue en coupe (updateCutAway) ;
+    // la camera doit donc buter dessus et rester devant, sinon elle passe derriere un mur dessine
+    if (hasTown) return false;
     constexpr float eps = 0.01f;
     return e.pos.x + e.size.x / 2 <= w.boundsMin.x + eps || e.pos.x - e.size.x / 2 >= w.boundsMax.x - eps
         || e.pos.z + e.size.z / 2 <= w.boundsMin.z + eps || e.pos.z - e.size.z / 2 >= w.boundsMax.z - eps;

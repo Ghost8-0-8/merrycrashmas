@@ -43,7 +43,7 @@ bool isCeilingMounted(const Entity& chimney);
 // Indice du mode histoire pour cette cheminee (affiche si le joueur bloque), nullptr s'il n'y en a pas
 const char* chimneyHint(const Entity& chimney);
 // Mur exterieur (boite entierement au-dela d'une face interieure de la piece en x ou en z) : la camera
-// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe)
+// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe). Jamais au village (niveau 0)
 bool isOuterShell(const World& world, const Entity& e);
 
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
