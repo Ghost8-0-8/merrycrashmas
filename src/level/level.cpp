@@ -1298,7 +1298,10 @@ float levelPar(int index)
     // Temps objectif (etoile du chrono) : 3 a 4 fois le temps du banc de test, a recaler en jouant
     static const float kPar[] = { 25.f, 30.f, 35.f, 45.f, 60.f, 50.f, 55.f, 60.f, 70.f, 80.f, 90.f, 90.f, 105.f, 90.f };
     const int n = (int)(sizeof(kPar) / sizeof(kPar[0]));
-    return index >= 0 && index < n ? kPar[index] : kLevels[index].time * 0.5f;
+    if (index >= 0 && index < n) return kPar[index];
+    // Niveau sans temps objectif : la moitie du temps imparti (hors bornes : valeur neutre, pas de lecture hors tableau)
+    if (index >= 0 && index < levelCount()) return kLevels[index].time * 0.5f;
+    return 60.f;
 }
 
 void buildLevel(World& w, int index)
@@ -1375,6 +1378,9 @@ bool isCeilingMounted(const Entity& c)
 
 bool isOuterShell(const World& w, const Entity& e)
 {
+    // Village (niveau 0) : les murs de l'atelier sont de vraies facades, sans vue en coupe (updateCutAway) ;
+    // la camera doit donc buter dessus et rester devant, sinon elle passe derriere un mur dessine
+    if (hasTown) return false;
     constexpr float eps = 0.01f;
     return e.pos.x + e.size.x / 2 <= w.boundsMin.x + eps || e.pos.x - e.size.x / 2 >= w.boundsMax.x - eps
         || e.pos.z + e.size.z / 2 <= w.boundsMin.z + eps || e.pos.z - e.size.z / 2 >= w.boundsMax.z - eps;
@@ -1478,8 +1484,9 @@ void main()
 
 Shader worldShader{};
 bool worldShaderOk = false;      // faux : pilote qui refuse le shader, rendu sans eclairage
+bool lightingWanted = true;      // reglage "Eclairage" (setWorldLighting) : faux, rendu sans eclairage
 struct WorldLocs { int camPos, ambient, wrap, lightCount, lightPos, lightCol, fogColor, fog, ground; } locs{};
-bool litFrame = false;   // eclairage actif pour cette image (shader charge, textures visibles)
+bool litFrame = false;   // eclairage actif pour cette image (shader charge, reglage actif, textures visibles)
 bool litOn = false;      // shader du monde en cours
 
 // Geometrie eclairee (on) ou effet dessine tel quel (off). Les sprites (drawQuad) coupent le shader :
@@ -2443,9 +2450,9 @@ void drawTownHouse(const TownHouse& h, float t)
         DrawCylinderEx({ x, eave - 0.16f, out(0.35f) }, { x, eave - 0.16f - len, out(0.35f) }, 0.035f, 0.f, 5, kIce);
     }
     // Guirlande lumineuse sous le rebord
-    const int bulbs = (int)(w / 0.45f);
-    for (int i = 0; i <= bulbs; ++i) {
-        float s = (float)i / bulbs, x = x0 - 0.25f + (w + 0.5f) * s;
+    const int nBulbs = (int)(w / 0.45f);
+    for (int i = 0; i <= nBulbs; ++i) {
+        float s = (float)i / nBulbs, x = x0 - 0.25f + (w + 0.5f) * s;
         float sag = 0.12f * std::sin(s * PI * 4.f) * std::sin(s * PI * 4.f);
         float tw = 0.55f + 0.45f * std::sin(t * 3.f + i * 1.7f + p.z);
         Color c = kBulbs[(i + h.variant) % 4];
@@ -3065,23 +3072,23 @@ void drawSky(const Camera3D& cam, float t)
             float u = ph / kSleighCross;
             float mAz = std::atan2(md.z, md.x), mEl = std::asin(md.y);
             float az = mAz - 0.5f + u * 1.f, el = mEl - 0.06f + 0.08f * std::sin(u * PI);
-            Vector3 f = vnorm({ md.x, md.y, md.z }), rt = vnorm({ -f.z, 0.f, f.x });
-            Vector3 up = { rt.y * f.z - rt.z * f.y, rt.z * f.x - rt.x * f.z, rt.x * f.y - rt.y * f.x };
+            Vector3 sf = vnorm({ md.x, md.y, md.z }), srt = vnorm({ -sf.z, 0.f, sf.x });
+            Vector3 sup = { srt.y * sf.z - srt.z * sf.y, srt.z * sf.x - srt.x * sf.z, srt.x * sf.y - srt.y * sf.x };
             const Color sil = { 8, 9, 18, 255 };
             auto piece = [&](float ox, float oy, float w, float h) {   // rectangle de silhouette dans le plan du ciel
                 Vector3 b = skyPoint(c, az, el, kSkyRadius * 0.85f);
-                Vector3 o = { b.x + rt.x * ox + up.x * oy, b.y + rt.y * ox + up.y * oy, b.z + rt.z * ox + up.z * oy };
-                Vector3 q[4] = { { o.x - rt.x * w - up.x * h, o.y - rt.y * w - up.y * h, o.z - rt.z * w - up.z * h },
-                                 { o.x + rt.x * w - up.x * h, o.y + rt.y * w - up.y * h, o.z + rt.z * w - up.z * h },
-                                 { o.x + rt.x * w + up.x * h, o.y + rt.y * w + up.y * h, o.z + rt.z * w + up.z * h },
-                                 { o.x - rt.x * w + up.x * h, o.y - rt.y * w + up.y * h, o.z - rt.z * w + up.z * h } };
+                Vector3 o = { b.x + srt.x * ox + sup.x * oy, b.y + srt.y * ox + sup.y * oy, b.z + srt.z * ox + sup.z * oy };
+                Vector3 q[4] = { { o.x - srt.x * w - sup.x * h, o.y - srt.y * w - sup.y * h, o.z - srt.z * w - sup.z * h },
+                                 { o.x + srt.x * w - sup.x * h, o.y + srt.y * w - sup.y * h, o.z + srt.z * w - sup.z * h },
+                                 { o.x + srt.x * w + sup.x * h, o.y + srt.y * w + sup.y * h, o.z + srt.z * w + sup.z * h },
+                                 { o.x - srt.x * w + sup.x * h, o.y - srt.y * w + sup.y * h, o.z - srt.z * w + sup.z * h } };
                 rlBegin(RL_TRIANGLES);
                 rlColor4ub(sil.r, sil.g, sil.b, 255);
                 rlVertex3f(q[0].x, q[0].y, q[0].z); rlVertex3f(q[2].x, q[2].y, q[2].z); rlVertex3f(q[1].x, q[1].y, q[1].z);
                 rlVertex3f(q[0].x, q[0].y, q[0].z); rlVertex3f(q[3].x, q[3].y, q[3].z); rlVertex3f(q[2].x, q[2].y, q[2].z);
                 rlEnd();
             };
-            const float dir = -1.f;   // vole vers la droite de l'ecran (le long de rt)
+            const float dir = -1.f;   // vole vers la droite de l'ecran (le long de srt)
             piece(0.f, 0.f, 4.f, 1.3f); piece(-3.2f * dir, 1.6f, 0.8f, 1.6f);       // traineau + dossier
             piece(0.f, -1.6f, 4.6f, 0.25f);                                          // patin
             piece(0.6f * dir, 2.2f, 1.f, 1.2f);                                      // Pere Noel
@@ -3832,6 +3839,8 @@ void unloadLevel()
     unloadWorldShader();
 }
 
+void setWorldLighting(bool on) { lightingWanted = on; }
+
 void drawGift(const Camera3D& camera, int variant, Vector3 bottom, Vector3 up)
 {
     int i = variant % (kGiftCols * kGiftRows);
@@ -3848,7 +3857,7 @@ void drawLevel(const World& w, const Camera3D& camera)
     const int chimneys = chimneyCount(w);
     const bool allDelivered = chimneys > 0 && chimneysDelivered(w) == chimneys;   // finale : phase 2
     // Eclairage par shader : geometrie seulement, jamais en fil de fer (TEXTURE_NOT_FOUND reste tres lisible)
-    litFrame = worldShaderOk && w.texturesVisible;
+    litFrame = worldShaderOk && lightingWanted && w.texturesVisible;
     if (litFrame) updateLights(w, camera, t, allDelivered);
     // Piege fige : il tremble, comme s'il forcait pour repartir
     auto shaken = [&](const Entity& e) {

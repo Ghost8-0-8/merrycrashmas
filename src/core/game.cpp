@@ -1,5 +1,6 @@
 #include "core/game.hpp"
 #include "core/particles.hpp"
+#include "core/platform.hpp"
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "glitches/screen_glitch.hpp"
@@ -10,11 +11,9 @@
 #include "rlgl.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace {
-// --- Transition vers le niveau suivant (gros glitch plein ecran) ---
-constexpr float kTransitionDuration = 1.5f;   // secondes ; le niveau change au pic, vers 0,5
-
 // --- Interface ---
 constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un niveau
 constexpr float kFallBannerDuration = 2.f;
@@ -493,6 +492,7 @@ void Game::startLevel(int index)
     bannerColor = kIntroBannerColor;
     toastTime = 0.f;
     camYaw = spawnYaw();   // les niveaux se lisent de gauche (depart) a droite ; le 0 face a l'atelier
+    setPlayerFacing(camYaw);   // lutin tourne vers la suite, pas dans le sens de la fin du niveau precedent
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = stuckTime = 0.f;
@@ -500,6 +500,8 @@ void Game::startLevel(int index)
     skipped = newRecord = timeWarned = hintShown = false;
     restartHold = 0.f;
     trail.clear();
+    ghostRec.reset();   // le fantome du record repart avec le chrono (R, Rejouer, Reessayer)
+    dropStaleGhost(index, world.player.pos);   // fantome d'une ancienne version du niveau : ignore
     for (float& v : panelPulse) v = 0.f;
     for (float& v : rowOpen) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)
@@ -529,7 +531,7 @@ void Game::play(int index)
     bool restart = index == level
         && (state == GameState::Playing || state == GameState::Paused || state == GameState::Defeat);
     startLevel(index);
-    if (!restart && !captureMode) introCam = 1.f + kIntroHold / kIntroBlend;
+    if (!restart && (!captureMode || captureIntro)) introCam = 1.f + kIntroHold / kIntroBlend;
     updateCamera(0.f, world.player.pos);   // camera en place des cette image (dessinee avant la prochaine mise a jour)
     resume();
 }
@@ -678,6 +680,11 @@ void Game::crash(const char* title, const char* text)
     ++crashes;
     respawnPlayer(world);
     resetPlayerMotion();
+    // Meme orientation qu'au debut du niveau (lutin et camera vers la suite) : on se resitue d'un coup d'oeil.
+    // Coupe nette, meme si le depart est tout pres (pas de camera qui tourne autour du lutin)
+    camYaw = spawnYaw();
+    setPlayerFacing(camYaw);
+    camSnap = true;
     spawnFx();
     trail.clear();
     playSfx(SFX_CRASH);
@@ -705,6 +712,8 @@ void Game::finishRun()
         sessionStars[level] = std::max(sessionStars[level], runStars);
         if (sessionBest[level] <= 0.f || playTime < sessionBest[level]) sessionBest[level] = playTime;
     }
+    const GhostRun run = ghostRec.finish(playTime);   // fantome du record (core/ghost.hpp)
+    if (newRecord) keepGhost(level, run);             // en memoire, meme en mode jury : la demo le montre
     if (juryMode || juryRun) return;   // soutenance : la sauvegarde n'est pas touchee
     Settings& st = settings();
     bool save = false;
@@ -713,7 +722,11 @@ void Game::finishRun()
         save = true;
     }
     if (slot && !skipped) {
-        if (st.bestTime[level] <= 0.f || playTime < st.bestTime[level]) { st.bestTime[level] = playTime; save = true; }
+        if (st.bestTime[level] <= 0.f || playTime < st.bestTime[level]) {
+            st.bestTime[level] = playTime;
+            save = true;
+            saveGhost(level, run);   // ghost<N>.dat (pas en mode capture)
+        }
         if (runStars > st.stars[level]) { st.stars[level] = runStars; save = true; }
     }
     if (save) saveSettings();
@@ -731,6 +744,86 @@ float Game::bestTime(int index) const
     float a = settings().bestTime[index], b = sessionBest[index];
     if (a <= 0.f) return b;
     return b > 0.f ? std::min(a, b) : a;
+}
+
+// --- Fantome du record : la meilleure partie du niveau rejouee au meme chrono (course contre son record) ---
+namespace {
+const Color kGhostColor = { 255, 215, 130, 255 };  // dore pale comme les records : distinct du bleu du retour en arriere
+constexpr float kGhostGlow = 0.75f;                // luminosite de la silhouette (melange additif)
+constexpr float kGhostNear = 0.6f, kGhostFar = 1.8f;   // m (taille normale) : plus pres du lutin, il s'estompe
+constexpr float kGhostRunSpeed = 1.f;              // m/s : au-dela, animation de course
+}
+
+void Game::recordGhost()
+{
+    const Entity& p = world.player;
+    GhostFrame f;
+    f.pos = p.pos;
+    f.facing = playerFacing();
+    f.height = p.size.y;
+    bool running = p.vel.x * p.vel.x + p.vel.z * p.vel.z > kGhostRunSpeed * kGhostRunSpeed;
+    f.flags = (unsigned char)((world.gravity < 0 ? kGhostInverted : 0) | (playerGrounded() ? 0 : kGhostAirborne)
+                              | (running ? kGhostRunning : 0));
+    ghostRec.record(playTime, f);
+}
+
+void Game::drawRecordGhost()
+{
+    // En jeu et en pause ; pas pendant le crash de fin de niveau (le record vient peut-etre de changer)
+    if ((state != GameState::Playing && state != GameState::Paused) || completeDelay > 0.f || !settings().showGhost) return;
+    const GhostRun* run = bestGhost(level);
+    if (!run) return;
+    const float t = playTime - (1.f - renderAlpha) * kFixedStep;   // meme instant que le lutin affiche (interpole)
+    const GhostSample s = ghostAt(*run, t);
+    const GhostFrame& f = s.frame;
+    // Tout pres du lutin : s'estompe (pas de bouillie de deux sprites l'un dans l'autre)
+    const Vec3& p = world.player.pos;
+    float d = std::sqrt((f.pos.x - p.x) * (f.pos.x - p.x) + (f.pos.y - p.y) * (f.pos.y - p.y)
+                        + (f.pos.z - p.z) * (f.pos.z - p.z));
+    float scale = std::max(world.player.size.y, f.height) / 1.2f;
+    float apart = std::clamp((d / scale - kGhostNear) / (kGhostFar - kGhostNear), 0.f, 1.f);
+    float a = kGhostGlow * s.fade * apart * apart * (3.f - 2.f * apart);
+    if (a < 0.02f) return;
+    GhostPose pose;
+    pose.up = (f.flags & kGhostInverted) ? -1.f : 1.f;   // a l'envers si la gravite l'etait a ce moment-la
+    pose.height = f.height;
+    pose.turned = true;
+    pose.facing = f.facing;
+    pose.running = (f.flags & kGhostRunning) != 0;
+    pose.airborne = (f.flags & kGhostAirborne) != 0;
+    pose.vy = s.vy;
+    pose.clock = t;
+    // Lumiere additive sans ecrire la profondeur (comme les apercus de glitch) : cachee par les murs
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ADDITIVE);
+    drawPlayerGhost(world, f.pos, ColorAlpha(kGhostColor, a), pose);
+    EndBlendMode();
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
+
+void Game::drawGhostHud(int x, int y)
+{
+    // Sous les etoiles : temps du fantome (pale une fois que le chrono l'a depasse)
+    if (!settings().showGhost) return;
+    const GhostRun* run = bestGhost(level);
+    if (!run) return;
+    const Color c = playTime <= run->time ? kGhostColor : kStarOff;
+    DrawRectangle(x - 4, y - 2, 232, 24, { 0, 0, 0, 110 });
+    // Petit fantome : tete ronde, bas ondule, deux yeux
+    const float gx = x + 9.f, gy = y + 8.f;
+    DrawCircleV({ gx, gy }, 7.f, c);
+    DrawRectangleV({ gx - 7.f, gy }, { 14.f, 7.f }, c);
+    for (int i = 0; i < 3; ++i) DrawCircleV({ gx - 4.7f + i * 4.7f, gy + 7.f }, 2.4f, c);
+    DrawCircleV({ gx - 2.6f, gy - 1.f }, 1.6f, { 20, 20, 30, 255 });
+    DrawCircleV({ gx + 2.6f, gy - 1.f }, 1.6f, { 20, 20, 30, 255 });
+    DrawText(TextFormat("Fantome : %s", formatTime(run->time).c_str()), x + 26, y, 18, c);
+}
+
+void Game::saveGhostRun(const std::string& path) const
+{
+    saveGhostFile(path.c_str(), level, ghostRec.finish(playTime));
 }
 
 void Game::toast(const char* text, Color c)
@@ -912,8 +1005,8 @@ void Game::updateCamera(float dt, Vec3 p)
     // Plan d'ensemble du debut de niveau : toute la piece (cheminees et fleches) vue de dehors, cote
     // depart (vue en coupe), puis glissement vers la camera de suivi. Le jeu tourne normalement.
     if (introCam > 0.f) {
-        // Glitch de transition (Niveau suivant) encore a l'ecran : le plan d'ensemble attend qu'il se dissipe
-        if (introSkip || !screenGlitchActive())
+        // Glitch (ou fondu) de transition encore a l'ecran : le plan d'ensemble attend qu'il se dissipe
+        if (introSkip || (!screenGlitchActive() && !transit.visible()))
             introCam = std::max(0.f, introCam - dt / (introSkip ? kIntroSkip : kIntroBlend));
         float s = std::min(introCam, 1.f), b = s * s * (3.f - 2.f * s);
         Vector3 lo = toV(world.boundsMin), hi = toV(world.boundsMax);
@@ -1107,7 +1200,7 @@ void Game::updatePlaying(float dt)
     if (!IsKeyDown(KEY_R)) restartHold = 0.f;
     else if (restartHold >= 0.f) restartHold += dt;
     if (restartHold >= kRestartHold) {
-        play(level);
+        transitionTo(Go::Restart);
         restartHold = -1.f;   // toujours enfonce : pas de second redemarrage avant de relacher
         return;
     }
@@ -1228,6 +1321,7 @@ void Game::stepPlaying(float dt)
     }
     trail.push_back({ playTime, after });
     while (!trail.empty() && playTime - trail.front().first > kTrailSeconds) trail.pop_front();
+    recordGhost();
 
     // Gravite qui s'inverse : le champ de vision s'ouvre d'un coup puis revient
     float gravitySign = world.gravity >= 0 ? 1.f : -1.f;
@@ -1319,8 +1413,10 @@ void Game::openMenu(GameState s)
         menu.slider("Volume effets", &st.sfxVolume, 0.f, 1.f, 0.05f);
         menu.toggle("Plein ecran (F11)", &st.fullscreen);
         menu.toggle("Afficher les FPS", &st.showFps);
+        menu.toggle("Eclairage", &st.lighting);
         menu.slider("Secousses", &st.shakeIntensity, 0.f, 1.f, 0.1f);
         menu.toggle("Flashs et clignotements", &st.screenFlashes);
+        menu.toggle("Fantome du record", &st.showGhost);
         menu.button(ID_BACK, "Retour");
         break;
     case GameState::Controls:
@@ -1379,23 +1475,20 @@ void Game::handleMenu(int id)
         default: return;
         }
     }
-    if (id >= ID_LEVEL_0) { play(id - ID_LEVEL_0); return; }
+    if (id >= ID_LEVEL_0) { transitionTo(Go::Level, id - ID_LEVEL_0); return; }
     switch (id) {
-    case ID_CONTINUE: play(std::min(lastUnlocked(), levelCount() - 1)); break;
-    case ID_NEW_GAME: play(0); break;
+    case ID_CONTINUE: transitionTo(Go::Level, std::min(lastUnlocked(), levelCount() - 1)); break;
+    case ID_NEW_GAME: transitionTo(Go::Level, 0); break;
     case ID_LEVEL_SELECT: openMenu(GameState::LevelSelect); break;
     case ID_SETTINGS: openMenu(GameState::Settings); break;
     case ID_CONTROLS: openMenu(GameState::Controls); break;
     case ID_CREDITS: openMenu(GameState::Credits); break;
     case ID_QUIT: quitRequested = true; break;
     case ID_RESUME: resume(); break;
-    case ID_RESTART: play(level); break;
-    case ID_MAIN_MENU:
-        startLevel(0);
-        openMenu(GameState::MainMenu);
-        break;
+    case ID_RESTART: transitionTo(Go::Restart); break;
+    case ID_MAIN_MENU: transitionTo(Go::MainMenu); break;
     case ID_NEXT_LEVEL: nextLevel(); break;
-    case ID_REPLAY: play(level); break;
+    case ID_REPLAY: transitionTo(Go::Replay); break;
     case ID_EXTEND:   // chrono ecoule : on reprend avec les livraisons deja faites (l'etoile du temps est perdue)
         world.timeLeft = kExtendTime;
         resume();
@@ -1413,13 +1506,50 @@ int Game::lastUnlocked() const
     return juryMode ? levelCount() - 1 : settings().maxLevelReached;
 }
 
-void Game::nextLevel()
+void Game::nextLevel() { transitionTo(Go::NextLevel); }
+
+void Game::transitionTo(Go action, int index)
 {
-    if (nextLevelPending) return;
-    if (!settings().screenFlashes) { goToNextLevel(); return; }   // flashs coupes (photosensibilite) : transition directe
-    nextLevelPending = true;
-    startScreenGlitch(kTransitionDuration);
-    playGlitchSfx(GLITCH_SFX_2, 0.7f);   // l'image decroche
+    if (transit.waiting()) return;   // double clic : seule la premiere action compte
+    int target = action == Go::Level ? index : action == Go::NextLevel ? level + 1 : level;
+    // Carte de titre facon demarrage de serveur : niveau et nom, ou ce qui se charge ; rien pour un recommencement
+    std::string title, sub;
+    Transition::Speed speed = Transition::Speed::Level;
+    if (action == Go::Restart) {
+        speed = Transition::Speed::Restart;
+    } else if (action == Go::MainMenu) {
+        speed = Transition::Speed::Menu;
+        title = "CHARGEMENT";
+        sub = "MENU PRINCIPAL";
+    } else if (target >= levelCount()) {   // apres la finale : boss (Tache 3) puis victoire, le serveur redemarre
+        title = "REDEMARRAGE";
+        sub = "SERVEUR DU PERE NOEL";
+    } else {
+        if (action == Go::Replay) speed = Transition::Speed::Menu;
+        title = TextFormat("%s  %s", action == Go::Replay ? "REDEMARRAGE" : "CHARGEMENT", levelLabel(target, true));
+        sub = TextToUpper(levelInfo(target).name);
+    }
+    if (!transit.start(speed, title, sub)) return;
+    goAction = action;
+    goLevel = target;
+}
+
+void Game::runTransition()
+{
+    switch (goAction) {
+    case Go::Level:
+    case Go::Replay:
+    case Go::Restart:
+        play(goLevel);   // plan d'ensemble sauf pour un recommencement (etat du clic : jeu, pause, defaite)
+        restartHold = -1.f;   // R encore enfonce : pas de second redemarrage avant de le relacher
+        break;
+    case Go::NextLevel: goToNextLevel(); break;
+    case Go::MainMenu:
+        startLevel(0);
+        openMenu(GameState::MainMenu);
+        break;
+    }
+    if (captureMode) EnableCursor();   // capture : la souris n'est jamais capturee (comme captureStart)
 }
 
 void Game::goToNextLevel()
@@ -1450,8 +1580,9 @@ void Game::update(float dt)
         applySettings();
         saveSettings();
     }
-    // Mode jury (soutenance) : tous les niveaux ouverts pour la session, la sauvegarde n'est pas touchee
-    if (IsKeyPressed(KEY_F9)) {
+    // Mode jury (soutenance) : tous les niveaux ouverts pour la session, la sauvegarde n'est pas touchee.
+    // Ignore tant qu'une transition attend : un niveau verrouille choisi en jury serait sinon sauvegarde
+    if (IsKeyPressed(KEY_F9) && !transit.waiting()) {
         juryMode = !juryMode;
         TraceLog(LOG_INFO, "GAME mode jury %s", juryMode ? "active" : "coupe");
         if (state == GameState::MainMenu || state == GameState::LevelSelect) {
@@ -1459,14 +1590,11 @@ void Game::update(float dt)
         }
     }
 
-    // Transition vers le niveau suivant : le niveau change au pic du glitch, menu fige avant
+    // Transition (niveau suivant, lancement, recommencement, menu principal) : l'action a lieu au pic du
+    // glitch (ou au noir du fondu), tout est fige avant
     updateScreenGlitch(dt);
-    if (nextLevelPending) {
-        if (!screenGlitchPeakReached()) return;
-        nextLevelPending = false;
-        goToNextLevel();
-        playGlitchSfx(GLITCH_SFX_4, 1.3f);   // le nouveau niveau se recompose
-    }
+    if (transit.update(dt)) runTransition();
+    if (transit.waiting()) return;
 
     switch (state) {
     case GameState::Playing:
@@ -1508,8 +1636,10 @@ void Game::update(float dt)
             // Un nom cliquable ouvre le GitHub de l'auteur
             int a = creditUnderMouse(GetScreenHeight() / 2 - 170);
             SetMouseCursor(a >= 0 ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
-            if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) OpenURL(kAuthors[a].url);
+            if (a >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) openLink(kAuthors[a].url);
         }
+        // Menu qui vient d'apparaitre sous l'effet de transition : pas encore cliquable (double clic)
+        if (transit.visible()) return;
         int id = menu.update();
         if (menu.hovered()) playMenuHover();
         if (menu.changed()) applySettings();
@@ -1725,6 +1855,8 @@ void Game::drawMenuScreen()
     case GameState::Settings:
         drawOverlay({ 10, 20, 40, 200 });
         drawCentered("PARAMETRES", h / 2 - 280, 48, RAYWHITE);
+        // Lignes resserrees si besoin pour tenir en 720 px, aide comprise (refait a chaque image : plein ecran bascule)
+        menu.fit(h / 2 + 145);
         menu.draw(h / 2 - 210);
         break;
     case GameState::Controls:
@@ -1954,7 +2086,8 @@ void Game::drawOffscreenMarkers()
     int w = GetScreenWidth(), h = GetScreenHeight();
     const int ph = panelHeight();
     const float margin = 56.f, panelBottom = 10.f + ph, panelLeft = w - kPanelWidth - 10.f;
-    const float hudRight = 238.f, hudBottom = 110.f;   // chrono, stabilite et etoiles en haut a gauche
+    // Chrono, stabilite et etoiles en haut a gauche, et la ligne du fantome du record dessous (drawGhostHud)
+    const float hudRight = 238.f, hudBottom = settings().showGhost && bestGhost(level) ? 134.f : 110.f;
     const float low = hintBarShown() ? 180.f : 120.f;   // barre du bas, et celle de l'indice au-dessus
     Vector2 center = { w * 0.5f, h * 0.5f };
     Vector3 fwd = { camera.target.x - camera.position.x, camera.target.y - camera.position.y,
@@ -2140,6 +2273,7 @@ void Game::drawRunHud()
              timeOk ? RAYWHITE : off);
     drawStar({ (float)x + 9.f, (float)y + 33.f }, 9.f, crashOk ? kStarGold : kStarOff, crashOk);
     DrawText(crashOk ? "Sans plantage" : TextFormat("Plantages : %d", crashes), x + 26, y + 24, 20, crashOk ? RAYWHITE : off);
+    drawGhostHud(x, y + 50);   // fantome du record, s'il y en a un
 
     // R maintenu : barre qui se remplit avant de recommencer
     if (restartHold > 0.f) {
@@ -2273,6 +2407,7 @@ void Game::drawScene(const Camera3D& cam)
     BeginMode3D(cam);
     drawLevel(world, cam);
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
+    drawRecordGhost();   // course contre le record (en jeu et en pause)
     if (state == GameState::Playing) { drawMarkers(world, cam); drawGuide(world); }
     particles().draw();
     for (Glitch* g : active) g->draw(world);
@@ -2390,6 +2525,7 @@ void Game::draw()
         DrawText(t, bx + 6, 10, 16, { 255, 200, 0, 230 });
     }
     if (transition) endScreenGlitch();
+    transit.draw();   // fondu au noir et carte de titre : hors de l'effet, lisibles
     if (!shotPath.empty()) {   // mode capture : l'image qu'on vient de dessiner
         rlDrawRenderBatchActive();   // le HUD 2D est encore dans le lot de dessin
         Image img = LoadImageFromScreen();
@@ -2409,6 +2545,15 @@ void Game::captureStart(const CaptureSetup& c)
     captureFwd = c.fwd;
     captureSide = c.side;
     juryMode = c.jury;
+    captureIntro = c.intro;   // plan d'ensemble (play), aussi a l'arrivee d'une transition (go=)
+    if (c.level >= 0 && c.from >= 0) {
+        // Niveau precedent : le lutin y court vers la camera, puis on passe au niveau demande (orientation de depart)
+        play(std::min(c.from, levelCount() - 1));
+        PlayerInput back;
+        back.fwd = -1.f;
+        back.camYaw = camYaw;
+        for (int i = 0; i < 60; ++i) updatePlayer(world, kFixedStep, back);
+    }
     if (c.level >= 0) {
         play(std::min(c.level, levelCount() - 1));
         if (!c.banner) bannerTime = 0.f;   // avant les bugs : leur message central se place comme sans bandeau
@@ -2417,7 +2562,6 @@ void Game::captureStart(const CaptureSetup& c)
         if (c.yaw > -999.f) camYaw = c.yaw;
         if (c.pitch > -999.f) camPitch = c.pitch;
         camSnap = true;   // position, cap ou tangage imposes : camera reposee net a la prochaine image
-        if (c.intro) introCam = 1.f + kIntroHold / kIntroBlend;
         if (c.complete)
             for (Entity& e : world.entities) if (e.kind == Kind::Chimney) e.used = true;
         crashes = c.crashes;
@@ -2439,4 +2583,19 @@ void Game::captureStart(const CaptureSetup& c)
         openMenu(s);
     }
     EnableCursor();
+    if (c.go) captureTransition(c.go);
+}
+
+void Game::captureTransition(const std::string& go)
+{
+    // Comme le joueur : bouton du menu ouvert (menu=...), ou R maintenu en jeu
+    if (go == "hold") transitionTo(Go::Restart);
+    else if (!go.empty() && go[0] >= '0' && go[0] <= '9') handleMenu(ID_LEVEL_0 + std::min(std::atoi(go.c_str()), levelCount() - 1));
+    else if (go == "next") handleMenu(ID_NEXT_LEVEL);
+    else if (go == "replay") handleMenu(ID_REPLAY);
+    else if (go == "restart") handleMenu(ID_RESTART);
+    else if (go == "main") handleMenu(ID_MAIN_MENU);
+    else if (go == "continue") handleMenu(ID_CONTINUE);
+    else if (go == "new") handleMenu(ID_NEW_GAME);
+    else TraceLog(LOG_WARNING, "CAPTURE go=%s inconnu", go.c_str());
 }

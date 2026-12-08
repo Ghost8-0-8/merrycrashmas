@@ -16,6 +16,8 @@ struct Settings {
     bool showFps = false;
     float shakeIntensity = 1.f;     // secousses de camera, 0 a 1
     bool screenFlashes = true;      // flashs, bandes de glitch, ecran qui gresille (photosensibilite)
+    bool lighting = true;           // eclairage du monde (lumieres, brouillard) ; coupe : rendu plat, plus leger
+    bool showGhost = true;          // fantome du record : la meilleure partie rejouee en meme temps (core/ghost.hpp)
     // Progression
     int maxLevelReached = 0;        // dernier niveau atteint (menu Continuer / Choisir un niveau)
     // Records par niveau (lignes best<i> et stars<i> de settings.cfg)
@@ -29,4 +31,5 @@ void loadSettings();    // au demarrage, apres InitWindow ; valeurs par defaut s
 void saveSettings();
 // Mode capture (outil de dev) : saveSettings() n'ecrit plus rien, la sauvegarde du joueur reste intacte
 void setSettingsReadOnly(bool readOnly);
-void applySettings();   // volume general et plein ecran
+bool settingsReadOnly();   // vrai en mode capture : les autres sauvegardes (fantomes) ne s'ecrivent pas non plus
+void applySettings();   // volume general, plein ecran et eclairage

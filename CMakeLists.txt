@@ -58,6 +58,10 @@ if(MSVC)
 else()
     target_compile_options(merry_crash_mass PRIVATE -Wall -Wextra)
 endif()
+# Linux : GLFW (raylib) compile avec Wayland ? Sinon DISPLAY (X11) est obligatoire (main.cpp)
+if(GLFW_BUILD_WAYLAND)
+    target_compile_definitions(merry_crash_mass PRIVATE MCM_GLFW_WAYLAND)
+endif()
 
 if(MINGW)
     # Exe autonome : pas de libgcc/libstdc++/winpthread a cote
@@ -77,11 +81,13 @@ add_custom_command(TARGET merry_crash_mass POST_BUILD
 file(GLOB GLITCH_SRC CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/glitches/*.cpp)
 add_executable(level_test EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tests/level_test.cpp
     ${CMAKE_SOURCE_DIR}/src/level/level.cpp ${CMAKE_SOURCE_DIR}/src/player/player.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/spritesheet.cpp ${GLITCH_SRC})
+    ${CMAKE_SOURCE_DIR}/src/utils/spritesheet.cpp ${GLITCH_SRC}
+    ${CMAKE_SOURCE_DIR}/src/core/ghost.cpp ${CMAKE_SOURCE_DIR}/src/core/settings.cpp)
 target_include_directories(level_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(level_test PRIVATE raylib)
 if(MSVC)
     target_compile_options(level_test PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_definitions(level_test PRIVATE _CRT_SECURE_NO_WARNINGS)   # fopen (fantomes, settings.cfg)
 else()
     target_compile_options(level_test PRIVATE -Wall -Wextra)
 endif()

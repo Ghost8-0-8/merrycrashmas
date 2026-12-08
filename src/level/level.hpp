@@ -43,7 +43,7 @@ bool isCeilingMounted(const Entity& chimney);
 // Indice du mode histoire pour cette cheminee (affiche si le joueur bloque), nullptr s'il n'y en a pas
 const char* chimneyHint(const Entity& chimney);
 // Mur exterieur (boite entierement au-dela d'une face interieure de la piece en x ou en z) : la camera
-// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe)
+// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe). Jamais au village (niveau 0)
 bool isOuterShell(const World& world, const Entity& e);
 
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
@@ -55,6 +55,9 @@ bool touchesHazard(const World& world);
 // Planches de sprites du niveau : a charger apres InitWindow, a liberer avant CloseWindow.
 void loadLevel();
 void unloadLevel();
+// Eclairage du monde (reglage "Eclairage", applique par applySettings ; actif par defaut). Coupe : le monde
+// est dessine sans le shader d'eclairage, comme si le pilote l'avait refuse. Appelable avant loadLevel.
+void setWorldLighting(bool on);
 // Dessine toutes les entites (appele dans BeginMode3D). Cadeaux, cheminees et decor sont des sprites.
 void drawLevel(const World& world, const Camera3D& camera);
 // Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.

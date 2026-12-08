@@ -51,9 +51,11 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
 - Surchauffe : un bug seul est gratuit, mais chaque bug cumulé fait chauffer le serveur (jauge au-dessus du lutin et dans le panneau). À 100 %, tous les bugs sont coupés et on repart du départ : on jongle entre les bugs au lieu de tout laisser allumé.
 - Tomber dans un trou ou toucher un piège (presse, laser) ramène au départ du niveau et compte un plantage. Chrono écoulé : « Continuer » rend 60 s en gardant les livraisons, ou on réessaie le niveau.
 - Étoiles : jusqu'à 3 par niveau (niveau fini, temps objectif tenu, aucun plantage). Fin de niveau sur un écran bleu avec le bilan ; « Rejouer » pour battre son record. Meilleur temps et étoiles sont sauvegardés et affichés dans « Choisir un niveau ».
+- Fantôme du record : une silhouette dorée rejoue ta meilleure partie du niveau en même temps que toi, avec son temps sous les étoiles. Il est sauvegardé avec le record (pas en mode jury, où il ne vaut que pour la session).
+- Transitions : lancer un niveau, recommencer ou revenir au menu passe par un glitch d'écran et une carte de chargement façon démarrage de serveur (fondu au noir si les flashs sont coupés). Au départ du niveau et après un plantage, le lutin regarde vers la suite du niveau.
 - Indices : après un moment sans livraison (25 s dans le tutoriel, 60 s dans le mode histoire), l'indice de la cheminée la plus proche s'affiche en bas de l'écran ; il est aussi disponible à tout moment dans le menu pause.
 - La jauge de stabilité suit la progression sur l'ensemble des niveaux.
-- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide, crédits), menu pause (indice, recommencer), paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS, secousses, flashs et clignotements).
+- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide, crédits), menu pause (indice, recommencer), paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS, éclairage, secousses, flashs et clignotements, fantôme du record).
 - Victoire : bilan de la tournée (étoiles, temps total des records, rang de « Stagiaire » à « Père Noël du code »).
 
 ## Équipe et répartition
@@ -89,11 +91,11 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Pause (indice, recommencer) | Échap ou P |
 | Plein écran | F11 |
 | Mode jury (soutenance) : tous les niveaux ouverts, F5 termine le niveau, rien n'est sauvegardé | F9 |
-| Menus | flèches / ZQSD ou souris, Entrée pour valider, Échap pour revenir |
+| Menus | flèches / ZQSD ou souris, Entrée ou Espace pour valider, Échap pour revenir |
 
 ## Lancer le jeu
 
-Voir `TECH.md`.
+Voir `TECH.md` (Windows et Linux).
 
 ## Travailler avec Claude
 

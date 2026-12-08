@@ -1,7 +1,9 @@
 #pragma once
 #include "core/contract.hpp"
+#include "core/ghost.hpp"
 #include "core/menu.hpp"
 #include "core/settings.hpp"
+#include "core/transition.hpp"
 #include "player/player.hpp"
 #include "raylib.h"
 #include <deque>
@@ -37,9 +39,15 @@ public:
         int crashes = 0;                        // plantages deja comptes (etoiles)
         bool hint = false;                      // indice affiche dans la pause
         bool delivered = false;                 // cheminees deja livrees (finale : phase 2)
+        int from = -1;                          // niveau joue juste avant (lutin retourne) : passage de niveau
+        // Transition lancee au debut, comme par le joueur : bouton de menu (next, replay, restart, main,
+        // continue, new, ou numero de niveau de Choisir un niveau) ou hold (R maintenu)
+        const char* go = nullptr;
     };
     void captureStart(const CaptureSetup& c);
     void screenshot(const std::string& path) { shotPath = path; }
+    // ghostout= : ecrit la trajectoire de la partie en cours (fichier fantome) pour la rejouer ensuite
+    void saveGhostRun(const std::string& path) const;
 
 private:
     // Progression
@@ -49,6 +57,13 @@ private:
     void stopAllGlitches();
     void nextLevel();              // niveau suivant, avec le gros glitch de transition
     void goToNextLevel();          // change vraiment de niveau (au pic du glitch)
+    // Changements d'ecran glitches (core/transition.hpp) : l'action attend le pic du glitch, ou le noir
+    // d'un fondu si les flashs sont coupes. Level : lancer le niveau index depuis un menu ; Replay : Rejouer ;
+    // Restart : R maintenu, Recommencer, Reessayer (tres court, sans plan d'ensemble)
+    enum class Go { Level, Replay, Restart, NextLevel, MainMenu };
+    void transitionTo(Go action, int index = 0);   // ignore si une action attend deja (double clic)
+    void runTransition();                          // execute l'action en attente
+    void captureTransition(const std::string& go); // mode capture : CaptureSetup::go
     void toggleGlitch(size_t glitchIndex);
     // Bandeau court (chute, bug refuse) ; alarm : flash rouge de plantage (faux pour un simple avertissement)
     void showBanner(const char* title, const char* text, bool alarm = true);
@@ -59,6 +74,10 @@ private:
     int bestStars(int index) const;     // record d'etoiles (sauvegarde ou session en cours)
     float bestTime(int index) const;    // meilleur temps (s), 0 si jamais termine
     void drawRunHud();             // en jeu : chrono, objectif et etoiles encore possibles, R maintenu
+    // Fantome du record (core/ghost.hpp) : enregistre a chaque pas, rejoue au meme chrono, temps dans le HUD
+    void recordGhost();
+    void drawRecordGhost();        // dans BeginMode3D, apres le lutin
+    void drawGhostHud(int x, int y);
 
     // Retours visuels : secousse de camera, flash, parasites a l'ecran (reglages en haut de game.cpp)
     // shakeMeters : amplitude de secousse voulue (m), glitch : parasites 0 a 1, flash : couleur et opacite
@@ -120,7 +139,10 @@ private:
     bool juryRun = false;        // niveau ouvert en mode jury : toujours non sauvegarde si F9 est coupe en cours de route
     int lastUnlocked() const;    // dernier niveau jouable (progression, ou tous en mode jury)
     bool quitRequested = false;
-    bool nextLevelPending = false;   // transition en cours : le niveau change au pic du glitch
+    Transition transit;              // transition en cours : l'action (goAction, goLevel) attend son pic
+    Go goAction = Go::Level;
+    int goLevel = 0;
+    bool captureIntro = false;       // mode capture : plan d'ensemble garde (intro=1), aussi apres une transition
 
     // Bilan du niveau en cours (etoiles : fini, temps <= levelPar, zero plantage)
     int crashes = 0;              // chutes, pieges et surchauffes depuis le debut du niveau
@@ -137,6 +159,7 @@ private:
     float victoryFx = 0.f;        // prochain jet de confettis sur l'ecran de victoire
     int sessionStars[Settings::kMaxSavedLevels] = {};     // records de la session (comptent aussi en mode jury)
     float sessionBest[Settings::kMaxSavedLevels] = {};
+    GhostRecorder ghostRec;       // trajectoire de la partie en cours (fantome si elle bat le record)
 
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
