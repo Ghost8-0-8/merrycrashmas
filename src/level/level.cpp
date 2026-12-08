@@ -196,6 +196,7 @@ struct SpringFire { Vec3 pos; float t; };
 std::vector<SpringFire> springFires;    // dernier rebond de chaque ressort (repere par sa position)
 bool onBelt = false;                    // lutin emporte par un tapis au pas precedent
 Vec3 beltVel{};                         // vitesse de ce tapis
+Vec3 beltLeft{};                        // position du lutin a ce pas (un saut, pas une teleportation)
 
 // Tapis roulant pose sur le sol (dessus a kBeltHeight), qui emporte vers v (m/s)
 void conveyor(std::vector<Entity>& E, float x0, float x1, float z0, float z1, Vec3 v, float y = 0.f)
@@ -4204,7 +4205,8 @@ void updateBelts(World& w, float dt)
         for (const Entity& e : w.entities)
             if (isConveyor(e) && standsOn(w, e)) { belt = &e; break; }
     if (!belt) {
-        if (onBelt) { p.vel.x += beltVel.x; p.vel.z += beltVel.z; }
+        float dx = p.pos.x - beltLeft.x, dy = p.pos.y - beltLeft.y, dz = p.pos.z - beltLeft.z;
+        if (onBelt && dx * dx + dy * dy + dz * dz < 1.f) { p.vel.x += beltVel.x; p.vel.z += beltVel.z; }
         onBelt = false;
         return;
     }
@@ -4214,6 +4216,7 @@ void updateBelts(World& w, float dt)
     if (playerStuck(w)) p.pos = before;   // contre un mur : le tapis glisse sous ses pieds
     onBelt = true;
     beltVel = belt->vel;
+    beltLeft = p.pos;
 }
 }
 
