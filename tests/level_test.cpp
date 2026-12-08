@@ -1393,6 +1393,22 @@ int bossTests(int& ran)
         check(caught == 0, "boss : hors d'atteinte au plafond", TextFormat("%d captures en 20 s, lutin a %.1f m",
                                                                          caught, w.player.pos.y));
     }
+    // 5. Miniature par le conduit sud : le lutin sort de la salle (game.cpp le ramene alors au depart)
+    {
+        World w;
+        start(w);
+        auto bugs = makeGlitches();
+        bugs[6]->start(w);   // touche 7 : SCALE_NOT_FOUND
+        bool out = false;
+        float t = 0.f;
+        for (; t < 40.f && !out; t += kDt) {
+            bool lined = std::fabs(w.player.pos.x + 6.5f) < 0.15f && w.player.pos.z > 6.f;
+            step(w, -6.5f, lined ? 14.f : 7.f, true);
+            out = isOutOfLevel(w);
+        }
+        bugs[6]->stop(w);
+        check(out, "boss : miniature par un conduit, sortie de la salle", TextFormat("sorti %d en %.1f s", out, t));
+    }
     return failed;
 }
 }
