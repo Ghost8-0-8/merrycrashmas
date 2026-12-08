@@ -853,10 +853,11 @@ std::vector<std::pair<int, Script>> bonusScenarios()
         b << bug(3);
         all.push_back({ 3, b.s });
     }
-    {   // Niveau 4 : au coin d'une dalle invisible du gouffre (textures)
+    {   // Niveau 4 : dalle invisible isolee, un saut au nord du chemin (textures)
         B b;
-        b << bug(4) << go(-6.5f, 0.f) << go(-1.f, 0.f) << go(-1.f, 4.f) << go(5.f, 4.f) << go(5.5f, 4.5f, 0.05f) << go(5.f, 4.f)
-          << go(-1.f, 4.f) << go(-1.f, 0.f) << go(-6.8f, 0.f) << bug(4);
+        b << bug(4) << go(-6.5f, 0.f) << go(-1.f, 0.f) << go(-1.f, 4.f) << go(1.f, 4.f, 0.1f) << halt();
+        b.hop(1.f, 7.f).hop(1.f, 4.f);
+        b << go(-1.f, 4.f) << go(-1.f, 0.f) << go(-6.8f, 0.f) << bug(4);
         all.push_back({ 4, b.s });
     }
     {   // Niveau 5 : en plein vide, on saute, on l'attrape, on revient en arriere
@@ -878,10 +879,10 @@ std::vector<std::pair<int, Script>> bonusScenarios()
           << bug(7);
         all.push_back({ 7, b.s });
     }
-    {   // Niveau 8 : sous la premiere presse, figee en haut
+    {   // Niveau 8 : sur le toit du tunnel du tapis (gravite : plafond, puis retomber dessus)
         B b;
-        b << go(-12.f, -5.5f) << go(-9.5f, -5.5f, 0.1f) << hazardUp(-6.75f, -5.5f, 1.5f) << bug(8) << go(-6.75f, -4.6f, 0.05f)
-          << go(-9.5f, -5.5f, 0.1f) << bug(8);
+        b << go(-6.f, 1.5f) << go(2.f, 1.5f, 0.1f) << bug(1) << land() << go(2.f, 4.25f, 0.05f) << halt() << bug(1) << land()
+          << go(2.f, 1.f) << land();
         all.push_back({ 8, b.s });
     }
     {   // Histoire 1 : sur le toit, a cote du trou du plafond (gravite, coupee en plein vol)
@@ -1017,6 +1018,25 @@ std::vector<Shortcut> shortcuts()
         b << toGift() << pick() << go(-11.2f, -3.2f) << bug(8) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f)
           << onPillar();
         all.push_back({ 9, "pilier avec ressort fige", b.s });
+    }
+    // Histoire 1, C4 : par le plafond (gravite), retomber dans la cage depuis le bord du trou
+    {   // en courant du bord est du trou, gravite remise au-dessus du vide
+        B b;
+        b << toGift() << pick() << go(-5.f, -6.8f) << bug(1) << land() << go(-5.6f, -6.8f, 0.1f) << aim(-12.f, -6.8f)
+          << xBelow(-6.3f) << bug(1) << onPillar();
+        all.push_back({ 9, "pilier par le plafond (bord est)", b.s });
+    }
+    {   // en sautant du bord est du trou, gravite remise au sommet du saut
+        B b;
+        b << toGift() << pick() << go(-5.f, -6.8f) << bug(1) << land() << go(-5.4f, -6.8f, 0.1f) << aim(-12.f, -6.8f)
+          << xBelow(-5.9f) << jump(0.1f) << xBelow(-8.f) << bug(1) << onPillar();
+        all.push_back({ 9, "pilier par le plafond (saut)", b.s });
+    }
+    {   // en courant du bord sud du trou
+        B b;
+        b << toGift() << pick() << go(-11.5f, -0.5f) << bug(1) << land() << go(-11.5f, -1.1f, 0.1f) << aim(-11.5f, -7.f)
+          << zBelow(-1.8f) << bug(1) << onPillar();
+        all.push_back({ 9, "pilier par le plafond (bord sud)", b.s });
     }
     {   // Histoire 1, C4 : la cage en bois arrete le lutin sans clipping
         B b;

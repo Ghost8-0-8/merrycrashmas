@@ -508,6 +508,7 @@ void level4(World& w)
     const float floorPath[][2] = { { -5, 0 }, { -3, 0 }, { -1, 0 }, { -1, 2 }, { -1, 4 }, { 1, 4 }, { 3, 4 },
                                    { 5, 4 }, { 5, 2 }, { 5, 0 }, { 5, -2 }, { 7, -2 }, { 9, -2 } };
     for (auto& t : floorPath) floorRect(E, t[0] - 1, t[0] + 1, t[1] - 1, t[1] + 1, false);
+    floorRect(E, 0, 2, 6, 8, false);   // dalle isolee, un saut au nord du chemin : fichier corrompu (level/bonus.cpp)
 
     // Chemin invisible au plafond jusqu'a une cheminee suspendue au-dessus du vide
     const float ceilPath[][2] = { { -5, -4 }, { -3, -4 }, { -1, -4 }, { 1, -4 }, { 1, -6 } };
@@ -1337,6 +1338,14 @@ void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, le
 }
 
 float spawnYaw() { return hasTown ? PI : 1.5708f; }   // village : face a l'atelier (-z)
+
+bool workshopInterior(Vec3& min, Vec3& max)
+{
+    if (!hasTown) return false;
+    min = { -roomHX - kThick, 0.f, -roomHZ - kThick };
+    max = { roomHX + kThick, roomH + 0.6f * roomHZ, roomHZ + kThick };   // jusqu'au faitage du toit (kRoofPitch)
+    return true;
+}
 
 bool outsideWorkshop(const World& w)
 {

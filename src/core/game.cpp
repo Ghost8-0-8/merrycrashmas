@@ -547,6 +547,7 @@ void Game::startLevel(int index)
     resetPlayerMotion();
     particles().clear();
     particles().setSnow(toV(world.boundsMin), toV(world.boundsMax), kSnowFlakes);
+    if (Vec3 smin, smax; workshopInterior(smin, smax)) particles().setSnowShelter(toV(smin), toV(smax));   // village : pas dans l'atelier
     shake = flash = popupTime = rewindTime = 0.f;
     camTargetY = world.player.pos.y + kCamTargetHeight;
     spawnFx();
@@ -605,7 +606,8 @@ void Game::play(int index)
 
 void Game::resume()
 {
-    state = GameState::Playing;
+    state = bossPaused ? GameState::Boss : GameState::Playing;
+    bossPaused = false;
     DisableCursor();
 }
 
@@ -841,7 +843,7 @@ void Game::recordGhost()
 void Game::drawRecordGhost()
 {
     // En jeu et en pause ; pas pendant le crash de fin de niveau (le record vient peut-etre de changer)
-    if ((state != GameState::Playing && state != GameState::Paused) || completeDelay > 0.f || !settings().showGhost) return;
+    if ((state != GameState::Playing && !levelPaused()) || completeDelay > 0.f || !settings().showGhost) return;
     const GhostRun* run = bestGhost(level);
     if (!run) return;
     const float t = playTime - (1.f - renderAlpha) * kFixedStep;   // meme instant que le lutin affiche (interpole)
@@ -932,7 +934,7 @@ void Game::updateFx(float dt)
 float Game::glitchAmount() const
 {
     float g = fxGlitch;
-    if (state == GameState::Playing || state == GameState::Paused) {
+    if (state == GameState::Playing || levelPaused()) {
         // Surchauffe : l'ecran se brouille de plus en plus, avec des pics une fois dans le rouge
         float h = std::clamp((heat - kHeatGlitchStart) / (1.f - kHeatGlitchStart), 0.f, 1.f);
         g = std::max(g, 0.35f * h);
@@ -1467,6 +1469,8 @@ void Game::openMenu(GameState s)
                     || state == GameState::Credits;
         if (!fromSub) returnState = state;
     }
+    // Pause du boss : gardee pour ses sous-menus (Parametres, Comment jouer), oubliee ailleurs
+    if (s != GameState::Paused && s != GameState::Settings && s != GameState::Controls) bossPaused = false;
     state = s;
     EnableCursor();
     SetMouseCursor(MOUSE_CURSOR_DEFAULT);   // la main des liens des credits
@@ -1524,8 +1528,10 @@ void Game::openMenu(GameState s)
         break;
     case GameState::Paused:
         menu.button(ID_RESUME, "Reprendre");
-        menu.button(ID_HINT, "Voir / cacher l'indice");
-        menu.button(ID_RESTART, "Recommencer  (R maintenu)");
+        if (!bossPaused) {   // boss : ni indice ni niveau a recommencer
+            menu.button(ID_HINT, "Voir / cacher l'indice");
+            menu.button(ID_RESTART, "Recommencer  (R maintenu)");
+        }
         menu.button(ID_SETTINGS, "Parametres");
         menu.button(ID_CONTROLS, "Comment jouer");
         menu.button(ID_MAIN_MENU, "Menu principal");
@@ -1698,6 +1704,11 @@ void Game::update(float dt)
         return;
 
     case GameState::Boss:
+        if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) {   // pause : le boss (Tache 3) n'est plus mis a jour
+            bossPaused = true;
+            openMenu(GameState::Paused);
+            return;
+        }
         updatePlayer(world, dt, readPlayerInput(camYaw, camUp < 0));
         updateCamera(dt, world.player.pos);
         bossUpdate(world, dt);
@@ -1974,6 +1985,11 @@ void Game::drawMenuScreen()
     case GameState::Paused: {
         drawOverlay({ 0, 0, 0, 160 });
         drawCentered("PAUSE", h / 2 - 300, 56, RAYWHITE);
+        if (bossPaused) {
+            drawCentered("Combat final contre le serveur", h / 2 - 232, 22, GOLD);
+            menu.draw(h / 2 - 166);
+            break;
+        }
         drawCentered(TextFormat("%s : %s", levelLabel(level), levelInfo(level).name), h / 2 - 232, 22, GOLD);
         drawCentered(TextFormat("Cheminees %d / %d     Temps restant %s     Plantages %d", chimneysDelivered(world),
                                 chimneyCount(world), formatTime(world.timeLeft, false).c_str(), crashes),
@@ -2580,7 +2596,7 @@ void Game::draw()
     if (transition) beginScreenGlitch();
 
     // Affichage entre deux pas de physique : positions interpolees, remises en place apres le dessin
-    bool lerp = state == GameState::Playing || state == GameState::Paused;
+    bool lerp = state == GameState::Playing || levelPaused();
     Vec3 realPlayer = world.player.pos;
     std::vector<Vec3> realMovers;
     if (lerp) {
@@ -2630,7 +2646,12 @@ void Game::draw()
         drawHUD(world);
         break;
     case GameState::Paused:
-        drawPlayingHud(false);
+        if (bossPaused) {
+            bossDraw(world);
+            drawHUD(world);
+        } else {
+            drawPlayingHud(false);
+        }
         drawMenuScreen();
         break;
     default: drawMenuScreen(); break;

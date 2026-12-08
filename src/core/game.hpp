@@ -225,6 +225,8 @@ private:
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
     float playTime = 0.f;
+    bool bossPaused = false;      // menu pause ouvert pendant le boss : Reprendre y retourne
+    bool levelPaused() const { return state == GameState::Paused && !bossPaused; }   // pause d'un niveau (pas du boss)
     bool clockOn = true;          // compte a rebours lance (niveau 0 : quand le lutin entre dans l'atelier)
     float stuckTime = 0.f;        // s depuis le debut du niveau ou la derniere livraison (indice a kHintDelay)
     std::deque<std::pair<float, Vector3>> trail;   // positions recentes (trainee du retour en arriere)
