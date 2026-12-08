@@ -83,6 +83,9 @@ void Particles::draw() const
 {
     for (int i = 0; i < flakeCount; ++i) {
         const Flake& f = flakes[i];
+        if (shelter && f.pos.x > shelterMin.x && f.pos.x < shelterMax.x && f.pos.y > shelterMin.y && f.pos.y < shelterMax.y
+            && f.pos.z > shelterMin.z && f.pos.z < shelterMax.z)
+            continue;
         DrawSphereEx(f.pos, f.size / 2, 4, 6, { 235, 240, 255, 190 });   // flocon rond (peu de faces : 400 flocons)
     }
     // Normales d'abord, puis additives (lumineuses) par-dessus
@@ -103,10 +106,18 @@ void Particles::draw() const
 
 void Particles::clear() { count = 0; }
 
+void Particles::setSnowShelter(Vector3 min, Vector3 max)
+{
+    shelter = true;
+    shelterMin = min;
+    shelterMax = max;
+}
+
 void Particles::setSnow(Vector3 min, Vector3 max, int n)
 {
     snowMin = min;
     snowMax = max;
+    shelter = false;
     flakeCount = n < (int)(sizeof(flakes) / sizeof(flakes[0])) ? n : (int)(sizeof(flakes) / sizeof(flakes[0]));
     for (int i = 0; i < flakeCount; ++i)
         flakes[i] = { { frand(min.x, max.x), frand(min.y, max.y), frand(min.z, max.z) },
