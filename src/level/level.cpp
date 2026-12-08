@@ -348,6 +348,45 @@ void buildTown(std::vector<Entity>& E)
         townProps.push_back({ 9, { h.pos.x - 0.9f - seg / 2, 0.f, fz }, seg });
         townProps.push_back({ 9, { h.pos.x + 0.9f + seg / 2, 0.f, fz }, seg });
     }
+
+    // Sapin 3D avec un tronc solide (on ne traverse pas ses branches basses)
+    auto pine = [&](float x, float z, float size) {
+        townProps.push_back({ 5, { x, 0.f, z }, size });
+        const float r = 0.12f * size;
+        add(E, Kind::Floor, x - r, x + r, 0, 2.f, z - r, z + r, false);
+    };
+    // Arriere et cotes de l'atelier : congeres contre les murs, lampadaires, bosquets, jardin clos
+    const float drifts[][3] = { { -8.5f, -8.2f, 1.2f }, { 1.5f, -8.3f, 1.f }, { 9.f, -8.4f, 1.3f },
+                                { -11.3f, -4.5f, 1.3f }, { -11.4f, 3.5f, 1.1f }, { 11.3f, -2.5f, 1.2f }, { 11.4f, 5.f, 1.f } };
+    for (auto& d : drifts) townProps.push_back({ 4, { d[0], 0.f, d[1] }, d[2] });
+    for (const Vector3& l : { Vector3{ -8.f, 0.f, -9.6f }, Vector3{ 8.f, 0.f, -9.6f }, Vector3{ -12.6f, 0.f, 0.5f },
+                              Vector3{ 12.6f, 0.f, 0.5f } })
+        townProps.push_back({ 0, l, 3.2f });
+    pine(-5.5f, -11.f, 4.6f);
+    pine(-2.8f, -13.f, 3.8f);
+    pine(4.2f, -11.5f, 5.f);
+    pine(-14.f, -5.5f, 4.2f);
+    pine(14.f, -5.f, 4.6f);
+    townProps.push_back({ 3, { 0.8f, 0.f, -9.6f }, 1.f });   // banc derriere l'atelier
+    townProps.push_back({ 9, { -5.f, 0.f, -17.f }, 5.f });   // jardin clos derriere l'atelier
+    townProps.push_back({ 9, { 5.f, 0.f, -17.f }, 5.f });
+    townProps.push_back({ 2, { 5.5f, 0.f, -19.f }, 0.9f });
+    // Vides de neige du village : petits bosquets, bonshommes de neige et congeres
+    pine(-17.f, 2.f, 4.2f);
+    pine(-18.5f, -1.5f, 3.6f);
+    pine(17.5f, -2.f, 4.4f);
+    pine(18.5f, -0.5f, 3.8f);
+    pine(-12.f, -21.f, 4.8f);
+    pine(-9.5f, -23.f, 4.f);
+    pine(11.f, -20.f, 4.6f);
+    pine(13.5f, -22.f, 3.9f);
+    townProps.push_back({ 2, { 16.f, 0.f, 2.5f }, 0.9f });
+    townProps.push_back({ 2, { -20.f, 0.f, 13.f }, 0.85f });
+    townProps.push_back({ 0, { -19.f, 0.f, 11.f }, 3.2f });
+    townProps.push_back({ 0, { 18.f, 0.f, 11.8f }, 3.2f });
+    const float fill[][3] = { { -16.f, -3.f, 1.2f }, { -13.f, -18.f, 1.3f }, { 15.f, -18.f, 1.1f }, { 21.f, 19.f, 1.2f },
+                              { -11.f, 23.f, 1.f }, { 0.f, -15.f, 1.4f } };
+    for (auto& f : fill) townProps.push_back({ 4, { f[0], 0.f, f[1] }, f[2] });
 }
 
 // ---------------------------------------------------------------------------
