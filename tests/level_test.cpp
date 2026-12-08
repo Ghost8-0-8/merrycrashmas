@@ -12,6 +12,7 @@
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "level/level.hpp"
+#include "level/npc.hpp"
 #include "player/player.hpp"
 #include "ui/ui.hpp"
 #include "raylib.h"
@@ -399,6 +400,46 @@ int main(int argc, char** argv)
         ++ran;
         failed += missing > 0;
         std::printf("  %s niveau %d : %d cheminee(s) sans indice\n", missing ? "ECHEC" : "OK   ", i, missing);
+    }
+    // Lutins PNJ : poses sur un sol visible, a l'ecart des solides, pieges (toute leur course), cadeaux et depart
+    if (only.empty()) {
+        int bad = 0, count = 0;
+        for (int i = 0; i < levelCount(); ++i) {
+            World w;
+            buildLevel(w, i);
+            for (const Npc& n : npcs()) {
+                ++count;
+                Entity body;
+                body.pos = { n.feet.x, n.feet.y + n.height / 2 + 0.02f, n.feet.z };
+                body.size = { 0.8f, n.height, 0.8f };   // marge de 25 cm autour du sprite
+                bool floor = false, clear = true;
+                for (const Entity& e : w.entities) {
+                    if (e.solid && e.visible && std::fabs(e.pos.y + e.size.y / 2 - n.feet.y) < 0.03f
+                        && std::fabs(n.feet.x - e.pos.x) * 2 < e.size.x && std::fabs(n.feet.z - e.pos.z) * 2 < e.size.z)
+                        floor = true;
+                    Entity zone = e;
+                    if (e.period > 0.f) {   // objet mobile : toute sa course
+                        zone.pos = { e.origin.x + e.travel.x / 2, e.origin.y + e.travel.y / 2, e.origin.z + e.travel.z / 2 };
+                        zone.size = { e.size.x + std::fabs(e.travel.x), e.size.y + std::fabs(e.travel.y),
+                                      e.size.z + std::fabs(e.travel.z) };
+                    }
+                    if ((e.solid || e.kind == Kind::Hazard || e.kind == Kind::Gift || e.kind == Kind::Chimney)
+                        && overlaps(body, zone))
+                        clear = false;
+                }
+                Entity start = w.player;
+                start.size = { 1.6f, 1.2f, 1.6f };
+                if (overlaps(body, start)) clear = false;
+                if (!floor || !clear) {
+                    ++bad;
+                    std::printf("  ECHEC niveau %d : PNJ (%.1f, %.1f, %.1f) %s\n", i, n.feet.x, n.feet.y, n.feet.z,
+                                !floor ? "sans sol" : "dans un obstacle");
+                }
+            }
+        }
+        ++ran;
+        failed += bad > 0;
+        std::printf("  %s lutins PNJ : %d places, %d mal places\n", bad ? "ECHEC" : "OK   ", count, bad);
     }
     if (only.empty()) failed += ghostTests(ran);
     std::printf("%d / %d scenarios reussis\n", ran - failed, ran);

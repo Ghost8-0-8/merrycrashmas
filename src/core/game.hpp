@@ -110,6 +110,7 @@ private:
     int panelHeight() const;       // hauteur du panneau des bugs en px (0 : pas de panneau)
     void drawBanner();
     void drawPlayingHud(bool banner = true);
+    void drawNpcTalk();            // bulles des lutins PNJ (npc.cpp), estompees sur le HUD central
     void drawHeatGauge();          // surchauffe au-dessus du lutin : la ou le joueur regarde
 
     // Effets (particules, secousses, flash) : rendent le jeu plus vivant
