@@ -1726,6 +1726,7 @@ void Game::update(float dt)
         updatePlayer(world, dt, readPlayerInput(camYaw, camUp < 0));
         updateCamera(dt, world.player.pos);
         bossUpdate(world, dt);
+        particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);   // neige et etincelles du combat
         if (bossDone()) {
             stopAllGlitches();
             playSfx(SFX_WIN);
