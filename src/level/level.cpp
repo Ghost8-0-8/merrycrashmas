@@ -1,4 +1,5 @@
 #include "level/level.hpp"
+#include "level/bonus.hpp"
 #include "level/npc.hpp"
 #include "player/player.hpp"
 #include "raylib.h"
@@ -1340,6 +1341,7 @@ void buildLevel(World& w, int index)
     resetPlayerMotion();
     w.carryingGift = false;
     w.timeLeft = kLevels[index].time;
+    resetBonus(index);   // fichier corrompu du niveau remis a sa place (level/bonus.cpp)
 }
 
 void respawnPlayer(World& w)

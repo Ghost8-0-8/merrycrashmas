@@ -78,6 +78,7 @@ private:
     void recordGhost();
     void drawRecordGhost();        // dans BeginMode3D, apres le lutin
     void drawGhostHud(int x, int y);
+    void bonusFx();                // fichier corrompu ramasse (level/bonus.hpp) : message, son, particules
 
     // Retours visuels : secousse de camera, flash, parasites a l'ecran (reglages en haut de game.cpp)
     // shakeMeters : amplitude de secousse voulue (m), glitch : parasites 0 a 1, flash : couleur et opacite
