@@ -4,6 +4,7 @@
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
 #include "glitches/screen_glitch.hpp"
+#include "level/bonus.hpp"
 #include "level/level.hpp"
 #include "player/player.hpp"
 #include "ui/ui.hpp"
@@ -445,6 +446,57 @@ enum MenuId {
     ID_REPLAY, ID_EXTEND, ID_HINT,
     ID_LEVEL_0 = 100,   // ID_LEVEL_0 + i : niveau i
 };
+
+// --- Fichiers corrompus (level/bonus.hpp) : un bonus cache par niveau, hors objectifs ---
+const Color kBonusColor = { 120, 255, 170, 255 };   // vert terminal, comme le fichier en 3D
+const Color kBonusLost = { 200, 90, 110, 255 };
+
+// Ecran de fin : sur la ligne des bugs declenches
+void drawBonusComplete(int level, bool skipped, int x, int y, Color pale, Color dim)
+{
+    if (!hasBonus(level)) return;
+    const bool got = bonusTaken() && !skipped;
+    drawBonusIcon((float)x, (float)y - 1.f, 20.f, got || bonusFound(level));
+    const char* text = got ? (bonusWasNew() ? TextFormat("%s recupere !", bonusName(level)) : TextFormat("%s (deja recupere)", bonusName(level)))
+                     : bonusFound(level) ? "Fichier corrompu deja recupere" : "Fichier corrompu : pas trouve";
+    DrawText(text, x + 24, y, 20, got ? kBonusColor : bonusFound(level) ? pale : dim);
+}
+
+// Choisir un niveau : total en haut a droite
+void drawBonusTotal(float alpha)
+{
+    const char* t = TextFormat("Fichiers corrompus : %d / %d", bonusFoundCount(), bonusLevelCount());
+    int x = GetScreenWidth() - MeasureText(t, 20) - 20;
+    drawBonusIcon((float)x - 26.f, 18.f, 22.f, bonusFoundCount() > 0, alpha);
+    DrawText(t, x, 20, 20, ColorAlpha(kBonusColor, alpha));
+}
+
+// En jeu : icone et nom du fichier, discrets en bas a gauche (contour gris tant qu'il n'est pas ramasse)
+void drawBonusHud(int level)
+{
+    if (!hasBonus(level)) return;
+    const int y = GetScreenHeight() - 32;
+    const bool got = bonusTaken();
+    drawBonusIcon(14.f, (float)y, 18.f, got, got ? 1.f : 0.6f);
+    DrawText(got ? bonusName(level) : "fichier corrompu ?", 36, y + 1, 16, got ? kBonusColor : Color{ 150, 155, 175, 160 });
+}
+}
+
+void Game::bonusFx()
+{
+    // Fichier corrompu ramasse : il ne compte qu'a la fin du niveau (finishRun), comme les etoiles
+    Vec3 b = bonusPosition(level);
+    Burst bits;
+    bits.count = 60; bits.color = kBonusColor; bits.color2 = { 255, 0, 200, 255 }; bits.speed = 4.f; bits.spread = 1.f;
+    bits.size = 0.07f; bits.life = 0.9f; bits.gravity = 0.f; bits.drag = 2.f; bits.glow = true; bits.jitter = 0.2f;
+    particles().burst(toV(b), bits);
+    toast("FICHIER CORROMPU RECUPERE", kBonusColor);
+    popupText = bonusName(level);
+    popupTime = kPopupDuration;
+    feedback(0.08f, 0.4f, kBonusColor, 0.2f);
+    playSfx(SFX_PICKUP);
+    playGlitchSfx(GLITCH_SFX_2, 1.5f);
+    TraceLog(LOG_INFO, "BONUS %s ramasse", bonusName(level));
 }
 
 Game::Game()
@@ -679,6 +731,7 @@ void Game::crash(const char* title, const char* text)
     // Chute, piege ou surchauffe : retour au depart (le cadeau porte retourne sur la pile), une etoile perdue
     ++crashes;
     respawnPlayer(world);
+    if (bonusTaken()) { dropBonus(); toast("FICHIER CORROMPU PERDU : retourne a sa place", kBonusLost); }
     resetPlayerMotion();
     // Meme orientation qu'au debut du niveau (lutin et camera vers la suite) : on se resitue d'un coup d'oeil.
     // Coupe nette, meme si le depart est tout pres (pas de camera qui tourne autour du lutin)
@@ -714,9 +767,11 @@ void Game::finishRun()
     }
     const GhostRun run = ghostRec.finish(playTime);   // fantome du record (core/ghost.hpp)
     if (newRecord) keepGhost(level, run);             // en memoire, meme en mode jury : la demo le montre
+    // Fichier corrompu : compte seulement niveau termine (pas apres F5), pour la session ; sauvegarde hors jury
+    const bool bonusSave = !skipped && bonusFinishRun(level, !juryMode && !juryRun);
     if (juryMode || juryRun) return;   // soutenance : la sauvegarde n'est pas touchee
     Settings& st = settings();
-    bool save = false;
+    bool save = bonusSave;
     if (level + 1 < levelCount() && level + 1 > st.maxLevelReached) {
         st.maxLevelReached = level + 1;   // le niveau suivant est debloque
         save = true;
@@ -1309,6 +1364,7 @@ void Game::stepPlaying(float dt)
     bool crushed = updateMovers(world, dt);
     PlayerEvents ev = updatePlayer(world, dt, pendingInput);
     playerFx(ev);
+    if (updateBonus(world)) bonusFx();   // fichier corrompu (level/bonus.hpp)
     updateHeat(dt);
     if (completeDelay > 0.f) return;   // finale : le serveur vient de planter
     // Teleportation par le monde qui boucle : eclat au bord de sortie et au bord d'arrivee
@@ -1764,6 +1820,7 @@ void Game::drawLevelCompleteText(int y)
         line(crashes == 0, crashes == 0 ? "Aucun plantage" : TextFormat("Plantages : %d", crashes));
     }
     DrawText(TextFormat("Bugs declenches : %d", bugUses), x0, ly + 4, 20, pale);
+    drawBonusComplete(level, skipped, x0 + 250, ly + 4, pale, dim);
     ly += 31;
     if (!skipped && newRecord)
         DrawText(prevBest > 0.f ? TextFormat("NOUVEAU RECORD !  (ancien : %s)", formatTime(prevBest).c_str()) : "NOUVEAU RECORD !",
@@ -1849,7 +1906,9 @@ void Game::drawMenuScreen()
                 drawStar({ r.x + r.width + 32.f + s * 24.f, cy }, 9.f, ColorAlpha(s < got ? kStarGold : kStarOff, a), s < got);
             float best = bestTime(i);
             if (best > 0.f) DrawText(formatTime(best).c_str(), (int)(r.x + r.width + 104.f), (int)cy - 9, 18, ColorAlpha(RAYWHITE, a));
+            if (hasBonus(i)) drawBonusIcon(r.x + r.width + 190.f, cy - 9.f, 18.f, bonusFound(i), a);   // fichier corrompu
         }
+        drawBonusTotal(a);
         break;
     }
     case GameState::Settings:
@@ -1939,7 +1998,8 @@ void Game::drawMenuScreen()
                          h / 2 - 54, 30, GOLD);
         else
             drawCentered("Finis des niveaux sans F5 pour gagner des etoiles et un rang.", h / 2 - 50, 20, GOLD);
-        menu.draw(h / 2);
+        drawCentered(TextFormat("Fichiers corrompus recuperes : %d / %d", bonusFoundCount(), bonusLevelCount()), h / 2 - 22, 18, kBonusColor);
+        menu.draw(h / 2 + 8);
         break;
     }
     default:
@@ -2274,6 +2334,7 @@ void Game::drawRunHud()
     drawStar({ (float)x + 9.f, (float)y + 33.f }, 9.f, crashOk ? kStarGold : kStarOff, crashOk);
     DrawText(crashOk ? "Sans plantage" : TextFormat("Plantages : %d", crashes), x + 26, y + 24, 20, crashOk ? RAYWHITE : off);
     drawGhostHud(x, y + 50);   // fantome du record, s'il y en a un
+    drawBonusHud(level);        // fichier corrompu : discret, en bas a gauche
 
     // R maintenu : barre qui se remplit avant de recommencer
     if (restartHold > 0.f) {
@@ -2406,6 +2467,7 @@ void Game::drawScene(const Camera3D& cam)
     ClearBackground({ 20, 24, 40, 255 });
     BeginMode3D(cam);
     drawLevel(world, cam);
+    drawBonus(world, cam);   // fichier corrompu du niveau, s'il n'est pas encore ramasse
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
     drawRecordGhost();   // course contre le record (en jeu et en pause)
     if (state == GameState::Playing) { drawMarkers(world, cam); drawGuide(world); }

@@ -11,6 +11,7 @@
 #include "core/ghost.hpp"
 #include "core/settings.hpp"
 #include "glitches/registry.hpp"
+#include "level/bonus.hpp"
 #include "level/level.hpp"
 #include "player/player.hpp"
 #include "ui/ui.hpp"
@@ -130,6 +131,7 @@ struct Sim {
         for (Glitch* g : active) g->update(w, kDt);
         bool crushed = updateMovers(w, kDt);
         updatePlayer(w, kDt, in);
+        updateBonus(w);   // fichier corrompu : ramasse au contact
         in.jumpPressed = in.interact = false;   // un appui = un seul pas
         if (ghost) {
             GhostFrame f;
@@ -304,7 +306,9 @@ float feet(const Sim& s)
 Action above(float y) { return until("feet above", [=](const Sim& s) { return feet(s) > y; }); }
 Action below(float y) { return until("feet below", [=](const Sim& s) { return feet(s) < y; }); }
 
-bool run(int index, const Script& script, bool verbose, const char* blocked = nullptr, GhostCheck* ghost = nullptr)
+// bonus : scenario qui va chercher le fichier corrompu (level/bonus.hpp) au lieu de livrer les cheminees
+bool run(int index, const Script& script, bool verbose, const char* blocked = nullptr, GhostCheck* ghost = nullptr,
+         bool bonus = false)
 {
     Sim s;
     s.start(index);
@@ -346,6 +350,18 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
             return false;
         }
     }
+    if (bonus) {
+        // Fichier ramasse, puis lutin pose au sol, bugs coupes : la cachette ne bloque pas et ne fait pas tomber
+        bool ok = bonusTaken() && s.onGround() && s.active.empty();
+        std::printf("  %s niveau %d, fichier corrompu %s : %s%s en %.1f s\n", ok ? "OK   " : "ECHEC", index, bonusName(index),
+                    bonusTaken() ? "ramasse" : "pas atteint", ok ? ", lutin au sol, bugs coupes" : !bonusTaken() ? "" : ", lutin en l'air ou bug actif",
+                    s.t);
+        return ok;
+    }
+    if (!blocked && hasBonus(index) && bonusTaken()) {
+        std::printf("  ECHEC niveau %d, le fichier corrompu est sur le chemin de la solution\n", index);
+        return false;
+    }
     int total = chimneyCount(s.w), done = chimneysDelivered(s.w);
     if (blocked) {
         std::printf("  ECHEC niveau %d, le raccourci passe (%s)\n", index, blocked);
@@ -362,6 +378,8 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
 // Scenarios : une solution par niveau (tutoriel et mode histoire)
 // ---------------------------------------------------------------------------
 std::vector<std::pair<int, Script>> scenarios();
+// Fichiers corrompus : un scenario par niveau qui va chercher le fichier cache, puis revient au sol
+std::vector<std::pair<int, Script>> bonusScenarios();
 // Raccourcis qui doivent echouer (le scenario doit planter ou se bloquer avant la fin)
 struct Shortcut { int index; const char* name; Script script; };
 std::vector<Shortcut> shortcuts();
@@ -389,6 +407,21 @@ int main(int argc, char** argv)
         if (!only.empty() && std::find(only.begin(), only.end(), sc.index) == only.end()) continue;
         ++ran;
         failed += !run(sc.index, sc.script, verbose, sc.name);
+    }
+    // Chaque fichier corrompu est atteignable (et pas sur le chemin des solutions, verifie plus haut)
+    std::vector<int> proven;
+    for (auto& [index, script] : bonusScenarios()) {
+        if (!only.empty() && std::find(only.begin(), only.end(), index) == only.end()) continue;
+        ++ran;
+        bool ok = run(index, script, verbose, nullptr, nullptr, true);
+        failed += !ok;
+        if (ok) proven.push_back(index);
+    }
+    for (int i = 0; i < levelCount() && only.empty(); ++i) {
+        if (!hasBonus(i) || std::find(proven.begin(), proven.end(), i) != proven.end()) continue;
+        ++ran;
+        ++failed;
+        std::printf("  ECHEC niveau %d : fichier corrompu sans scenario qui l'atteint\n", i);
     }
     // Chaque cheminee a un indice (affiche si le joueur bloque), tutoriel compris
     for (int i = 0; i < levelCount() && only.empty(); ++i) {
@@ -741,6 +774,98 @@ std::vector<std::pair<int, Script>> scenarios()
         finaleDeliveries(b);
         // Phase 2 : trois bugs a la fois, la surchauffe fait planter le serveur
         b << bug(2) << bug(4) << bug(8) << serverDown();
+        all.push_back({ 13, b.s });
+    }
+    return all;
+}
+
+// Fichiers corrompus (level/bonus.hpp) : chaque scenario finit au sol, tous les bugs coupes
+std::vector<std::pair<int, Script>> bonusScenarios()
+{
+    std::vector<std::pair<int, Script>> all;
+    {   // Niveau 1 : au plafond, coin nord-est derriere le grand mur (gravite)
+        B b;
+        b << go(2.f, 5.f) << bug(1) << land() << go(10.7f, 6.7f, 0.1f) << bug(1) << land() << go(8.f, 3.f);
+        all.push_back({ 1, b.s });
+    }
+    {   // Niveau 2 : dans le haut du mur nord (gravite, clipping au plafond)
+        B b;
+        b << go(0.f, 6.f) << bug(1) << land() << bug(2) << go(0.f, 8.05f, 0.05f) << go(0.f, 6.f) << bug(2) << bug(1) << land();
+        all.push_back({ 2, b.s });
+    }
+    {   // Niveau 3 : au-dessus du gouffre, en haut du pont de rennes du retour (rennes, saut sur place)
+        B b;
+        b << bug(3) << go(-4.6f, -3.f);
+        b.hop(-3.f, -3.f).hop(-1.4f, -3.f).hop(0.2f, -3.f).hop(1.8f, -3.f).hop(3.4f, -3.f).hop(6.f, -3.f);
+        b << go(6.6f, 3.f);
+        b.hop(5.f, 3.f).hop(3.4f, 3.f).hop(1.8f, 3.f).hop(0.2f, 3.f).hop(-1.4f, 3.f);
+        b << go(-1.4f, 3.4f, 0.05f) << halt() << jump(0.6f) << land();
+        b.hop(-4.f, 3.f);
+        b << bug(3);
+        all.push_back({ 3, b.s });
+    }
+    {   // Niveau 4 : au coin d'une dalle invisible du gouffre (textures)
+        B b;
+        b << bug(4) << go(-6.5f, 0.f) << go(-1.f, 0.f) << go(-1.f, 4.f) << go(5.f, 4.f) << go(5.5f, 4.5f, 0.05f) << go(5.f, 4.f)
+          << go(-1.f, 4.f) << go(-1.f, 0.f) << go(-6.8f, 0.f) << bug(4);
+        all.push_back({ 4, b.s });
+    }
+    {   // Niveau 5 : en plein vide, on saute, on l'attrape, on revient en arriere
+        B b;
+        b << go(-5.f, -7.f) << aim(3.f, -7.f) << xAbove(-2.4f) << jump() << until("fichier", [](const Sim&) { return bonusTaken(); }, 3.f)
+          << bug(5) << halt() << land();
+        all.push_back({ 5, b.s });
+    }
+    {   // Niveau 6 : dans le ciel de la partie est (tomber dans le gouffre, le monde boucle)
+        B b;
+        b << go(1.f, -1.6f) << bug(6) << aim(3.f, -1.6f) << below(-1.5f) << aim(3.f, -2.9f)
+          << until("fichier", [](const Sim&) { return bonusTaken(); }, 5.f) << land(8.f) << bug(6);
+        all.push_back({ 6, b.s });
+    }
+    {   // Niveau 7 : sur la baie du coin ferme, sous le plafond (miniature + gravite)
+        B b;
+        b << go(1.f, 0.f, 0.1f) << bug(7) << go(3.f, 0.f, 0.1f) << bug(7);
+        b << go(4.f, -2.f, 0.1f) << bug(7) << bug(1) << land() << go(10.5f, -3.1f, 0.05f) << go(4.f, -2.f, 0.1f) << bug(1) << land()
+          << bug(7);
+        all.push_back({ 7, b.s });
+    }
+    {   // Niveau 8 : sous la premiere presse, figee en haut
+        B b;
+        b << go(-12.f, -5.5f) << go(-9.5f, -5.5f, 0.1f) << hazardUp(-6.75f, -5.5f, 1.5f) << bug(8) << go(-6.75f, -4.6f, 0.05f)
+          << go(-9.5f, -5.5f, 0.1f) << bug(8);
+        all.push_back({ 8, b.s });
+    }
+    {   // Histoire 1 : sur le toit, a cote du trou du plafond (gravite, coupee en plein vol)
+        B b;
+        b << bug(3) << go(-6.4f, 0.f);
+        b.hop(-4.8f, 0.f).hop(-3.2f, 0.f).hop(-1.6f, 0.f).hop(0.f, 0.f).hop(1.6f, 0.f).hop(5.5f, 0.f);
+        b << bug(3) << go(8.f, 4.f) << bug(1) << until("vers le trou", [](const Sim& s) { return s.w.player.pos.y > 7.f; }) << bug(1) << aim(11.2f, 5.f) << land() << go(11.f, 5.f, 0.1f)
+          << go(8.f, 4.f) << land();
+        all.push_back({ 9, b.s });
+    }
+    {   // Histoire 2 : sous la bonde du puits (miniature, puis retour en arriere)
+        B b;
+        b << go(-3.f, 3.3f) << bug(7) << wait(1.f) << go(-3.f, 4.f, 0.1f) << below(-2.f) << aim(-3.8f, 4.8f)
+          << until("fichier", [](const Sim&) { return bonusTaken(); }, 3.f) << bug(5) << land() << halt() << go(-3.f, 2.f) << bug(7);
+        all.push_back({ 10, b.s });
+    }
+    {   // Histoire 3 : sous le plafond de la halle aux lasers (figer, gravite)
+        B b;
+        b << go(4.f, 0.f) << go(6.f, 4.f) << lasersCentered(2.5f) << bug(8) << bug(1) << land() << go(6.f, 6.f, 0.1f) << go(6.f, 4.f, 0.1f)
+          << bug(1) << land() << bug(8);
+        all.push_back({ 11, b.s });
+    }
+    {   // Histoire 4 : sur l'ile invisible (gravite, boucle, textures, puis gravite coupee en plein vol)
+        B b;
+        b << go(1.4f, -5.5f) << bug(1) << land() << bug(6) << bug(4) << go(9.f, -5.f) << bug(4) << aim(12.5f, -5.5f)
+          << until("au-dessus de l'ile", [](const Sim& s) { return s.w.player.pos.y > 9.8f; }) << bug(1) << aim(9.5f, -5.5f) << land() << go(9.5f, -5.5f, 0.1f) << aim(6.5f, -5.5f) << xBelow(7.f) << aim(7.f, 0.f) << zAbove(-2.5f)
+          << land(8.f) << bug(6);
+        all.push_back({ 12, b.s });
+    }
+    {   // Finale : derriere le conduit nord, dans le vide (miniature, puis retour en arriere)
+        B b;
+        b << go(-6.5f, 6.5f) << bug(7) << wait(1.f) << aim(-6.5f, 11.f)
+          << until("fichier", [](const Sim&) { return bonusTaken(); }, 4.f) << bug(5) << halt() << land() << go(-6.5f, 6.f) << bug(7);
         all.push_back({ 13, b.s });
     }
     return all;

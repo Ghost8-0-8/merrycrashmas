@@ -98,7 +98,7 @@ int main()
 
     Capture cap = readCapture();
     unsigned flags = FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT;
-    if (cap.on) flags |= FLAG_WINDOW_UNFOCUSED;
+    if (cap.on) flags |= FLAG_WINDOW_UNFOCUSED | FLAG_WINDOW_HIDDEN;   // capture : fenetre cachee, rien ne s'affiche
     SetConfigFlags(flags);
 #if defined(__linux__)
     // Sans session graphique (console, SSH), raylib 5.5 continue apres l'echec de GLFW et plante dans
