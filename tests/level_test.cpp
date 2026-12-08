@@ -7,6 +7,7 @@
 //   ./build/level_test            (Windows : build/Release/level_test.exe)   tous les scenarios
 //   ./build/level_test 9 10       seulement ces niveaux
 //   ./build/level_test -s42       autre graine (cadeaux places autrement sur la pile)
+#include "boss/boss.hpp"
 #include "core/contract.hpp"
 #include "core/ghost.hpp"
 #include "core/settings.hpp"
@@ -37,6 +38,7 @@ void playDoorSfx(int) {}
 void playGlitchSfx(int, float) {}
 void updateMusic(int, float) {}
 void musicRewind(float) {}
+void playVoice(int) {}
 
 namespace {
 constexpr float kDt = 1.f / 120.f;   // pas fixe du jeu (Game::kFixedStep)
@@ -387,6 +389,8 @@ struct Shortcut { int index; const char* name; Script script; };
 std::vector<Shortcut> shortcuts();
 // Fantome du record : enregistrement sur une vraie partie, rejeu, fichier, fichiers abimes (renvoie les echecs)
 int ghostTests(int& ran);
+// Boss SANTA.EXE : lutin pilote (patchs puis charge), capture, bugs (fige, plafond) (renvoie les echecs)
+int bossTests(int& ran);
 }
 
 int main(int argc, char** argv)
@@ -476,6 +480,7 @@ int main(int argc, char** argv)
         std::printf("  %s lutins PNJ : %d places, %d mal places\n", bad ? "ECHEC" : "OK   ", count, bad);
     }
     if (only.empty()) failed += ghostTests(ran);
+    if (only.empty() || std::find(only.begin(), only.end(), 99) != only.end()) failed += bossTests(ran);   // 99 : boss seul
     std::printf("%d / %d scenarios reussis\n", ran - failed, ran);
     return failed ? 1 : 0;
 }
@@ -1296,6 +1301,98 @@ int ghostTests(int& ran)
     SetTraceLogLevel(LOG_WARNING);
     bool movedDropped = bestGhost(kept) == nullptr;
     check(sameKept && movedDropped, "fantome d'un niveau modifie ignore", TextFormat("garde %d, ignore %d", sameKept, movedDropped));
+    return failed;
+}
+
+int bossTests(int& ran)
+{
+    int failed = 0;
+    auto check = [&](bool ok, const char* what, const std::string& detail) {
+        ++ran;
+        failed += !report(ok, what, detail);
+    };
+    const int finale = levelCount() - 1;
+    auto dist2 = [](Vec3 a, Vector3 b) { return (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z); };
+    // Le lutin court vers (x, z) ; renvoie true s'il a ete renvoye au depart (attrape)
+    auto step = [&](World& w, float tx, float tz, bool move) {
+        PlayerInput in;
+        if (move) {
+            in.camYaw = std::atan2(tx - w.player.pos.x, tz - w.player.pos.z);
+            in.fwd = 1.f;
+        }
+        Vector3 before = bossState().santa;
+        updatePlayer(w, kDt, in);
+        bossUpdate(w, kDt);
+        Vector3 after = bossState().santa;   // capture : il repart d'un coup devant son ecran
+        float dx = after.x - before.x, dz = after.z - before.z;
+        return dx * dx + dz * dz > 4.f;
+    };
+    auto start = [&](World& w) {
+        w = World{};
+        buildLevel(w, finale);
+        bossStart(w);
+        for (int i = 0; i < (int)(30.f / kDt) && !bossState().fighting; ++i) step(w, 0.f, 0.f, false);   // intro
+        return bossState().fighting;
+    };
+
+    // 1. Partie complete : un patch, puis on fonce sur lui (en evitant de se faire attraper sans patch)
+    {
+        World w;
+        bool intro = start(w);
+        int caught = 0, steps = 0;
+        float t = 0.f;
+        for (; t < 120.f && !bossDone(); t += kDt, ++steps) {
+            BossState b = bossState();
+            float tx = b.santa.x, tz = b.santa.z;
+            if (b.fighting && !w.carryingGift && !b.patches.empty()) {
+                Vector3 best = b.patches[0];
+                for (const Vector3& p : b.patches) if (dist2(w.player.pos, p) < dist2(w.player.pos, best)) best = p;
+                tx = best.x;
+                tz = best.z;
+                // SANTA.EXE trop pres : on s'ecarte de lui
+                float sx = w.player.pos.x - b.santa.x, sz = w.player.pos.z - b.santa.z, d = std::sqrt(sx * sx + sz * sz);
+                if (d < 3.f && d > 0.01f) { tx = w.player.pos.x + sx / d * 4.f + (tx - w.player.pos.x) * 0.3f;
+                                            tz = w.player.pos.z + sz / d * 4.f + (tz - w.player.pos.z) * 0.3f; }
+            }
+            caught += step(w, tx, tz, b.fighting);
+        }
+        check(intro && bossDone() && bossState().hits == 3, "boss : partie complete (3 patchs, dissous, fin)",
+              TextFormat("intro %d, 3 patchs %d, fin %d en %.0f s, attrape %d fois", intro, bossState().hits == 3,
+                         bossDone(), t, caught));
+    }
+    // 2. Le lutin ne bouge pas : SANTA.EXE l'attrape, retour au depart, puis pas de capture en boucle
+    {
+        World w;
+        start(w);
+        int caught = 0;
+        float first = -1.f;
+        for (float t = 0.f; t < 30.f; t += kDt)
+            if (step(w, 0.f, 0.f, false)) { ++caught; if (first < 0.f) first = t; }
+        check(caught >= 1 && caught <= 4, "boss : capture sans patch, retour au depart",
+              TextFormat("premiere capture a %.1f s, %d captures en 30 s", first, caught));
+    }
+    // 3. Tout se fige : il ne bouge plus
+    {
+        World w;
+        start(w);
+        for (float t = 0.f; t < 1.f; t += kDt) step(w, 0.f, 0.f, false);
+        w.frozen = true;
+        Vector3 a = bossState().santa;
+        for (float t = 0.f; t < 3.f; t += kDt) step(w, 0.f, 0.f, false);
+        Vector3 b = bossState().santa;
+        float moved = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+        check(moved < 0.01f, "boss : fige par THREAD_DEADLOCK", TextFormat("deplacement %.2f m en 3 s", moved));
+    }
+    // 4. Gravite inversee : au plafond, il ne l'atteint pas
+    {
+        World w;
+        start(w);
+        w.gravity = -std::fabs(w.gravity);
+        int caught = 0;
+        for (float t = 0.f; t < 20.f; t += kDt) caught += step(w, 0.f, 0.f, false);
+        check(caught == 0, "boss : hors d'atteinte au plafond", TextFormat("%d captures en 20 s, lutin a %.1f m",
+                                                                         caught, w.player.pos.y));
+    }
     return failed;
 }
 }

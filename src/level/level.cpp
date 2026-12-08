@@ -979,7 +979,7 @@ void finale(World& w)
     mover(E, Kind::Hazard, 8.5f, 10.5f, 4.2f, h, 7.25f, hz, { 0, 1.6f, 0 }, 0.8f);
     chimney(E, { 12.5f, 5.2f, 8.1f }, { 1.f, 2.f, 1.f },
             "Monte par l'escalier de rennes jusqu'a la corniche, puis fige le pare-feu quand il est en haut.");
-    addNpc({ -11.5f, 0.f, -3.f }, TALK_FINALE, HAT_PURPLE, 1.05f); // PNJ : pres du depart
+    addNpc({ -11.5f, 0.f, -2.4f }, TALK_FINALE, HAT_PURPLE, 1.05f); // PNJ : pres du depart (parle des l arrivee)
     addNpc({ 11.f, 0.f, -7.6f }, TALK_SCREEN, HAT_BLUE, 0.9f);     // PNJ : au pied de l'ecran bleu
 }
 

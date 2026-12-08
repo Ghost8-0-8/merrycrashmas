@@ -82,6 +82,10 @@ const Talk kTalks[TALK_COUNT] = {
                      "Il imite ma voix, mon rire... ca me donne des frissons.",
                      "Si un jour je deviens bizarre... fais tout planter, d'accord ?",
                      "Allez, file a l'atelier ! Les cadeaux t'attendent." } },
+    { "Gertrude", { "Ramasse un patch bleu, puis fonce sur lui !", "Appuie sur 8 : il se fige, comme les presses.",
+                    "Avec 1, marche au plafond : il ne vole pas si haut.", "Sans patch, ne le touche surtout pas !" } },
+    { "Kevin", { "Il est sorti de mon fond d'ecran !", "Il est plus lent que toi. Fais-le courir.",
+                 "Trois patchs, et il retourne a la corbeille.", "Il traverse les murs. Toi aussi, avec 2." } },
 };
 
 std::vector<Npc> list;
@@ -207,6 +211,16 @@ void addSanta(Vec3 feet, NpcTalk talk, float height)
 }
 
 const std::vector<Npc>& npcs() { return list; }
+
+void setNpcTalk(NpcTalk from, NpcTalk to)
+{
+    for (Npc& n : list)
+        if (n.talk == from) {
+            n.talk = to;
+            n.line = -1;   // repart a la premiere replique
+            n.lineTime = 0.f;
+        }
+}
 
 void loadNpcs()
 {

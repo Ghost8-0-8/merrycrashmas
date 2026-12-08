@@ -2,8 +2,10 @@
 #include "boss/santa.hpp"
 #include "glitches/screen_glitch.hpp"
 #include "level/level.hpp"
+#include "level/npc.hpp"
 #include "ui/ui.hpp"
 #include "raylib.h"
+#include "rlgl.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -12,12 +14,14 @@
 // Intro (il parle), combat (poursuite, patchs), dissolution, puis le vrai Pere Noel se releve.
 namespace {
 // --- Reglages ---
-constexpr float kSantaHeight = 1.9f;        // m (le lutin fait 1,2 m)
+constexpr float kSantaHeight = 1.9f;        // m : le vrai Pere Noel (le lutin fait 1,2 m)
+constexpr float kExeHeight = 2.7f;          // m : SANTA.EXE, plus grand, c'est le boss
 constexpr float kSpeed = 3.4f;              // m/s au depart (le lutin court a 6 m/s)
 constexpr float kSpeedPerHit = 0.7f;        // il accelere a chaque patch encaisse
 constexpr float kRiseSpeed = 2.5f;          // m/s : il levite vers la hauteur du lutin...
+constexpr float kNearRadius = 3.f;          // m : pres du lutin, il descend a sa hauteur
 constexpr float kMaxLift = 2.2f;            // ...mais pas plus haut que ca au-dessus du sol (plafond : on lui echappe)
-constexpr float kCatchRadius = 0.8f;        // m, horizontal
+constexpr float kCatchRadius = 1.f;         // m, horizontal
 constexpr float kPickRadius = 1.f;          // m : ramassage d'un patch au contact
 constexpr float kStunTime = 2.5f;           // s au tapis apres un patch
 constexpr float kGraceTime = 1.5f;          // s d'invincibilite du lutin apres une capture
@@ -183,7 +187,10 @@ void updateFight(World& w, float dt)
             lastMove = { dx / d, 0.f, dz / d };
             moving = true;
         }
-        float ground = groundAt(w, santa.x, santa.z);
+        // Loin du lutin, il passe par-dessus l'estrade ; pres de lui, il se met a sa hauteur (sinon il reste
+        // perche au-dessus d'un lutin colle a l'estrade, et personne ne peut plus toucher personne)
+        const bool near = d < kNearRadius;
+        float ground = near ? 0.f : groundAt(w, santa.x, santa.z);
         float ty = std::clamp(p.pos.y - p.size.y / 2, ground, ground + kMaxLift);
         float dy = ty - santa.y;
         santa.y += std::clamp(dy, -kRiseSpeed * dt, kRiseSpeed * dt);
@@ -193,10 +200,10 @@ void updateFight(World& w, float dt)
     santa.x = std::clamp(santa.x, w.boundsMin.x + 0.6f, w.boundsMax.x - 0.6f);
     santa.z = std::clamp(santa.z, w.boundsMin.z + 0.6f, w.boundsMax.z - 0.6f);
 
-    if (stun <= 0.f && touching(w, santa, kCatchRadius, kSantaHeight)) {
+    if (stun <= 0.f && touching(w, santa, kCatchRadius, kExeHeight)) {
         if (carrying(w)) santaHit(w);
         else if (grace <= 0.f) playerCaught(w);
-    } else if (stun > 0.f && carrying(w) && touching(w, santa, kCatchRadius, kSantaHeight * 0.5f)) {
+    } else if (stun > 0.f && carrying(w) && touching(w, santa, kCatchRadius, kExeHeight * 0.5f)) {
         santaHit(w);   // au tapis, il encaisse aussi
     }
 }
@@ -207,8 +214,47 @@ int corruptCol(int cols, float fps)
     int base = std::min(hits * 2, cols - 3);
     int span = 3;
     int col = base + (int)(bossClock * fps) % span;
-    if (frand((int)(bossClock * 12.f)) > 0.9f) col = cols - 1;   // parasite
+    if (frand((int)(bossClock * 12.f)) > 0.94f) col = cols - 1;   // parasite
     return std::clamp(col, 0, cols - 1);
+}
+
+// SANTA.EXE a l'image : le sprite corrompu, plus ses parasites en 3D (copies rouge et cyan decalees,
+// petits sauts de cote, scintillement, pixels morts qui flottent autour). amount : 0 calme -> 1 en morceaux
+void drawExe(const Camera3D& cam, int col, int row, Vector3 feet, float h, bool flip, Color tint, float amount)
+{
+    const float t = bossClock;
+    const int tick = (int)(t * 14.f);
+    Vector3 f = { cam.target.x - cam.position.x, 0.f, cam.target.z - cam.position.z };
+    float fl = std::sqrt(f.x * f.x + f.z * f.z);
+    Vector3 right = fl > 0.f ? Vector3{ -f.z / fl, 0.f, f.x / fl } : Vector3{ 1.f, 0.f, 0.f };
+    // Saut de cote de temps en temps (l'image "decroche")
+    float jump = frand(tick * 7 + 3) > 0.9f - 0.1f * amount ? (frand(tick) - 0.5f) * 0.35f * (0.4f + amount) * h : 0.f;
+    Vector3 at = { feet.x + right.x * jump, feet.y, feet.z + right.z * jump };
+    // Scintillement : l'image baisse parfois d'un coup
+    unsigned char a = frand(tick * 11 + 1) > 0.93f ? (unsigned char)(tint.a * 0.45f) : tint.a;
+    drawSanta(cam, SANTA_CORRUPT, col, row, at, h, flip, { tint.r, tint.g, tint.b, a });
+    // Couleurs separees, par-dessus en additif (debordent sur les bords)
+    float d = (0.025f + 0.07f * amount * (0.5f + frand(tick * 5))) * h;
+    unsigned char ca = (unsigned char)(70 + 90 * amount);
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ADDITIVE);
+    drawSanta(cam, SANTA_CORRUPT, col, row, { at.x - right.x * d, at.y, at.z - right.z * d }, h, flip, { 255, 0, 70, ca });
+    drawSanta(cam, SANTA_CORRUPT, col, row, { at.x + right.x * d, at.y + 0.01f * h, at.z + right.z * d }, h, flip,
+              { 0, 210, 255, ca });
+    EndBlendMode();
+    rlEnableDepthMask();
+    // Pixels morts qui flottent autour de lui
+    static const Color kPix[] = { { 255, 0, 120, 255 }, { 0, 255, 220, 255 }, { 255, 255, 255, 255 }, { 140, 60, 255, 255 } };
+    int n = 6 + (int)(14.f * amount);
+    for (int i = 0; i < n; ++i) {
+        int k = tick / 2 * 31 + i * 17;
+        if (frand(k) < 0.45f) continue;
+        float sx = (frand(k + 1) - 0.5f) * h * 0.75f, sy = frand(k + 2) * h * 0.95f;
+        float sz = (0.03f + 0.06f * frand(k + 3)) * h;
+        Vector3 p = { at.x + right.x * sx, at.y + sy, at.z + right.z * sx };
+        DrawCube(p, sz * (1.f + 2.f * frand(k + 4)), sz, sz, kPix[i % 4]);
+    }
 }
 }
 
@@ -233,6 +279,8 @@ void bossStart(World& w)
     for (const Vector3& s : kPatchSpots) patches.push_back({ s, false });
     playGlitchSfx(GLITCH_SFX_3, 0.6f);
     introLine = -1;
+    setNpcTalk(TALK_FINALE, TALK_BOSS);           // les lutins de la salle donnent des astuces contre lui
+    setNpcTalk(TALK_SCREEN, TALK_BOSS_SCREEN);
     startScreenGlitch(0.8f);
     TraceLog(LOG_INFO, "BOSS SANTA.EXE demarre");
 }
@@ -296,7 +344,7 @@ void bossDraw3D(const World& w, const Camera3D& cam)
 
     // Ombre
     if (w.texturesVisible && phase != Phase::Outro && phase != Phase::Done)
-        DrawCylinder({ santa.x, santa.y + 0.015f, santa.z }, 0.5f, 0.5f, 0.004f, 16, { 0, 0, 0, 110 });
+        DrawCylinder({ santa.x, santa.y + 0.015f, santa.z }, 0.7f, 0.7f, 0.004f, 16, { 0, 0, 0, 120 });
 
     switch (phase) {
     case Phase::Intro: {
@@ -304,21 +352,21 @@ void bossDraw3D(const World& w, const Camera3D& cam)
         int col = n ? (int)(t * 5.f) % std::max(1, n / 2) : 0;
         if (frand((int)(t * 10.f)) > 0.85f) col = n - 1;
         drawGlow(cam, { santa.x, santa.y + 1.f, santa.z }, 3.f, { 120, 40, 255, 120 });
-        drawSanta(cam, SANTA_CORRUPT, col, 0, santa, kSantaHeight);
+        drawExe(cam, col, 0, santa, kExeHeight, false, WHITE, 0.45f);
         break;
     }
     case Phase::Fight: {
         Color tint = grace > 0.f && (int)(t * 12.f) % 2 ? Color{ 255, 255, 255, 140 } : WHITE;
         if (stun > 0.f) {   // au tapis
             int col = std::min(hits - 1, 1) + ((int)(t * 4.f) % 2);
-            drawSanta(cam, SANTA_CORRUPT, std::max(col, 0), 4, santa, kSantaHeight, flip);
+            drawExe(cam, std::max(col, 0), 4, santa, kExeHeight, flip, WHITE, 0.7f);
         } else if (moving) {
             int row = hits >= 1 ? 2 : 1;   // marche, puis course quand il s'enerve
-            drawSanta(cam, SANTA_CORRUPT, corruptCol(santaFrames(SANTA_CORRUPT, row), 9.f), row, santa,
-                      kSantaHeight, flip, tint);
+            drawExe(cam, corruptCol(santaFrames(SANTA_CORRUPT, row), 9.f), row, santa, kExeHeight, flip, tint,
+                    0.3f + 0.2f * hits);
         } else {
-            drawSanta(cam, SANTA_CORRUPT, corruptCol(santaFrames(SANTA_CORRUPT, 0), 6.f), 0, santa, kSantaHeight,
-                      false, tint);
+            drawExe(cam, corruptCol(santaFrames(SANTA_CORRUPT, 0), 6.f), 0, santa, kExeHeight, false, tint,
+                    0.3f + 0.2f * hits);
         }
         drawGlow(cam, { santa.x, santa.y + 1.f, santa.z }, 2.5f + hits * 0.5f, { 160, 40, 255, 90 });
         break;
@@ -328,10 +376,10 @@ void bossDraw3D(const World& w, const Camera3D& cam)
         float k = phaseTime / kDissolveTime;
         if (k < 0.45f) {
             int n = santaFrames(SANTA_CORRUPT, 3);
-            drawSanta(cam, SANTA_CORRUPT, (int)(k / 0.45f * n), 3, santa, kSantaHeight, flip);
+            drawExe(cam, (int)(k / 0.45f * n), 3, santa, kExeHeight, flip, WHITE, 0.8f + 0.2f * k);
         } else {
             int n = santaFrames(SANTA_CORRUPT, 4);
-            drawSanta(cam, SANTA_CORRUPT, (int)((k - 0.45f) / 0.55f * n), 4, santa, kSantaHeight, flip);
+            drawExe(cam, (int)((k - 0.45f) / 0.55f * n), 4, santa, kExeHeight, flip, WHITE, 1.f);
         }
         drawGlow(cam, { santa.x, santa.y + 0.8f, santa.z }, 4.f * (1.f - k) + 1.f, { 120, 160, 255, 160 });
         break;
@@ -415,6 +463,17 @@ void bossDraw(const World& w)
 }
 
 bool bossDone() { return phase == Phase::Done; }
+
+BossState bossState()
+{
+    BossState s;
+    s.fighting = phase == Phase::Fight;
+    s.hits = hits;
+    s.santa = santa;
+    for (const Patch& p : patches)
+        if (!p.taken) s.patches.push_back(p.pos);
+    return s;
+}
 
 void bossScreenDraw(const Camera3D& cam, float c)
 {

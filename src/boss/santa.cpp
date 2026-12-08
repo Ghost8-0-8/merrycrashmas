@@ -53,7 +53,7 @@ int frameIndex(SantaSheet s, int col, int row)
 
 void loadSanta()
 {
-    if (loaded) return;
+    if (loaded || !IsWindowReady()) return;   // banc de test sans fenetre : pas de texture (silhouette magenta)
     for (int s = 0; s < SANTA_SHEET_COUNT; ++s) {
         std::vector<Rectangle> regions;
         firstOfRow[s].clear();

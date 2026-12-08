@@ -1805,6 +1805,7 @@ void Game::update(float dt)
         for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
         for (Glitch* g : active) g->update(world, dt);
         updatePlayer(world, dt, readPlayerInput(camYaw, camUp < 0));
+        updateNpcs(world, dt);   // lutins de la salle : regard et bulles (astuces contre SANTA.EXE)
         updateCamera(dt, world.player.pos);
         bossUpdate(world, dt);
         particles().update(dt, world.gravity >= 0 ? 1.f : -1.f, world.frozen);   // neige et etincelles du combat
@@ -2758,6 +2759,7 @@ void Game::draw()
     switch (state) {
     case GameState::Playing: drawPlayingHud(); break;
     case GameState::Boss:
+        drawNpcTalk();   // bulles des lutins (astuces), sous le HUD du boss
         bossDraw(world);
         drawHUD(world);
         break;

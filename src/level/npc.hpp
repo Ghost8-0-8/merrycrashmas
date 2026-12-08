@@ -14,7 +14,7 @@ enum NpcHat { HAT_RED, HAT_BLUE, HAT_PURPLE, HAT_GOLD, HAT_GREEN, HAT_COUNT };
 enum NpcTalk {
     TALK_VILLAGE, TALK_SNOWMAN, TALK_GRAVITY, TALK_CLIP, TALK_REINDEER, TALK_TEXTURES, TALK_ROLLBACK,
     TALK_WRAP, TALK_SCALE, TALK_FREEZE, TALK_STORY1, TALK_STORY2, TALK_STORY3, TALK_STORY4,
-    TALK_FINALE, TALK_SCREEN, TALK_SANTA, TALK_COUNT
+    TALK_FINALE, TALK_SCREEN, TALK_SANTA, TALK_BOSS, TALK_BOSS_SCREEN, TALK_COUNT
 };
 
 struct Npc {
@@ -39,6 +39,8 @@ void addNpc(Vec3 feet, NpcTalk talk, NpcHat hat, float height = 1.f);
 // Le Pere Noel (village du niveau 0) : meme comportement, planche du Pere Noel
 void addSanta(Vec3 feet, NpcTalk talk, float height = 1.9f);
 const std::vector<Npc>& npcs();
+// Change les repliques des PNJ qui disent `from` (ex. combat contre SANTA.EXE : astuces du boss)
+void setNpcTalk(NpcTalk from, NpcTalk to);
 
 // Planches des PNJ (bonnets recolores) : appele par loadLevel / unloadLevel
 void loadNpcs();
