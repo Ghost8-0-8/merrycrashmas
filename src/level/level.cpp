@@ -3276,10 +3276,77 @@ void drawSky(const Camera3D& cam, float t)
     rlEnableDepthMask();
 }
 
+// Velos volants au-dessus du village (le serveur plante : meme les velos decollent). Dessin seul, sans collision.
+// Repere local : le velo avance vers +x, roues dans le plan xy, sol du velo a y = 0.
+void drawFlyingBike(Color frame, float spin)
+{
+    const float r = 0.36f, wb = 1.05f;   // rayon des roues, empattement
+    const Vector3 back = { -wb / 2, r, 0.f }, front = { wb / 2, r, 0.f };
+    const Color tire = { 30, 30, 34, 255 }, metal = { 200, 204, 212, 255 };
+    for (const Vector3& c : { back, front }) {
+        for (float dz : { -0.03f, 0.f, 0.03f }) {
+            DrawCircle3D({ c.x, c.y, dz }, r, { 0, 1, 0 }, 0.f, tire);
+            DrawCircle3D({ c.x, c.y, dz }, r - 0.03f, { 0, 1, 0 }, 0.f, tire);
+        }
+        for (int k = 0; k < 6; ++k) {   // rayons qui tournent
+            float a = spin + k * PI / 3.f;
+            DrawLine3D(c, { c.x + std::cos(a) * (r - 0.03f), c.y + std::sin(a) * (r - 0.03f), 0.f }, metal);
+        }
+    }
+    // Cadre en diamant, selle, guidon
+    const Vector3 crank = { -0.05f, r, 0.f }, seat = { -0.22f, r + 0.62f, 0.f }, head = { 0.4f, r + 0.6f, 0.f };
+    const float tube = 0.03f;
+    DrawCylinderEx(back, crank, tube, tube, 6, frame);
+    DrawCylinderEx(back, seat, tube, tube, 6, frame);
+    DrawCylinderEx(crank, seat, tube, tube, 6, frame);
+    DrawCylinderEx(seat, head, tube, tube, 6, frame);
+    DrawCylinderEx(crank, head, tube, tube, 6, frame);
+    DrawCylinderEx(head, front, tube, tube, 6, metal);
+    DrawCube({ seat.x - 0.02f, seat.y + 0.06f, 0.f }, 0.24f, 0.06f, 0.12f, { 40, 26, 20, 255 });
+    DrawCylinderEx({ head.x, head.y + 0.12f, -0.26f }, { head.x, head.y + 0.12f, 0.26f }, tube, tube, 6, metal);
+    DrawCylinderEx(head, { head.x, head.y + 0.12f, 0.f }, tube, tube, 6, metal);
+    // Pedalier qui tourne, phare, cadeau sur le porte-bagages
+    Vector3 pedal = { crank.x + std::cos(spin * 0.5f) * 0.16f, crank.y + std::sin(spin * 0.5f) * 0.16f, 0.f };
+    DrawLine3D({ crank.x * 2.f - pedal.x, crank.y * 2.f - pedal.y, 0.f }, pedal, metal);
+    DrawSphereEx({ head.x + 0.08f, head.y - 0.05f, 0.f }, 0.06f, 5, 6, { 255, 236, 150, 255 });
+    DrawCube({ back.x + 0.05f, r + 0.52f, 0.f }, 0.34f, 0.26f, 0.3f, { 200, 40, 50, 255 });
+    DrawCube({ back.x + 0.05f, r + 0.52f, 0.f }, 0.36f, 0.27f, 0.06f, { 250, 220, 90, 255 });
+}
+
+void drawFlyingBikes(float t)
+{
+    // Rayon, hauteur, vitesse (rad/s, signe = sens), dephasage, couleur ; centres sur la place devant l'atelier
+    struct Flight { float cz, radius, height, speed, phase; Color color; };
+    static const Flight kFlights[] = {
+        { 18.f, 6.f, 6.5f, 0.45f, 0.f, { 210, 40, 46, 255 } },
+        { 12.f, 13.f, 11.5f, -0.28f, 1.3f, { 40, 140, 80, 255 } },
+        { 12.f, 16.f, 13.f, 0.22f, 3.1f, { 60, 110, 210, 255 } },
+        { 10.f, 19.f, 14.5f, -0.18f, 4.4f, { 230, 180, 50, 255 } },
+        { 14.f, 10.f, 12.f, 0.33f, 5.2f, { 190, 90, 200, 255 } },
+    };
+    int i = 0;
+    for (const Flight& f : kFlights) {
+        float a = f.phase + f.speed * t;
+        float bob = 0.4f * std::sin(t * 1.3f + i * 1.7f);
+        Vector3 pos = { f.radius * std::cos(a), f.height + bob, f.cz + f.radius * std::sin(a) };
+        float sgn = f.speed >= 0.f ? 1.f : -1.f;
+        float dx = -std::sin(a) * sgn, dz = std::cos(a) * sgn;   // sens de la course, tangent au cercle
+        rlPushMatrix();
+        rlTranslatef(pos.x, pos.y, pos.z);
+        rlRotatef(std::atan2(-dz, dx) * RAD2DEG, 0.f, 1.f, 0.f);
+        rlRotatef(-14.f * sgn, 1.f, 0.f, 0.f);                    // penche vers l'interieur du virage
+        rlRotatef(6.f * std::sin(t * 2.1f + i), 0.f, 0.f, 1.f);   // tangage leger
+        drawFlyingBike(f.color, -t * 9.f);
+        rlPopMatrix();
+        ++i;
+    }
+}
+
 void drawTown(const Camera3D& cam, float t)
 {
     drawTownPath();
     for (const TownHouse& h : townHouses) drawTownHouse(h, t);
+    drawFlyingBikes(t);
     drawFootprints(t);
     drawSnowSparkles(cam, t);
     for (const TownProp& pr : townProps) drawTownProp(cam, pr, t);
