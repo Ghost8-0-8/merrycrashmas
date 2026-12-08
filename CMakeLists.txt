@@ -79,10 +79,11 @@ add_custom_command(TARGET merry_crash_mass POST_BUILD
 # Banc de test des niveaux, sans fenetre (hors build par defaut) :
 #   cmake --build build --target level_test   puis   build/level_test  (Windows : build/Release/level_test.exe)
 file(GLOB GLITCH_SRC CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/glitches/*.cpp)
+file(GLOB SANTA_SRC CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/boss/santa.cpp)   # PNJ Pere Noel (npc.cpp), si present
 add_executable(level_test EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tests/level_test.cpp
     ${CMAKE_SOURCE_DIR}/src/level/level.cpp ${CMAKE_SOURCE_DIR}/src/level/npc.cpp ${CMAKE_SOURCE_DIR}/src/level/bonus.cpp
     ${CMAKE_SOURCE_DIR}/src/player/player.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/spritesheet.cpp ${GLITCH_SRC}
+    ${CMAKE_SOURCE_DIR}/src/utils/spritesheet.cpp ${GLITCH_SRC} ${SANTA_SRC}
     ${CMAKE_SOURCE_DIR}/src/core/ghost.cpp ${CMAKE_SOURCE_DIR}/src/core/settings.cpp)
 target_include_directories(level_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(level_test PRIVATE raylib)
