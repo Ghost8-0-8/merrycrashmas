@@ -23,18 +23,19 @@ constexpr float kStunTime = 2.5f;           // s au tapis apres un patch
 constexpr float kGraceTime = 1.5f;          // s d'invincibilite du lutin apres une capture
 constexpr int kHitsToWin = 3;
 constexpr float kLineTime = 2.6f;           // s par replique
-constexpr float kVoiceLineTime = 5.4f;      // 1re replique de l'intro : le temps de sa voix (lastlevel.ogg)
 constexpr float kDissolveTime = 4.f;        // s : il se dissout
 constexpr float kOutroLineTime = 3.4f;
 
 const Vector3 kSantaStart = { 9.f, 0.f, 5.f };   // devant l'ecran bleu de la finale, a cote de l'estrade
 const Vector3 kPatchSpots[kHitsToWin] = { { -9.f, 0.f, 6.f }, { 6.f, 0.f, -5.f }, { -3.f, 0.f, -5.f } };
 
-const char* const kIntroLines[] = {
-    "H0, H0, H0. J0IE, J0IE, J0YEUX N0EL.",
-    "REDEMARRAGE TERMINE.",
-    "JE SUIS LE PERE NOEL. LA TOURNEE EST A MOI.",
-    "TOUT... DOIT... PLANTER.",
+// Intro : replique, duree (s, le temps de la voix enregistree s'il y en a une), voix (-1 : aucune)
+struct IntroLine { const char* text; float time; int voice; };
+const IntroLine kIntroLines[] = {
+    { "REDEMARRAGE TERMINE.", 2.8f, VOICE_REBOOT },
+    { "H0, H0, H0. J0IE, J0IE, J0YEUX N0EL.", 4.3f, VOICE_MERRY_CORRUPT },
+    { "JE SUIS LE PERE NOEL. LA TOURNEE EST A MOI.", 2.6f, -1 },
+    { "TOUT... DOIT... PLANTER.", 2.6f, -1 },
 };
 const char* const kHitLines[kHitsToWin] = {
     "ERR0R : PATCH NON AUTORISE",
@@ -49,6 +50,17 @@ const char* const kOutroLines[] = {
     "Noel est sauve. Cette annee, on livre a l'ancienne : en traineau !",
 };
 constexpr int kIntroCount = sizeof(kIntroLines) / sizeof(kIntroLines[0]);
+int introLine = -1;   // replique de l'intro en cours (sa voix est partie)
+
+// Replique de l'intro a l'instant t (kIntroCount : intro finie), et depuis quand elle est affichee
+int introAt(float t, float* age = nullptr)
+{
+    for (int i = 0; i < kIntroCount; ++i) {
+        if (t < kIntroLines[i].time) { if (age) *age = t; return i; }
+        t -= kIntroLines[i].time;
+    }
+    return kIntroCount;
+}
 constexpr int kOutroCount = sizeof(kOutroLines) / sizeof(kOutroLines[0]);
 
 enum class Phase { Intro, Fight, Dissolve, Outro, Done };
@@ -220,7 +232,7 @@ void bossStart(World& w)
     patches.clear();
     for (const Vector3& s : kPatchSpots) patches.push_back({ s, false });
     playGlitchSfx(GLITCH_SFX_3, 0.6f);
-    playSantaVoice();   // "Ho, ho, ho. Joie, joie, joyeux Noel"
+    introLine = -1;
     startScreenGlitch(0.8f);
     TraceLog(LOG_INFO, "BOSS SANTA.EXE demarre");
 }
@@ -231,13 +243,19 @@ void bossUpdate(World& w, float dt)
     phaseTime += dt;
     shoutTime = std::max(0.f, shoutTime - dt);
     switch (phase) {
-    case Phase::Intro:
-        if (phaseTime >= kVoiceLineTime + (kIntroCount - 1) * kLineTime) {
+    case Phase::Intro: {
+        int i = introAt(phaseTime);
+        if (i != introLine && i < kIntroCount) {   // nouvelle replique : sa voix enregistree
+            introLine = i;
+            if (kIntroLines[i].voice >= 0) playVoice(kIntroLines[i].voice);
+        }
+        if (i >= kIntroCount) {
             phase = Phase::Fight;
             phaseTime = 0.f;
             grace = 0.5f;
         }
         break;
+    }
     case Phase::Fight: updateFight(w, dt); break;
     case Phase::Dissolve:
         if (phaseTime >= kDissolveTime) {
@@ -367,11 +385,9 @@ void bossDraw(const World& w)
     const char* text = nullptr;
     float lineAge = 0.f;
     if (phase == Phase::Intro) {
-        int i = phaseTime < kVoiceLineTime ? 0
-              : std::min(1 + (int)((phaseTime - kVoiceLineTime) / kLineTime), kIntroCount - 1);
+        int i = std::min(introAt(phaseTime, &lineAge), kIntroCount - 1);
         who = "SANTA.EXE";
-        text = kIntroLines[i];
-        lineAge = i == 0 ? phaseTime : phaseTime - kVoiceLineTime - (i - 1) * kLineTime;
+        text = kIntroLines[i].text;
     } else if (phase == Phase::Fight && shout && shoutTime > 0.f) {
         who = "SANTA.EXE";
         text = shout;

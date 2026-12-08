@@ -7,8 +7,17 @@ void drawHUD(const World&);
 void playSfx(int id);
 // Voix robot "bug ajoute" : a jouer quand l'ecran de niveau termine s'affiche (volume des effets)
 void playLevelUp();
-// Voix du Pere Noel corrompu (assets/sfx/robot/lastlevel.ogg) : "Ho, ho, ho. Joie, joie, joyeux Noel", finale
-void playSantaVoice();
+// Voix robot (assets/sfx/robot/), volume des effets, la musique baisse pendant qu'elles parlent
+enum Voice {
+    VOICE_LAST_LEVEL,      // lastlevel.ogg : ecran de fin du niveau 8, avant la finale
+    VOICE_MERRY_CORRUPT,   // merrychristmasCorro.ogg : "Ho, ho, ho. Joie, joie, joyeux Noel" de SANTA.EXE
+    VOICE_REBOOT,          // redemarrage.ogg : "Redemarrage termine", debut du boss
+    VOICE_COUNT
+};
+void playVoice(int voice);
+// Retour en arriere (touche 5) : la musique en cours recule de `seconds`, facon cassette rembobinee
+// (petits bouts aigus qui reculent), puis repart en reprenant sa vitesse
+void musicRewind(float seconds);
 // Clic sur un bouton de menu (meme son que le ramassage d'un cadeau : collectgift.ogg)
 void playMenuClick();
 // Survol d'un bouton de menu : meme son, plus aigu et plus doux
@@ -33,5 +42,5 @@ void playGlitchSfx(int sound, float pitch = 1.f);
 
 // Musique de fond, en streaming. A appeler a chaque frame : fondu enchaine vers `track`,
 // volume = settings().musicVolume (applique en direct).
-enum MusicTrack { MUSIC_NONE, MUSIC_MENU, MUSIC_GAME, MUSIC_COUNT };
+enum MusicTrack { MUSIC_NONE, MUSIC_MENU, MUSIC_GAME, MUSIC_BOSS, MUSIC_COUNT };   // MUSIC_BOSS : finale et SANTA.EXE, avec des glitchs
 void updateMusic(int track, float dt);

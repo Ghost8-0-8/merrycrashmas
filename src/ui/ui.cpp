@@ -1,13 +1,17 @@
 #include "ui/ui.hpp"
 #include "raylib.h"
 #include "core/settings.hpp"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace {
 // --- Musique ---
 constexpr float kMusicFade = 1.f;   // secondes pour un fondu entrant ou sortant
-const char* const kMusicPaths[MUSIC_COUNT] = { nullptr, "assets/music/menu.ogg", "assets/music/ost1.ogg" };
+const char* const kMusicPaths[MUSIC_COUNT] = { nullptr, "assets/music/menu.ogg", "assets/music/ost1.ogg",
+                                               "assets/music/boss.ogg" };
+// Volume propre a chaque morceau (boss.ogg est mixe plus bas que les autres)
+const float kMusicTrackGain[MUSIC_COUNT] = { 0.f, 1.f, 1.f, 1.45f };
 Music music[MUSIC_COUNT]{};
 bool musicOk[MUSIC_COUNT]{};
 float musicGain[MUSIC_COUNT]{};      // 0 a 1, suit le fondu
@@ -28,6 +32,29 @@ float duckLevel = kMusicDuck;         // niveau de la baisse en cours
 constexpr float kDuckFade = 0.25f;    // secondes pour baisser / remonter la musique
 float duckTime = 0.f;                 // secondes d'effet restant a jouer
 float duckGain = 1.f;                 // multiplicateur courant de la musique
+// Rembobinage de la musique (musicRewind)
+constexpr float kRewindScrub = 0.5f;     // s : la bande recule par petits bouts aigus
+constexpr float kRewindRecover = 0.4f;   // s : elle repart, de plus en plus vite
+constexpr float kRewindChunk = 0.05f;    // s entre deux sauts en arriere (bruit de bande)
+constexpr float kRewindPitch = 1.9f;     // hauteur pendant le rembobinage
+constexpr float kRewindSlow = 0.45f;     // hauteur au moment ou la bande repart
+float rewindT = -1.f;                    // < 0 : pas de rembobinage en cours
+float rewindFrom = 0.f, rewindBack = 0.f, rewindChunk = 0.f;
+int currentTrack = 0;
+// Musique du boss qui glitche (glitch5.wav par-dessus, la musique bégaie un instant)
+constexpr float kMusicGlitchMin = 5.f, kMusicGlitchMax = 11.f;   // s entre deux glitchs
+constexpr float kStutterTime = 0.32f;    // s de begaiement
+constexpr float kStutterLoop = 0.075f;   // s : le meme bout de musique repete
+constexpr float kMusicGlitchVolume = 0.6f;
+float musicGlitchIn = 6.f;
+float stutterT = -1.f, stutterPos = 0.f, stutterLoop = 0.f;
+// Son de cassette rembobinee (genere), joue par musicRewind
+constexpr int kRewindRate = 44100;
+constexpr float kRewindLength = 0.62f;
+constexpr float kRewindSfxVolume = 0.7f;
+constexpr float kTeleportVolume = 0.55f;   // ekkoult.ogg
+Sound rewindSfx{};
+bool rewindSfxOk = false;
 
 // Charge un son en l'amplifiant jusqu'a kSfxPeak (sans saturer) ; duree en secondes dans `seconds`.
 // drive > 1 : compression douce en plus (le volume moyen monte, les pics restent sous 1)
@@ -215,6 +242,51 @@ Wave makeSnowStepWave(int variant)
     });
 }
 
+// Cassette rembobinee : moteur qui siffle en montant, bande qui crepite par petits bouts, puis "clac" a l'arret
+Wave makeRewindWave()
+{
+    const int n = (int)(kRewindLength * kRewindRate);
+    float* data = (float*)MemAlloc(n * sizeof(float));
+    float phase = 0.f, phase2 = 0.f, noise = 0.f, band = 0.f;
+    unsigned int seed = 777u;
+    const float scrub = 0.5f;
+    for (int i = 0; i < n; ++i) {
+        float t = (float)i / kRewindRate;
+        seed = seed * 1664525u + 1013904223u;
+        float white = ((seed >> 9) & 0xFFFF) / 32768.f - 1.f;
+        float out = 0.f;
+        if (t < scrub) {
+            float k = t / scrub;
+            // Sifflement du moteur qui accelere, avec du pleurage
+            float freq = 420.f + 1300.f * k * k + 40.f * std::sin(2.f * PI * 9.f * t);
+            phase += 2.f * PI * freq / kRewindRate;
+            phase2 += 2.f * PI * freq * 2.01f / kRewindRate;
+            float whir = std::sin(phase) * 0.5f + std::sin(phase2) * 0.2f;
+            // Bande qui crepite : bruit filtre hache en petits bouts (comme la musique qui recule)
+            noise += (white - noise) * 0.35f;
+            band += (noise - band) * 0.5f;
+            float chop = std::fmod(t, 0.05f) < 0.035f ? 1.f : 0.25f;
+            float env = std::fmin(1.f, t / 0.02f) * (0.6f + 0.4f * k);
+            out = (whir * 0.55f + (noise - band) * 1.4f * chop) * env;
+        }
+        // Arret de la bande : petit "clac" grave
+        float ct = t - scrub;
+        if (ct >= 0.f) out += (std::sin(2.f * PI * 95.f * ct) * 0.9f + white * 0.4f) * std::exp(-ct / 0.025f);
+        data[i] = out;
+    }
+    for (int i = n - n / 8; i < n; ++i) data[i] *= (float)(n - i) / (n / 8);
+    float peak = 0.f;
+    for (int i = 0; i < n; ++i) peak = std::fmax(peak, std::fabs(data[i]));
+    if (peak > 0.f) for (int i = 0; i < n; ++i) data[i] *= kSfxPeak / peak;
+    Wave w{};
+    w.frameCount = (unsigned int)n;
+    w.sampleRate = kRewindRate;
+    w.sampleSize = 32;
+    w.channels = 1;
+    w.data = data;
+    return w;
+}
+
 Wave makeJumpWave()
 {
     const int n = (int)(kJumpLength * kJumpRate);
@@ -330,10 +402,12 @@ const char* const kLevelUpPath = "assets/sfx/robot/bugadded.ogg";
 float levelUpSeconds = 0.f;
 Sound levelUp{};
 bool levelUpOk = false;
-const char* const kSantaVoicePath = "assets/sfx/robot/lastlevel.ogg";
-float santaVoiceSeconds = 0.f;
-Sound santaVoice{};
-bool santaVoiceOk = false;
+const char* const kVoicePaths[VOICE_COUNT] = {
+    "assets/sfx/robot/lastlevel.ogg", "assets/sfx/robot/merrychristmasCorro.ogg", "assets/sfx/robot/redemarrage.ogg",
+};
+float voiceSeconds[VOICE_COUNT]{};
+Sound voices[VOICE_COUNT]{};
+bool voiceOk[VOICE_COUNT]{};
 
 const char* const kGlitchSfxPaths[GLITCH_SFX_COUNT] = {
     "assets/sfx/glitch1.wav", "assets/sfx/glitch2.wav", "assets/sfx/glitch3.wav",
@@ -368,6 +442,12 @@ bool loadAssets()
             continue;
         }
         for (int v = 1; v < kGlitchVoices; ++v) glitchSfx[i][v] = LoadSoundAlias(glitchSfx[i][0]);
+    }
+    {
+        Wave w = makeRewindWave();
+        rewindSfx = LoadSoundFromWave(w);
+        UnloadWave(w);
+        rewindSfxOk = IsSoundValid(rewindSfx);
     }
     for (int i = 0; i < SFX_COUNT; ++i) {
         if (!kSfxPaths[i]) continue;
@@ -413,9 +493,11 @@ bool loadAssets()
     }
     levelUp = loadNormalized(kLevelUpPath, levelUpSeconds, kVoiceDrive);
     levelUpOk = IsSoundValid(levelUp);
-    santaVoice = loadNormalized(kSantaVoicePath, santaVoiceSeconds, kVoiceDrive);
-    santaVoiceOk = IsSoundValid(santaVoice);
-    if (!santaVoiceOk) TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de son", kSantaVoicePath);
+    for (int i = 0; i < VOICE_COUNT; ++i) {
+        voices[i] = loadNormalized(kVoicePaths[i], voiceSeconds[i], kVoiceDrive);
+        voiceOk[i] = IsSoundValid(voices[i]);
+        if (!voiceOk[i]) TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de son", kVoicePaths[i]);
+    }
     if (!levelUpOk) {
         TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de son", kLevelUpPath);
         ok = false;
@@ -430,8 +512,12 @@ void unloadAssets()
         musicOk[i] = false;
     }
     if (levelUpOk) UnloadSound(levelUp);
-    if (santaVoiceOk) UnloadSound(santaVoice);
-    santaVoiceOk = false;
+    if (rewindSfxOk) UnloadSound(rewindSfx);
+    rewindSfxOk = false;
+    for (int i = 0; i < VOICE_COUNT; ++i) {
+        if (voiceOk[i]) UnloadSound(voices[i]);
+        voiceOk[i] = false;
+    }
     levelUpOk = false;
     for (int i = 0; i < DOOR_SFX_COUNT; ++i) {
         if (doorOk[i]) UnloadSound(doorSfx[i]);
@@ -465,6 +551,29 @@ void updateMusic(int track, float dt)
     if (duckTime > 0.f) duckTime -= dt;
 
     float step = dt / kMusicFade;
+    currentTrack = track;
+    if (rewindT >= 0.f) rewindT += dt;
+    // Musique du boss : de temps en temps, glitch5.wav et la musique begaie
+    if (stutterT >= 0.f) stutterT += dt;
+    if (track == MUSIC_BOSS && musicOk[MUSIC_BOSS] && musicGain[MUSIC_BOSS] > 0.5f && rewindT < 0.f) {
+        musicGlitchIn -= dt;
+        if (musicGlitchIn <= 0.f) {
+            musicGlitchIn = kMusicGlitchMin + (kMusicGlitchMax - kMusicGlitchMin) * GetRandomValue(0, 1000) / 1000.f;
+            if (glitchSfxOk[GLITCH_SFX_5]) {   // sans baisser la musique : il fait partie du morceau
+                Sound& g = glitchSfx[GLITCH_SFX_5][glitchNext[GLITCH_SFX_5]];
+                glitchNext[GLITCH_SFX_5] = (glitchNext[GLITCH_SFX_5] + 1) % kGlitchVoices;
+                SetSoundPitch(g, 0.85f + GetRandomValue(0, 40) / 100.f);
+                SetSoundVolume(g, settings().musicVolume * kMusicGlitchVolume);
+                PlaySound(g);
+            }
+            stutterT = 0.f;
+            stutterPos = GetMusicTimePlayed(music[MUSIC_BOSS]);
+            stutterLoop = kStutterLoop;
+            TraceLog(LOG_INFO, "MUSIC: glitch de la musique du boss");
+        }
+    } else {
+        musicGlitchIn = std::max(musicGlitchIn, 3.f);
+    }
     for (int i = 1; i < MUSIC_COUNT; ++i) {
         if (!musicOk[i]) continue;
         bool wanted = i == track;
@@ -479,7 +588,40 @@ void updateMusic(int track, float dt)
             if (!wanted && IsMusicStreamPlaying(music[i])) StopMusicStream(music[i]);
             continue;
         }
-        SetMusicVolume(music[i], musicGain[i] * duckGain * settings().musicVolume);
+        float gain = duckGain;
+        bool stutter = wanted && i == MUSIC_BOSS && stutterT >= 0.f && rewindT < 0.f;
+        if (stutter && stutterT >= kStutterTime) { stutter = false; stutterT = -1.f; }
+        if ((!wanted || rewindT < 0.f) && !stutter) SetMusicPitch(music[i], 1.f);   // effets finis ou coupes
+        if (stutter) {   // begaiement : le meme petit bout repete, un peu plus grave
+            stutterLoop -= dt;
+            if (stutterLoop <= 0.f) {
+                SeekMusicStream(music[i], stutterPos);
+                stutterLoop = kStutterLoop;
+            }
+            SetMusicPitch(music[i], 0.8f);
+        }
+        if (wanted && rewindT >= 0.f) {
+            // Cassette rembobinee : on recule par sauts en jouant aigu, puis la bande repart en accelerant
+            float len = GetMusicTimeLength(music[i]);
+            if (rewindT < kRewindScrub) {
+                rewindChunk -= dt;
+                if (rewindChunk <= 0.f && len > 0.f) {
+                    float k = rewindT / kRewindScrub;
+                    float pos = std::fmod(rewindFrom - rewindBack * (1.f - (1.f - k) * (1.f - k)) + len * 4.f, len);
+                    SeekMusicStream(music[i], pos);
+                    rewindChunk = kRewindChunk;
+                }
+                SetMusicPitch(music[i], kRewindPitch);
+            } else if (rewindT < kRewindScrub + kRewindRecover) {
+                float k = (rewindT - kRewindScrub) / kRewindRecover;
+                SetMusicPitch(music[i], kRewindSlow + (1.f - kRewindSlow) * k * k);
+            } else {
+                SetMusicPitch(music[i], 1.f);
+                rewindT = -1.f;
+            }
+            gain = std::max(gain, 0.85f);   // le son du retour en arriere ne l'etouffe pas
+        }
+        SetMusicVolume(music[i], musicGain[i] * gain * settings().musicVolume * kMusicTrackGain[i]);
         UpdateMusicStream(music[i]);
     }
 }
@@ -554,19 +696,34 @@ void playGlitchSfx(int sound, float pitch)
     Sound& s = glitchSfx[sound][glitchNext[sound]];
     glitchNext[sound] = (glitchNext[sound] + 1) % kGlitchVoices;
     SetSoundPitch(s, pitch);
-    SetSoundVolume(s, settings().sfxVolume);
+    // ekkoult (teleportation du retour en arriere) un peu moins fort que les glitchs
+    SetSoundVolume(s, settings().sfxVolume * (sound == GLITCH_SFX_TELEPORT ? kTeleportVolume : 1.f));
     PlaySound(s);
     duck(glitchSeconds[sound] / (pitch > 0.f ? pitch : 1.f));
     TraceLog(LOG_INFO, "SFX: %s (pitch %.1f)", kGlitchSfxPaths[sound], pitch);
 }
 
-void playSantaVoice()
+void musicRewind(float seconds)
 {
-    if (!santaVoiceOk) return;
-    SetSoundVolume(santaVoice, settings().sfxVolume);
-    PlaySound(santaVoice);
-    duck(santaVoiceSeconds, kVoiceDuck);
-    TraceLog(LOG_INFO, "SFX: %s", kSantaVoicePath);
+    if (currentTrack <= 0 || currentTrack >= MUSIC_COUNT || !musicOk[currentTrack]) return;
+    if (rewindT < 0.f) rewindFrom = GetMusicTimePlayed(music[currentTrack]);   // deja en cours : on prolonge
+    rewindBack = seconds;
+    rewindT = 0.f;
+    rewindChunk = 0.f;
+    if (rewindSfxOk) {
+        SetSoundVolume(rewindSfx, settings().sfxVolume * kRewindSfxVolume);
+        PlaySound(rewindSfx);
+    }
+    TraceLog(LOG_INFO, "MUSIC: rembobinage de %.1f s", seconds);
+}
+
+void playVoice(int voice)
+{
+    if (voice < 0 || voice >= VOICE_COUNT || !voiceOk[voice]) return;
+    SetSoundVolume(voices[voice], settings().sfxVolume);
+    PlaySound(voices[voice]);
+    duck(voiceSeconds[voice], kVoiceDuck);
+    TraceLog(LOG_INFO, "SFX: %s", kVoicePaths[voice]);
 }
 
 void playLevelUp()

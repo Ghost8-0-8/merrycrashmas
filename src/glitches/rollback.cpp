@@ -43,6 +43,7 @@ public:
     {
         if (history.empty()) return;
         playGlitchSfx(kSound, kPitch);   // son de teleportation
+        musicRewind(kRewind);            // la musique recule aussi, facon cassette
         w.player.pos = history.front().pos;   // la position la plus ancienne gardee (~3,5 s)
         w.player.vel = {};
         history.clear();
