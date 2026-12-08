@@ -330,6 +330,10 @@ const char* const kLevelUpPath = "assets/sfx/robot/bugadded.ogg";
 float levelUpSeconds = 0.f;
 Sound levelUp{};
 bool levelUpOk = false;
+const char* const kSantaVoicePath = "assets/sfx/robot/lastlevel.ogg";
+float santaVoiceSeconds = 0.f;
+Sound santaVoice{};
+bool santaVoiceOk = false;
 
 const char* const kGlitchSfxPaths[GLITCH_SFX_COUNT] = {
     "assets/sfx/glitch1.wav", "assets/sfx/glitch2.wav", "assets/sfx/glitch3.wav",
@@ -409,6 +413,9 @@ bool loadAssets()
     }
     levelUp = loadNormalized(kLevelUpPath, levelUpSeconds, kVoiceDrive);
     levelUpOk = IsSoundValid(levelUp);
+    santaVoice = loadNormalized(kSantaVoicePath, santaVoiceSeconds, kVoiceDrive);
+    santaVoiceOk = IsSoundValid(santaVoice);
+    if (!santaVoiceOk) TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de son", kSantaVoicePath);
     if (!levelUpOk) {
         TraceLog(LOG_WARNING, "SFX: %s introuvable, pas de son", kLevelUpPath);
         ok = false;
@@ -423,6 +430,8 @@ void unloadAssets()
         musicOk[i] = false;
     }
     if (levelUpOk) UnloadSound(levelUp);
+    if (santaVoiceOk) UnloadSound(santaVoice);
+    santaVoiceOk = false;
     levelUpOk = false;
     for (int i = 0; i < DOOR_SFX_COUNT; ++i) {
         if (doorOk[i]) UnloadSound(doorSfx[i]);
@@ -549,6 +558,15 @@ void playGlitchSfx(int sound, float pitch)
     PlaySound(s);
     duck(glitchSeconds[sound] / (pitch > 0.f ? pitch : 1.f));
     TraceLog(LOG_INFO, "SFX: %s (pitch %.1f)", kGlitchSfxPaths[sound], pitch);
+}
+
+void playSantaVoice()
+{
+    if (!santaVoiceOk) return;
+    SetSoundVolume(santaVoice, settings().sfxVolume);
+    PlaySound(santaVoice);
+    duck(santaVoiceSeconds, kVoiceDuck);
+    TraceLog(LOG_INFO, "SFX: %s", kSantaVoicePath);
 }
 
 void playLevelUp()

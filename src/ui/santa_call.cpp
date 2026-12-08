@@ -16,6 +16,7 @@ constexpr int kPanelW = 520, kPanelH = 176;
 constexpr int kTextFont = 20, kNameFont = 16;
 
 // Repliques par niveau (sans accents : la police n'en a pas). '!' en tete : SANTA.EXE parle a sa place.
+// '~' en tete : pareil, avec sa voix enregistree (assets/sfx/robot/lastlevel.ogg), la replique dure aussi longtemps.
 const std::vector<std::vector<const char*>> kCalls = {
     // 0 Premier jour (a l'entree de l'atelier)
     { "Allo ? Ici le Pere Noel, depuis la salle des serveurs !", "Le serveur qui gere la tournee tousse depuis ce matin.",
@@ -43,22 +44,20 @@ const std::vector<std::vector<const char*>> kCalls = {
       "Mon bonnet... il pixelise. Ne fais pas attention." },
     // 8 Tout se fige
     { "Interblocage : les machines s'emballent !", "Avec 8, tout se fige. Profites-en pour passer.",
-      "Moi... je suis... fige... aussi..." },
-    // 9 Histoire 1
-    { "Tu connais tous les bugs. Maintenant, combine-les.", "Gare a la surchauffe : un bug, ca va. Plusieurs, ca chauffe.",
-      "Le serveur me parle, petit. Il connait mon nom." },
-    // 10 Histoire 2
-    { "Regression ! On repare un truc, trois autres cassent.", "!TU N'ES QU'UN BUG, STAGIAIRE.",
-      "...Pardon. Je ne sais pas ce qui m'a pris." },
-    // 11 Histoire 3
-    { "Montee en charge : le serveur transpire, et moi aussi.", "Il me copie, petit. Ma voix, mon rire, ma barbe...",
-      "S'il prend ma place... fais-le planter. Promets-le-moi." },
-    // 12 Histoire 4
-    { "Mise en production. Un 24 decembre. Quelle idee.", "!H0 H0 H0. LA TOURNEE EST A M0I.",
-      "Vite, petit ! Il ne me reste plus beaucoup de temps !" },
+      "Le serveur me copie, petit. Ma voix, mon rire...", "!S'IL PREND MA PLACE... FAIS-LE PLANTER." },
+    // 9-12 Mode histoire (bonus, apres le boss : le Pere Noel est sauve, il reste des bugs a nettoyer)
+    { "Ho ho ho ! Le serveur a redemarre, grace a toi.", "Mais il reste des bugs dans les recoins. Plein de bugs.",
+      "Combine-les : chaque cheminee en demande plusieurs." },
+    { "Regression : on repare un truc, trois autres cassent.", "Gare a la surchauffe : un bug, ca va. Plusieurs, ca chauffe.",
+      "!H0 H0... pardon. Le hoquet. Un reste de SANTA.EXE." },
+    { "Montee en charge : le serveur transpire, et moi aussi.", "Tu es le meilleur stagiaire de l'annee. Vraiment.",
+      "Encore un effort, et la tournee part a l'heure !" },
+    { "Mise en production. Un 24 decembre. Quelle idee.", "C'est le dernier test. Apres, on part en traineau.",
+      "Si ca casse, on dira que c'est la neige." },
     // 13 Finale
-    { "Tu es dans la salle du serveur central. Je suis... dans l'ecran.",
-      "Livre les trois cheminees, puis allume tout. Fais-le planter !", "!SANTA.EXE A PRIS LE CONTROLE. AU REVOIR, STAGIAIRE." },
+    { "!H0, H0, H0... J0IE, J0IE, J0YEUX N0EL !", "...Pardon. C'etait lui, pas moi. Tu es dans la salle du serveur central.",
+      "Livre les trois cheminees, puis allume tout. Fais-le planter !",
+      "!SANTA.EXE A PRIS LE CONTROLE. AU REVOIR, STAGIAIRE." },
 };
 
 bool active = false;
@@ -81,14 +80,16 @@ float hash01(int n)
 }
 
 const std::vector<const char*>& lines() { return kCalls[level]; }
-bool evil(int i) { return lines()[i][0] == '!'; }
+bool voiced(int i) { return lines()[i][0] == '~'; }
+bool evil(int i) { return lines()[i][0] == '!' || voiced(i); }
 std::string text(int i) { return evil(i) ? std::string(lines()[i] + 1) : std::string(lines()[i]); }
-float lineDuration(int i) { return (float)text(i).size() / kCharsPerSecond + kLineHold; }
+float lineDuration(int i) { return voiced(i) ? 5.6f : (float)text(i).size() / kCharsPerSecond + kLineHold; }
 
 void startLine()
 {
     lineTime = 0.f;
-    if (evil(line)) playGlitchSfx(GLITCH_SFX_2, 0.7f);
+    if (voiced(line)) playSantaVoice();
+    else if (evil(line)) playGlitchSfx(GLITCH_SFX_2, 0.7f);
 }
 
 std::vector<std::string> wrap(const std::string& s, int width, int font)
@@ -166,7 +167,12 @@ void santaCallStart(int lvl, int levelCount, float d)
     active = false;
     if (lvl < 0 || lvl >= (int)kCalls.size() || kCalls[lvl].empty()) return;
     level = lvl;
-    glitch = levelCount > 1 ? std::clamp((float)lvl / (float)(levelCount - 1), 0.f, 1.f) : 0.f;
+    // Le serveur plante de plus en plus jusqu'a la finale (derniere entree) ; le mode histoire vient apres
+    // le boss : serveur redemarre, presque plus de glitchs
+    const int finale = levelCount - 1;
+    if (lvl >= finale) glitch = 1.f;
+    else if (lvl >= finale - 4) glitch = 0.15f;
+    else glitch = std::clamp(0.8f * (float)lvl / (float)(finale - 4), 0.f, 0.8f);
     delay = d;
     line = 0;
     lineTime = 0.f;
@@ -254,7 +260,7 @@ void santaCallDraw()
     if (!bad && (int)(callClock * 2.f) % 2 == 0) DrawCircle((int)(scr.x + scr.width - 16), (int)scr.y + 17, 5.f, RED);   // voyant LIVE
     std::string full = text(line);
     int chars = std::min((int)full.size(), (int)(lineTime * kCharsPerSecond));
-    float amount = bad ? 0.18f : glitch * glitch * 0.07f;   // lisible jusqu a la finale
+    float amount = bad ? 0.08f : glitch * glitch * 0.07f;   // lisible jusqu a la finale
     std::vector<std::string> rows = wrap(full, tw, kTextFont);
     int shown = 0, ly = (int)scr.y + 36;
     for (const std::string& r : rows) {
