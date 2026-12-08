@@ -76,6 +76,10 @@ float appear = 1.f;        // 0 -> 1 : le lutin se materialise (debut de niveau,
 int shownDirIndex = 0;     // planche affichee (voir drawPlayer)
 float bonkSpeed = 0.f;     // vitesse de la tete contre un plafond pendant la frame (effet seulement)
 float skidCooldown = 0.f;  // s avant la prochaine poussiere de derapage
+// Solides sur lesquels le lutin vient de se poser pendant le sous-pas (ressorts, voir springBounce)
+constexpr int kMaxContacts = 4;
+const Entity* contacts[kMaxContacts] = {};
+int contactCount = 0;
 
 bool overlaps(const Entity& a, const Entity& b)
 {
@@ -173,7 +177,10 @@ void moveAxis(World& w, int axis, float delta, bool canStep = false)
         if (axis == 1) {
             // Au sol si l'obstacle est du cote de la gravite
             bool obstacleBelow = !before;
-            if ((w.gravity >= 0) == obstacleBelow) grounded = true;
+            if ((w.gravity >= 0) == obstacleBelow) {
+                grounded = true;
+                if (contactCount < kMaxContacts) contacts[contactCount++] = &e;
+            }
             else bonkSpeed = std::fmax(bonkSpeed, p.vel.y * (w.gravity >= 0 ? 1.f : -1.f));   // tete cognee
             p.vel.y = 0;
         }
@@ -559,8 +566,23 @@ PlayerEvents updatePlayer(World& w, float dt, const PlayerInput& in)
         grounded = false;
         moveAxis(w, 0, p.vel.x * h, true);
         moveAxis(w, 2, p.vel.z * h, true);
+        contactCount = 0;
         moveAxis(w, 1, p.vel.y * h);
         if (grounded && !before) fallSpeed = std::fmax(fallSpeed, falling);
+        // Ressort sous les pieds : renvoye vers le "haut" de la gravite, a hauteur fixe (plus haut si Espace
+        // est tenu), quelle que soit la taille du lutin. Pas de saut "coyote" en plus.
+        for (int c = 0; c < contactCount && grounded; ++c) {
+            float rise = springBounce(w, *contacts[c], up, in.jumpDown);
+            if (rise <= 0.f) continue;
+            p.vel.y = up * std::sqrt(2.f * std::fabs(w.gravity) * rise);
+            grounded = false;
+            jumping = false;   // gravite normale pendant la montee : hauteur exacte
+            airTime = kCoyoteTime;
+            jumpBuffer = 0.f;
+            fallSpeed = 0.f;   // pas d'atterrissage (poussiere, son) : c'est un rebond
+            squash = 0.3f; squashVel = 0.f;
+            ev.jumped = true;
+        }
     }
 
     if (grounded && !wasGrounded && fallSpeed > 2.f) {

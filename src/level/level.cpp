@@ -184,6 +184,41 @@ void mover(std::vector<Entity>& E, Kind kind, float x0, float x1, float y0, floa
     e.phase = phase;
 }
 
+// --- Tapis roulants et ressorts : sols Kind::Floor reconnus a leur Entity::model (codes libres apres le
+// sol enneige, -10). Fige (World::frozen) : le tapis s'arrete, le ressort ne renvoie plus. ---
+constexpr int kConveyorModel = -11;     // tapis roulant : Entity::vel = vitesse du tapis (m/s, horizontale)
+constexpr int kSpringModel = -12;       // ressort tourne vers le haut (gravite normale)
+constexpr int kSpringDownModel = -13;   // ressort accroche dessous (gravite inversee)
+constexpr float kBeltHeight = 0.15f;    // m : marche franchie sans sauter (kStep du lutin)
+constexpr float kSpringSize = 1.2f, kSpringTall = 0.4f;   // m : il faut sauter dessus
+constexpr float kSpringHeight = 4.f;    // m de rebond (pieds), quelle que soit la taille du lutin
+constexpr float kSpringHigh = 5.5f;     // m, Espace tenu au moment du rebond
+float springClock = 0.f;                // horloge des ressorts (animation), s'arrete si fige
+struct SpringFire { Vec3 pos; float t; };
+std::vector<SpringFire> springFires;    // dernier rebond de chaque ressort (repere par sa position)
+bool onBelt = false;                    // lutin emporte par un tapis au pas precedent
+Vec3 beltVel{};                         // vitesse de ce tapis
+Vec3 beltLeft{};                        // position du lutin a ce pas (un saut, pas une teleportation)
+
+// Tapis roulant pose sur le sol (dessus a kBeltHeight), qui emporte vers v (m/s)
+void conveyor(std::vector<Entity>& E, float x0, float x1, float z0, float z1, Vec3 v, float y = 0.f)
+{
+    add(E, Kind::Floor, x0, x1, y, y + kBeltHeight, z0, z1);
+    E.back().model = kConveyorModel;
+    E.back().vel = v;
+}
+
+// Ressort pose au sol en (x, z) ; visible = false : cache (revele par TEXTURE_NOT_FOUND)
+void spring(std::vector<Entity>& E, float x, float z, bool visible = true)
+{
+    const float h = kSpringSize / 2;
+    add(E, Kind::Floor, x - h, x + h, 0.f, kSpringTall, z - h, z + h, visible);
+    E.back().model = kSpringModel;
+}
+
+bool isSpring(const Entity& e) { return e.kind == Kind::Floor && (e.model == kSpringModel || e.model == kSpringDownModel); }
+bool isConveyor(const Entity& e) { return e.kind == Kind::Floor && e.model == kConveyorModel; }
+
 Entity gift(Vec3 s)
 {
     Entity e = box(Kind::Gift, { s.x, s.y + 0.25f, s.z }, { 0.5f, 0.5f, 0.5f });
@@ -624,14 +659,15 @@ void level7(World& w)
 }
 
 // ---------------------------------------------------------------------------
-// Niveau 8 : + THREAD_DEADLOCK. Presses, ile balayee par un laser, ascenseur.
+// Niveau 8 : + THREAD_DEADLOCK. Presses, ile balayee par un laser, ascenseur, tapis roulant.
 // ---------------------------------------------------------------------------
 void level8(World& w)
 {
     auto& E = w.entities;
     const float h = 9.f;
     begin(w, { -12.f, 0.6f, 0.f }, { { -12.f, 0, 3.f }, { -13.f, 0, 4.f }, { -11.f, 0, 4.f } });
-    floorRect(E, -14, 4, -8, 8);           // vide de x = 4 a x = 10, ile a l'est
+    // Vide de x = 4 a x = 10, ile a l'est ; fosse a l'entree du tunnel du tapis roulant (C4)
+    slab(E, -kThick, 0.f, -14, 4, -8, 8, { { -4.5f, -3.f, 3.f, 5.5f } });
     floorRect(E, 10, 14, -8, 8);
     ceilingRect(E, h, -14, 14, -8, 8);
     shell(E, 14, 8, h);
@@ -656,6 +692,16 @@ void level8(World& w)
     mover(E, Kind::Floor, -9.f, -7.f, -0.5f, 0.f, 6.f, 8.f, { 0, 6.f, 0 }, 3.f);
     chimney(E, { -11.5f, 7.f, 7.f }, { 1.2f, 2.f, 1.2f },
             "Ascenseur trop rapide : monte dessus et 8 quand il est en haut.");
+    // C4 : tunnel bas (toit a 1,9 m) dont le sol est un tapis roulant plus rapide que le lutin, qui jette
+    // dans la fosse de l'entree -> figer le tapis, sauter la fosse, marcher jusqu'a la cheminee
+    add(E, Kind::Floor, -5.f, 3.5f, 0, 2.4f, 2.5f, 3.f);
+    add(E, Kind::Floor, -5.f, 3.5f, 0, 2.4f, 5.5f, 6.f);
+    add(E, Kind::Floor, 3.f, 3.5f, 0, 2.4f, 3.f, 5.5f);
+    add(E, Kind::Floor, -5.f, 3.f, 1.9f, 2.4f, 3.f, 5.5f);
+    conveyor(E, -3.f, 1.5f, 3.f, 5.5f, { -10.f, 0, 0 });
+    chimney(E, { 2.5f, 0.8f, 4.25f }, { 0.9f, 1.6f, 0.9f },
+            "Le tapis roulant va plus vite que toi, vers la fosse : fige-le (8), saute la fosse et marche.");
+
     addNpc({ -12.6f, 0.f, -2.4f }, TALK_FREEZE, HAT_GOLD, 1.f);    // PNJ : pres du depart
 }
 
@@ -676,8 +722,8 @@ void story1(World& w)
     // Rive ouest (la reserve nord-ouest n'a pas de sol), gouffre de x = -4 a 4, rive est
     slab(E, -kThick, 0.f, -hx, -4.f, -hz, hz, { { -hx, -8.5f, 3.5f, hz } });
     floorRect(E, 4.f, hx, -hz, hz);
-    // Plafond : rien au-dessus du gouffre, trou au-dessus du bloc de C2
-    ceilingRect(E, h, -hx, -4.f, -hz, hz);
+    // Plafond : rien au-dessus du gouffre, trous au-dessus du pilier de C4 et du bloc de C2
+    slab(E, h, h + kThick, -hx, -4.f, -hz, hz, { { -hx, -6.f, -hz, -1.5f } });
     slab(E, h, h + kThick, 4.f, hx, -hz, hz, { { 4.f, 10.f, 2.f, hz } });
     shell(E, hx, hz, h);
     reindeer(E, -4.8f, 0.f, 1, 0);    // pont aller
@@ -706,6 +752,15 @@ void story1(World& w)
     floorRect(E, -12.6f, -10.6f, 5.2f, 7.6f, false);
     chimney(E, { -12.f, 1.f, 6.9f }, { 1.2f, 2.f, 1.2f },
             "La reserve n'a pas de sol : traverse son mur et marche sur un chemin invisible.");
+    // C4 : pilier de 5 m sous un trou du plafond (la gravite inversee y fait sortir du niveau), sommet ferme
+    // par une cage en bois -> ressort (Espace tenu pour monter assez haut) et clipping a travers la cage
+    add(E, Kind::Floor, -hx, -10.f, 0.f, 5.f, -hz, -5.5f);
+    add(E, Kind::Wall, -10.25f, -10.f, 5.f, 7.5f, -hz, -5.5f);
+    add(E, Kind::Wall, -hx, -10.25f, 5.f, 7.5f, -5.75f, -5.5f);
+    spring(E, -11.2f, -4.6f);
+    chimney(E, { -12.f, 6.f, -7.2f }, { 1.f, 2.f, 1.f },
+            "Ressort : maintiens Espace en rebondissant pour monter plus haut, et traverse la cage en bois (2).");
+
     addNpc({ -10.5f, 0.f, -3.f }, TALK_STORY1, HAT_PURPLE, 1.1f);  // PNJ : pres du depart
 }
 
@@ -1264,7 +1319,7 @@ const LevelInfo kLevels[] = {
     { "Mise a l'echelle",
       "Touche 7 : lutin miniature. Il passe dans les conduits, mais saute moins haut.", 150.f, 7, 8.f },
     { "Interblocage",
-      "Touche 8 : fige presses, lasers et ascenseurs. Choisis bien le moment.", 170.f, 8, 9.f },
+      "Touche 8 : fige presses, lasers, ascenseurs et tapis roulants. Choisis bien le moment.", 170.f, 8, 9.f },
     // Mode histoire : les 8 bugs, combines
     { "Recette",
       "Mode histoire : chaque cheminee demande deux bugs. Surveille la surchauffe.", 200.f, 8, 9.f },
@@ -1331,6 +1386,9 @@ void buildLevel(World& w, int index)
     footprints.clear();
     moverTime = 0.f;
     clearNpcs();   // lutins PNJ, poses par la fonction du niveau
+    springClock = 0.f;
+    springFires.clear();
+    onBelt = false;
     kBuilders[index](w);
     w.boundsMin = roomMin;
     w.boundsMax = roomMax;
@@ -3715,6 +3773,114 @@ void drawMovingPlatform(const Entity& e, float t, bool frozen)
     rlEnableDepthMask();
 }
 
+bool standsOn(const World& w, const Entity& e);   // plus bas
+
+// --- Tapis roulant : caoutchouc sombre, chevrons qui defilent dans le sens du tapis, bords a rayures ---
+const Color kBeltRubber = { 38, 38, 44, 255 };
+const Color kBeltArrow = { 255, 200, 40, 255 };
+constexpr float kBeltSpacing = 0.7f;    // m entre deux chevrons
+constexpr float kBeltChevron = 0.5f;    // m, taille d'un chevron
+constexpr float kBeltBorder = 0.12f;    // m de rayures sur les bords
+
+// Chevrons du tapis sur son dessus (y), qui avancent avec lui (horloge des objets mobiles : figes avec eux)
+void drawBeltChevrons(const Entity& e, float y, Color col)
+{
+    float speed = std::sqrt(e.vel.x * e.vel.x + e.vel.z * e.vel.z);
+    if (speed <= 0.f) return;
+    Vector3 d = { e.vel.x / speed, 0.f, e.vel.z / speed };
+    Vector3 side = { -d.z, 0.f, d.x };
+    bool alongX = std::fabs(d.x) >= std::fabs(d.z);
+    float len = alongX ? e.size.x : e.size.z, wide = alongX ? e.size.z : e.size.x;
+    float s = std::fmin(kBeltChevron, wide - 2.f * kBeltBorder - 0.1f);
+    if (s <= 0.f) return;
+    float shift = std::fmod(moverTime * speed, kBeltSpacing);
+    for (float u = -len / 2 - kBeltSpacing + shift; u < len / 2 + kBeltSpacing; u += kBeltSpacing) {
+        if (std::fabs(u) > len / 2 - s / 2 - 0.05f) continue;   // jamais au-dela du bout du tapis
+        drawChevron({ e.pos.x + d.x * u, y, e.pos.z + d.z * u }, d, side, s, s * 0.28f, col);
+    }
+}
+
+void drawConveyor(const Entity& e, bool frozen)
+{
+    setLit(true);
+    drawTexturedBox(e, whiteTexture(), 1.f, 1.f, kPlatformSteel);
+    const float x0 = e.pos.x - e.size.x / 2, x1 = e.pos.x + e.size.x / 2;
+    const float z0 = e.pos.z - e.size.z / 2, z1 = e.pos.z + e.size.z / 2;
+    const float top = e.pos.y + e.size.y / 2, b = kBeltBorder;
+    const bool alongX = std::fabs(e.vel.x) >= std::fabs(e.vel.z);
+    rlDisableBackfaceCulling();
+    flatQuad(stripes.id, x0, x1, z0, z1, top + 0.004f, kStripeTile, WHITE);   // bords a rayures
+    flatQuad(rlGetTextureIdDefault(), alongX ? x0 : x0 + b, alongX ? x1 : x1 - b, alongX ? z0 + b : z0,
+             alongX ? z1 - b : z1, top + 0.008f, 1.f, kBeltRubber);
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    DrawCubeWires({ e.pos.x, e.pos.y, e.pos.z }, e.size.x, e.size.y, e.size.z, kSteelEdge);
+    // Rouleaux aux deux bouts
+    const float r = e.size.y / 2;
+    for (float k : { -1.f, 1.f }) {
+        Vector3 a = alongX ? Vector3{ e.pos.x + k * (e.size.x / 2 - r), e.pos.y, z0 - 0.02f }
+                           : Vector3{ x0 - 0.02f, e.pos.y, e.pos.z + k * (e.size.z / 2 - r) };
+        Vector3 c = alongX ? Vector3{ a.x, a.y, z1 + 0.02f } : Vector3{ x1 + 0.02f, a.y, a.z };
+        DrawCylinderEx(a, c, r * 1.05f, r * 1.05f, 10, kSteelEdge);
+    }
+    setLit(false);   // chevrons : ils brillent (bleus et immobiles si fige)
+    drawBeltChevrons(e, top + 0.012f, frozen ? kFrozenGlow : kBeltArrow);
+}
+
+// --- Ressort : socle en acier, spirale, plateau rouge a rayures ; il se detend en oscillant apres un
+// rebond, reste ecrase sous le lutin quand il est fige ---
+const Color kSpringPad = { 200, 40, 36, 255 };
+const Color kSpringCoil = { 210, 214, 224, 255 };
+constexpr int kSpringTurns = 4, kSpringSegments = 12;   // spirale : tours, segments par tour
+
+void drawSpring(const Entity& e, float t, bool frozen, bool pressed)
+{
+    const float face = e.model == kSpringDownModel ? -1.f : 1.f;   // cote qui renvoie
+    const float back = e.pos.y - face * e.size.y / 2, front = e.pos.y + face * e.size.y / 2;
+    float last = -1.f;   // temps depuis le dernier rebond
+    for (const SpringFire& f : springFires)
+        if (f.pos.x == e.pos.x && f.pos.y == e.pos.y && f.pos.z == e.pos.z) last = springClock - f.t;
+    // Decalage du plateau vers l'exterieur (> 0) : ecrase au rebond, puis oscillation amortie
+    float off = 0.f;
+    if (pressed) off = -0.12f;
+    else if (last >= 0.f && last < 1.f) off = -0.14f * std::cos(last * 28.f) * std::exp(-last * 6.f);
+    const float baseH = 0.08f, padH = 0.1f;
+    Entity base = e, pad = e;
+    base.size.y = baseH;
+    base.pos.y = back + face * baseH / 2;
+    pad.size = { e.size.x * 0.9f, padH, e.size.z * 0.9f };
+    pad.pos.y = front + face * (off - padH / 2);
+    setLit(true);
+    drawTexturedBox(base, whiteTexture(), 1.f, 1.f, kSteel);
+    drawTexturedBox(pad, whiteTexture(), 1.f, 1.f, frozen ? kSteelFrozen : kSpringPad);
+    // Spirale entre le socle et le plateau
+    const float y0 = back + face * baseH, y1 = pad.pos.y - face * padH / 2;
+    const float rad = 0.32f * std::fmin(e.size.x, e.size.z);
+    const int n = kSpringTurns * kSpringSegments;
+    Vector3 prev{};
+    for (int i = 0; i <= n; ++i) {
+        float k = (float)i / n, a = k * kSpringTurns * 2.f * PI;
+        Vector3 q = { e.pos.x + std::cos(a) * rad, y0 + (y1 - y0) * k, e.pos.z + std::sin(a) * rad };
+        if (i > 0) DrawCylinderEx(prev, q, 0.03f, 0.03f, 5, frozen ? kSteelFrozen : kSpringCoil);
+        prev = q;
+    }
+    setLit(false);
+    // Bord a rayures sur le plateau, liseret qui pulse (bleu fixe si fige)
+    const float py = pad.pos.y + face * (padH / 2 + 0.004f);
+    const float hx = pad.size.x / 2, hz = pad.size.z / 2;
+    rlDisableBackfaceCulling();
+    flatQuad(stripes.id, e.pos.x - hx, e.pos.x + hx, e.pos.z - hz, e.pos.z + hz, py, kStripeTile, WHITE);
+    flatQuad(rlGetTextureIdDefault(), e.pos.x - hx + 0.1f, e.pos.x + hx - 0.1f, e.pos.z - hz + 0.1f, e.pos.z + hz - 0.1f,
+             py + face * 0.003f, 1.f, frozen ? kSteelFrozen : kSpringPad);
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    float pulse = frozen ? 0.6f : 0.5f + 0.5f * std::sin(t * 5.f);
+    Color lip = frozen ? kFrozenGlow : Color{ 255, (unsigned char)(150 + 80 * pulse), 40, 255 };
+    DrawCubeWires({ e.pos.x, pad.pos.y, e.pos.z }, pad.size.x + 0.01f, padH + 0.01f, pad.size.z + 0.01f, lip);
+}
+
 float distance3(Vector3 a, Vector3 b)
 {
     float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
@@ -3903,6 +4069,7 @@ void drawLevel(const World& w, const Camera3D& camera)
             }
             if (isWalkableFloor(e)) drawMissingFloor(e);   // damier "texture manquante" : le sol se distingue du vide
             DrawCubeWires(p, e.size.x, e.size.y, e.size.z, wireColorOf(e.kind));
+            if (isConveyor(e)) drawBeltChevrons(e, e.pos.y + e.size.y / 2 + 0.02f, w.frozen ? SKYBLUE : wireColorOf(e.kind));
             continue;
         }
         if (!e.visible) continue;
@@ -3948,6 +4115,8 @@ void drawLevel(const World& w, const Camera3D& camera)
             continue;
         }
         if (e.kind == Kind::Floor && e.period > 0.f) { drawMovingPlatform(e, t, w.frozen); continue; }
+        if (isConveyor(e)) { drawConveyor(e, w.frozen); continue; }
+        if (isSpring(e)) { drawSpring(e, t, w.frozen, w.frozen && standsOn(w, e)); continue; }
         if (e.kind == Kind::Floor) {
             // Indestructible : brique (moquette par-dessus les sols, lambris sous le plafond)
             drawTexturedBox(e, brick, kBrickTile);
@@ -4047,12 +4216,55 @@ void updateDoor(const World& w, float dt)
 }
 }
 
+namespace {
+// Tapis roulants : emportent le lutin pose dessus (gravite normale : le dessus du tapis). En le quittant (saut,
+// bout du tapis), le lutin garde son elan : on ne remonte pas un tapis trop rapide en sautillant, et on ne
+// reste pas en equilibre au bord de la fosse.
+void updateBelts(World& w, float dt)
+{
+    Entity& p = w.player;
+    const Entity* belt = nullptr;
+    if (w.gravity >= 0)
+        for (const Entity& e : w.entities)
+            if (isConveyor(e) && standsOn(w, e)) { belt = &e; break; }
+    if (!belt) {
+        float dx = p.pos.x - beltLeft.x, dy = p.pos.y - beltLeft.y, dz = p.pos.z - beltLeft.z;
+        if (onBelt && dx * dx + dy * dy + dz * dz < 1.f) { p.vel.x += beltVel.x; p.vel.z += beltVel.z; }
+        onBelt = false;
+        return;
+    }
+    Vec3 before = p.pos;
+    p.pos.x += belt->vel.x * dt;
+    p.pos.z += belt->vel.z * dt;
+    if (playerStuck(w)) p.pos = before;   // contre un mur : le tapis glisse sous ses pieds
+    onBelt = true;
+    beltVel = belt->vel;
+    beltLeft = p.pos;
+}
+}
+
+float springBounce(const World& w, const Entity& e, float up, bool jumpHeld)
+{
+    if (!isSpring(e) || w.frozen) return 0.f;   // THREAD_DEADLOCK : un ressort fige est un sol comme un autre
+    float face = e.model == kSpringModel ? 1.f : -1.f;
+    if (face != up) return 0.f;   // pose sur son dos : rien
+    bool known = false;
+    for (SpringFire& f : springFires)
+        if (f.pos.x == e.pos.x && f.pos.y == e.pos.y && f.pos.z == e.pos.z) { f.t = springClock; known = true; }
+    if (!known) springFires.push_back({ e.pos, springClock });
+    playSfx(SFX_JUMP);
+    playFootstep(1.f);
+    return jumpHeld ? kSpringHigh : kSpringHeight;
+}
+
 bool updateMovers(World& w, float dt)
 {
     updateNpcs(w, dt);   // lutins PNJ : animation (figee en deadlock), regard, bulle
     updateDoor(w, dt);
-    if (w.frozen) return false;   // THREAD_DEADLOCK
+    if (w.frozen) { onBelt = false; return false; }   // THREAD_DEADLOCK : tapis arretes, plus d'elan
     moverTime += dt;
+    springClock += dt;
+    updateBelts(w, dt);
     bool crushed = false;
     for (Entity& e : w.entities) {
         if (e.period <= 0.f) continue;

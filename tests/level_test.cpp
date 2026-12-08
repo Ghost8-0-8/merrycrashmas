@@ -719,6 +719,10 @@ std::vector<std::pair<int, Script>> scenarios()
           << until("platform east, laser far", [=](const Sim& s) { return platformX(s) > 8.85f && std::fabs(laserZ(s)) > 2.f; }, 9.f)
           << bug(8) << go(11.3f, 0.f, 0.1f) << deliver() << go(9.2f, 0.f, 0.1f) << bug(8) << halt()
           << until("platform west", [=](const Sim& s) { return platformX(s) < 5.1f; }) << go(3.f, 0.f);
+        // C4 : tunnel au tapis roulant, fige avant d'entrer (le tapis s'arrete), relance une fois ressorti
+        b << toGift() << pick() << go(-5.6f, 4.25f, 0.1f) << bug(8) << aim(0.f, 4.25f) << xAbove(-4.9f) << jump(0.3f) << land()
+          << go(1.7f, 4.25f, 0.1f) << deliver() << go(-2.6f, 4.25f, 0.1f) << aim(-7.f, 4.25f) << xBelow(-2.8f) << jump(0.3f)
+          << land() << bug(8) << go(-6.f, 4.25f);
         // C3 : ascenseur, figer en haut
         auto liftTop = [](const Sim& s) { const Entity* l = moving(s, Kind::Floor, 3.f); return l ? l->pos.y + l->size.y / 2 : 0.f; };
         b << toGift() << pick() << go(-8.f, 5.6f, 0.1f) << until("lift down", [=](const Sim& s) { return liftTop(s) < 0.05f; })
@@ -730,6 +734,10 @@ std::vector<std::pair<int, Script>> scenarios()
     // Histoire 1 : Recette
     {
         B b;
+        // C4 : pilier sous le trou du plafond, ressort (Espace tenu) et clipping a travers la cage en bois
+        b << toGift() << pick() << go(-11.2f, -3.2f) << bug(2) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f)
+          << above(5.1f) << land() << bug(2) << go(-11.f, -6.4f, 0.1f) << deliver() << bug(2) << aim(-11.f, -1.f)
+          << zAbove(-3.f) << land() << bug(2);
         // C3 : reserve sans sol, chemin invisible (clipping + textures)
         b << toGift() << pick() << go(-7.6f, 4.7f) << bug(2) << bug(4) << go(-9.5f, 4.7f) << go(-11.f, 4.7f)
           << go(-11.f, 6.f) << deliver() << go(-11.f, 4.7f) << go(-7.4f, 4.7f, 0.1f) << bug(2) << bug(4);
@@ -971,6 +979,19 @@ std::vector<Shortcut> shortcuts()
         b << toGift() << pick() << go(-12.f, -5.5f) << go(-0.1f, -5.5f);
         all.push_back({ 8, "presses sans figer", b.s });
     }
+    {   // Niveau 8, C4 : le tapis roulant non fige ramene le lutin dans la fosse
+        B b;
+        b << toGift() << pick() << go(-5.6f, 4.25f, 0.1f) << aim(0.f, 4.25f) << xAbove(-4.9f) << jump(0.3f) << land()
+          << go(1.7f, 4.25f, 0.1f) << deliver();
+        all.push_back({ 8, "tapis sans figer", b.s });
+    }
+    {   // Niveau 8, C4 : tapis non fige, on ne le remonte pas en sautillant (le saut garde l'elan du tapis)
+        B b;
+        b << toGift() << pick() << go(-5.6f, 4.25f, 0.1f) << aim(3.f, 4.25f) << xAbove(-4.9f) << jump(0.3f);
+        for (int i = 0; i < 12; ++i) b << jump(0.3f) << land();
+        b << go(1.7f, 4.25f, 0.1f) << deliver();
+        all.push_back({ 8, "tapis en sautillant", b.s });
+    }
     // Niveau 8, C2 (ile au laser) et C3 (ascenseur) : PAS de raccourci, ils passent sans figer.
     // Ile : plateforme, livrer, remonter sur la plateforme avant le passage du laser (entre deux
     // passages, 1,5 s). Ascenseur : sauter sur la corniche a son passage en haut.
@@ -982,6 +1003,25 @@ std::vector<Shortcut> shortcuts()
         b.hop(12.f, -1.f).hop(12.f, 0.6f).hop(12.f, 2.2f).hop(12.f, 3.8f).hop(12.f, 5.4f);
         b << go(12.f, 5.7f, 0.1f) << go(11.6f, 5.7f, 0.05f) << aim(5.9f, 5.7f) << jump(0.6f) << land() << above(5.f);
         all.push_back({ 9, "bloc sans marche invisible", b.s });
+    }
+    // Histoire 1, C4 : sur le pilier (au sol, pieds au-dessus de 4,9 m)
+    auto onPillar = [] { return until("sur le pilier", [](const Sim& s) { return feet(s) > 4.9f && s.onGround(); }); };
+    {   // Histoire 1, C4 : rebond sans Espace tenu, trop court pour le pilier de 5 m
+        B b;
+        b << toGift() << pick() << go(-11.2f, -3.2f) << bug(2) << aim(-11.2f, -4.6f) << jump(0.2f) << aim(-11.f, -6.4f)
+          << onPillar();
+        all.push_back({ 9, "pilier sans tenir Espace", b.s });
+    }
+    {   // Histoire 1, C4 : ressort fige (interblocage), il ne renvoie plus
+        B b;
+        b << toGift() << pick() << go(-11.2f, -3.2f) << bug(8) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f)
+          << onPillar();
+        all.push_back({ 9, "pilier avec ressort fige", b.s });
+    }
+    {   // Histoire 1, C4 : la cage en bois arrete le lutin sans clipping
+        B b;
+        b << toGift() << pick() << go(-11.2f, -3.2f) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f) << onPillar();
+        all.push_back({ 9, "cage du pilier sans clipping", b.s });
     }
     {   // Histoire 1, C1 : salle suspendue sans clipping
         B b;

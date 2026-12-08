@@ -49,6 +49,10 @@ bool isOuterShell(const World& world, const Entity& e);
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
 // Renvoie true si le lutin est ecrase (pousse contre un solide sans aucune place libre).
 bool updateMovers(World& world, float dt);
+// Ressort (sol Kind::Floor) : le lutin vient de se poser sur e, pieds du cote up (1 : dessus, gravite normale ;
+// -1 : dessous, gravite inversee). Renvoie la hauteur du rebond (m), 0 si e n'est pas un ressort qui marche
+// (autre face, World::frozen). Lance l'animation et le son. jumpHeld : Espace tenu, le rebond va plus haut.
+float springBounce(const World& world, const Entity& e, float up, bool jumpHeld);
 // Le lutin touche-t-il un piege ?
 bool touchesHazard(const World& world);
 
