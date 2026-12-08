@@ -25,7 +25,8 @@ constexpr const char* kStoryText = "Le serveur plante en pleine nuit du 24 et le
 constexpr const char* kStoryNote = "ZQSD et souris pour bouger, Espace pour sauter. Le chrono demarre quand tu entres dans l'atelier.";
 constexpr float kFallBannerDuration = 2.f;
 constexpr int kBannerNoteH = 28;              // px de plus pour la ligne sous le bandeau (bannerNote)
-constexpr float kBannerSlide = 0.25f;         // s d'entree du bandeau (glisse depuis la gauche)
+constexpr float kBannerSlide = 0.25f;
+constexpr float kCallAfterBanner = 0.4f;   // s : l'appel du Pere Noel attend la fin du bandeau du niveau         // s d'entree du bandeau (glisse depuis la gauche)
 const Color kIntroBannerColor = { 0, 0, 120, 255 };
 const Color kCrashBannerColor = { 150, 10, 10, 255 };
 constexpr float kToastDuration = 1.2f;        // message central "BUG  ON / OFF"
@@ -620,7 +621,7 @@ void Game::play(int index)
     if (!restart && (!captureMode || captureIntro)) introCam = 1.f + kIntroHold / kIntroBlend;
     // Appel du Pere Noel sur l'ecran geant (niveau 0 : a l'entree de l'atelier, voir stepPlaying)
     if (!restart) {
-        if (index > 0) santaCallStart(index, levelCount());
+        if (index > 0) santaCallStart(index, levelCount(), std::max(bannerTime, 0.f) + kCallAfterBanner);
         else santaCallStop();
     }
     updateCamera(0.f, world.player.pos);   // camera en place des cette image (dessinee avant la prochaine mise a jour)
@@ -1416,13 +1417,14 @@ void Game::stepPlaying(float dt)
     // Niveau 0 : le chrono part quand le lutin entre dans l'atelier, avec la consigne du niveau
     if (!clockOn && !outsideWorkshop(world)) {
         clockOn = true;
-        santaCallStart(level, levelCount(), 0.8f);   // le Pere Noel appelle depuis la salle des serveurs
         if (bannerTime > 0.f) {
             bannerTitle = TextFormat("%s : %s", levelLabel(level, true), levelInfo(level).name);
             bannerText = levelInfo(level).intro;
             bannerNote.clear();
             bannerTime = bannerDuration = kIntroBannerDuration;
         }
+        // Le Pere Noel appelle depuis la salle des serveurs, une fois la consigne lue
+        santaCallStart(level, levelCount(), std::max(bannerTime + kCallAfterBanner, 0.8f));
     }
     if (clockOn) world.timeLeft -= dt;
     playTime += dt;
