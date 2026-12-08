@@ -1303,7 +1303,7 @@ void addDecor(World& w)
 
 const LevelInfo kLevels[] = {
     { "Premier jour au service colis",
-      "ZQSD et souris pour bouger, Espace pour sauter, E pour ramasser. Entre dans l'atelier et livre les cheminees.", 75.f, 0, 6.f },
+      "E pour ramasser un cadeau, puis livre-le dans chaque cheminee de l'atelier avant la fin du chrono.", 75.f, 0, 6.f },
     { "Le premier plantage",
       "Touche 1 : la gravite s'inverse, appuie encore pour retomber. Marche au plafond !", 75.f, 1, 8.f },
     { "Fuite de memoire",
@@ -1337,6 +1337,13 @@ void (*const kBuilders[])(World&) = { level0, level1, level2, level3, level4, le
 }
 
 float spawnYaw() { return hasTown ? PI : 1.5708f; }   // village : face a l'atelier (-z)
+
+bool outsideWorkshop(const World& w)
+{
+    if (!hasTown) return false;
+    const Vec3& p = w.player.pos;
+    return std::fabs(p.x) > roomHX || std::fabs(p.z) > roomHZ;
+}
 
 bool isOnSnow(const World& w)
 {

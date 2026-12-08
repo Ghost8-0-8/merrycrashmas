@@ -177,6 +177,7 @@ private:
     // Bandeau d'information (debut de niveau, chute...)
     std::string bannerTitle;
     std::string bannerText;
+    std::string bannerNote;             // ligne de plus sous le bandeau (contexte du village)
     float bannerTime = 0.f;
     float bannerDuration = 1.f;         // pour l'entree en glissement
     Color bannerColor = { 0, 0, 120, 255 };   // bleu : intro du niveau ; rouge : plantage
@@ -224,6 +225,7 @@ private:
     float hitStop = 0.f;          // micro-pause apres une livraison
     float completeDelay = 0.f;    // > 0 : animation de crash avant l'ecran de fin de niveau
     float playTime = 0.f;
+    bool clockOn = true;          // compte a rebours lance (niveau 0 : quand le lutin entre dans l'atelier)
     float stuckTime = 0.f;        // s depuis le debut du niveau ou la derniere livraison (indice a kHintDelay)
     std::deque<std::pair<float, Vector3>> trail;   // positions recentes (trainee du retour en arriere)
 

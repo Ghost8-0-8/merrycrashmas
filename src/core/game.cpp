@@ -18,7 +18,12 @@
 namespace {
 // --- Interface ---
 constexpr float kIntroBannerDuration = 5.f;   // titre + consigne au debut d'un niveau
+// Niveau 0 : contexte affiche tant que le lutin est dehors, dans le village (le chrono attend qu'il entre)
+constexpr const char* kStoryTitle = "L'ATELIER DU PERE NOEL EST DEBORDE";
+constexpr const char* kStoryText = "Le serveur plante en pleine nuit du 24 et les cadeaux s'empilent : aide les lutins a les livrer !";
+constexpr const char* kStoryNote = "ZQSD et souris pour bouger, Espace pour sauter. Le chrono demarre quand tu entres dans l'atelier.";
 constexpr float kFallBannerDuration = 2.f;
+constexpr int kBannerNoteH = 28;              // px de plus pour la ligne sous le bandeau (bannerNote)
 constexpr float kBannerSlide = 0.25f;         // s d'entree du bandeau (glisse depuis la gauche)
 const Color kIntroBannerColor = { 0, 0, 120, 255 };
 const Color kCrashBannerColor = { 150, 10, 10, 255 };
@@ -549,6 +554,9 @@ void Game::startLevel(int index)
     bannerText = levelInfo(index).intro;
     bannerTime = bannerDuration = kIntroBannerDuration;
     bannerColor = kIntroBannerColor;
+    bannerNote.clear();
+    clockOn = !outsideWorkshop(world);
+    if (!clockOn) { bannerTitle = kStoryTitle; bannerText = kStoryText; bannerNote = kStoryNote; }
     toastTime = 0.f;
     camYaw = spawnYaw();   // les niveaux se lisent de gauche (depart) a droite ; le 0 face a l'atelier
     setPlayerFacing(camYaw);   // lutin tourne vers la suite, pas dans le sens de la fin du niveau precedent
@@ -755,6 +763,7 @@ void Game::showBanner(const char* title, const char* text, bool alarm)
 {
     bannerTitle = title;
     bannerText = text;
+    bannerNote.clear();
     bannerTime = bannerDuration = kFallBannerDuration;
     bannerColor = alarm ? kCrashBannerColor : kIntroBannerColor;
     // Plantage (chute, piege, bug refuse) : flash rouge et parasites ; simple avertissement : rien
@@ -1312,7 +1321,8 @@ void Game::updatePlaying(float dt)
             introCam = std::min(introCam, 1.f);
         }
     }
-    if (bannerTime > 0.f) bannerTime -= dt;
+    // Contexte du village : reste affiche tant que le lutin est dehors
+    if (bannerTime > 0.f) bannerTime = !clockOn && !bannerNote.empty() ? std::max(bannerTime - dt, 1.f) : bannerTime - dt;
 
     // Micro-pause apres une livraison : le monde s'arrete un instant (les touches restent lues)
     if (hitStop > 0.f) {
@@ -1375,7 +1385,17 @@ Vec3 Game::interpolated(Vec3 a, Vec3 b) const
 
 void Game::stepPlaying(float dt)
 {
-    world.timeLeft -= dt;
+    // Niveau 0 : le chrono part quand le lutin entre dans l'atelier, avec la consigne du niveau
+    if (!clockOn && !outsideWorkshop(world)) {
+        clockOn = true;
+        if (bannerTime > 0.f) {
+            bannerTitle = TextFormat("%s : %s", levelLabel(level, true), levelInfo(level).name);
+            bannerText = levelInfo(level).intro;
+            bannerNote.clear();
+            bannerTime = bannerDuration = kIntroBannerDuration;
+        }
+    }
+    if (clockOn) world.timeLeft -= dt;
     playTime += dt;
     stuckTime += dt;
     Vector3 before = toV(world.player.pos);
@@ -2150,14 +2170,20 @@ void Game::drawBanner()
     float ease = 1.f - (1.f - in) * (1.f - in) * (1.f - in);
     int x = (int)(-(1.f - ease) * w);
     float a = std::min(1.f, bannerTime);
-    DrawRectangle(x, y - 10, w, 80, ColorAlpha(bannerColor, 0.7f * a));
+    const int extra = bannerNote.empty() ? 0 : kBannerNoteH;
+    DrawRectangle(x, y - 10, w, 80 + extra, ColorAlpha(bannerColor, 0.7f * a));
     DrawRectangle(x, y - 10, w, 2, ColorAlpha(ColorBrightness(bannerColor, 0.5f), a));
-    DrawRectangle(x, y + 68, w, 2, ColorAlpha(ColorBrightness(bannerColor, 0.5f), a));
+    DrawRectangle(x, y + 68 + extra, w, 2, ColorAlpha(ColorBrightness(bannerColor, 0.5f), a));
     const char* title = bannerTitle.c_str();
     const char* text = bannerText.c_str();
     int ts = MeasureText(text, 20) > w - 20 ? 16 : 20;
     drawShadowed(title, x + (w - MeasureText(title, 30)) / 2, y - 1, 30, ColorAlpha(WHITE, a));
     drawShadowed(text, x + (w - MeasureText(text, ts)) / 2, y + 40 + (20 - ts) / 2, ts, ColorAlpha({ 255, 220, 120, 255 }, a));
+    if (extra > 0) {
+        const char* note = bannerNote.c_str();
+        int ns = MeasureText(note, 18) > w - 20 ? 15 : 18;
+        drawShadowed(note, x + (w - MeasureText(note, ns)) / 2, y + 68 + (18 - ns) / 2, ns, ColorAlpha({ 220, 225, 240, 255 }, a));
+    }
 }
 
 void Game::drawOffscreenMarkers()
@@ -2293,7 +2319,7 @@ void Game::drawNpcTalk()
 {
     const float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
     std::vector<Rectangle> avoid = { { 0.f, h - 130.f, w, 130.f } };
-    if (bannerTime > 0.f) avoid.push_back({ 0.f, h / 4.f - 10.f, w, 80.f });
+    if (bannerTime > 0.f) avoid.push_back({ 0.f, h / 4.f - 10.f, w, 80.f + (bannerNote.empty() ? 0.f : (float)kBannerNoteH) });
     if (toastTime > 0.f) avoid.push_back({ playCenterX() - 260.f, h * 0.26f - 30.f, 520.f, h / 4.f + 130.f - h * 0.26f });
     if (panelHeight() > 0) avoid.push_back({ w - kPanelWidth - 10.f, 0.f, kPanelWidth + 10.f, (float)panelHeight() + 20.f });
     drawNpcBubbles(world, camera, avoid);

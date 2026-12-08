@@ -25,7 +25,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
 
   | Niveau | Bug débloqué | Ce qu'il faut faire |
   |---|---|---|
-  | 0 Premier jour | aucun | apprendre : ramasser, sauter, livrer |
+  | 0 Premier jour | aucun | départ dehors, dans le village (le chrono démarre à l'entrée de l'atelier) ; apprendre : ramasser, sauter, livrer |
   | 1 Le premier plantage | 1 Gravité inversée | cheminée au plafond, mur à franchir par le plafond, pilier où retomber |
   | 2 Fuite de mémoire | 2 Clipping | réserve fermée en bois ; salle suspendue (gravité + clipping) ; bunker en brique au toit en bois, en haut d'un escalier de caisses (clipping pour tomber dedans) |
   | 3 Rennes en double | 3 Rennes dupliqués | gouffre à franchir sur un pont de rennes ; pilier à gravir par un escalier de rennes ; réserve fermée de l'autre côté (clipping) |
