@@ -67,7 +67,6 @@ constexpr float kMouseSensitivity = 0.003f;
 constexpr float kCamSmoothing = 10.f;
 constexpr float kCamMargin = 0.25f;           // distance minimale camera / mur, a taille normale (lutin : 0,3)
 constexpr float kCamHeightSmoothing = 8.f;    // la camera suit les sauts avec un peu de retard
-constexpr float kStartYaw = 1.5708f;          // cap de depart (camera et lutin) : les niveaux se lisent de gauche a droite
 
 // --- Effets ---
 constexpr float kShakeDecay = 1.8f;           // par seconde
@@ -492,8 +491,8 @@ void Game::startLevel(int index)
     bannerTime = bannerDuration = kIntroBannerDuration;
     bannerColor = kIntroBannerColor;
     toastTime = 0.f;
-    camYaw = kStartYaw;   // les niveaux se lisent de gauche (depart) a droite
-    setPlayerFacing(kStartYaw);   // lutin tourne vers la suite, pas dans le sens de la fin du niveau precedent
+    camYaw = spawnYaw();   // les niveaux se lisent de gauche (depart) a droite ; le 0 face a l'atelier
+    setPlayerFacing(camYaw);   // lutin tourne vers la suite, pas dans le sens de la fin du niveau precedent
     camUp = 1.f;
     camRoll = 0.f;
     hitStop = completeDelay = playTime = stuckTime = 0.f;
@@ -682,8 +681,8 @@ void Game::crash(const char* title, const char* text)
     resetPlayerMotion();
     // Meme orientation qu'au debut du niveau (lutin et camera vers la suite) : on se resitue d'un coup d'oeil.
     // Coupe nette, meme si le depart est tout pres (pas de camera qui tourne autour du lutin)
-    setPlayerFacing(kStartYaw);
-    camYaw = kStartYaw;
+    camYaw = spawnYaw();
+    setPlayerFacing(camYaw);
     camSnap = true;
     spawnFx();
     trail.clear();

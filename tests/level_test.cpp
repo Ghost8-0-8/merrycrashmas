@@ -30,6 +30,8 @@ void drawHUD(const World&) {}
 void playSfx(int) {}
 void playLevelUp() {}
 void playFootstep(float) {}
+void playSnowStep(float) {}
+void playDoorSfx(int) {}
 void playGlitchSfx(int, float) {}
 void updateMusic(int, float) {}
 
@@ -470,8 +472,9 @@ void finaleDeliveries(B& b)
 std::vector<std::pair<int, Script>> scenarios()
 {
     std::vector<std::pair<int, Script>> all;
-    // Niveau 0 : controle du banc lui-meme (aucun bug)
+    // Niveau 0 : controle du banc lui-meme (aucun bug). Depart dehors dans le village : entrer par la porte (x = -2)
     all.push_back({ 0, {
+        go(-2.f, 9.f), go(-2.f, 5.f, 0.3f),
         toGift(), pick(), go(7.4f, -5.5f), deliver(),
         toGift(), pick(), go(0.f, 4.f), aim(1.5f, 4.f), jump(), land(), aim(3.f, 4.f), jump(), land(),
         aim(6.3f, 4.f), jump(), land(), go(6.3f, 4.f), deliver(),
