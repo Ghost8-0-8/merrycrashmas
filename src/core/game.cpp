@@ -10,6 +10,7 @@
 #include "player/player.hpp"
 #include "ui/ui.hpp"
 #include "boss/boss.hpp"
+#include "ui/santa_call.hpp"
 #include "rlgl.h"
 #include <algorithm>
 #include <cmath>
@@ -600,6 +601,11 @@ void Game::play(int index)
         && (state == GameState::Playing || state == GameState::Paused || state == GameState::Defeat);
     startLevel(index);
     if (!restart && (!captureMode || captureIntro)) introCam = 1.f + kIntroHold / kIntroBlend;
+    // Appel du Pere Noel sur l'ecran geant (niveau 0 : a l'entree de l'atelier, voir stepPlaying)
+    if (!restart) {
+        if (index > 0) santaCallStart(index, levelCount());
+        else santaCallStop();
+    }
     updateCamera(0.f, world.player.pos);   // camera en place des cette image (dessinee avant la prochaine mise a jour)
     resume();
 }
@@ -1261,6 +1267,7 @@ void Game::orbitCamera(float dt)
 
 void Game::updatePlaying(float dt)
 {
+    santaCallUpdate(dt, IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_TAB));   // appel du Pere Noel
     if (completeDelay > 0.f) {
         // Crash anime de fin de niveau : ralenti, puis ecran bleu
         completeDelay -= dt;
@@ -1390,6 +1397,7 @@ void Game::stepPlaying(float dt)
     // Niveau 0 : le chrono part quand le lutin entre dans l'atelier, avec la consigne du niveau
     if (!clockOn && !outsideWorkshop(world)) {
         clockOn = true;
+        santaCallStart(level, levelCount(), 0.8f);   // le Pere Noel appelle depuis la salle des serveurs
         if (bannerTime > 0.f) {
             bannerTitle = TextFormat("%s : %s", levelLabel(level, true), levelInfo(level).name);
             bannerText = levelInfo(level).intro;
@@ -1647,6 +1655,7 @@ void Game::runTransition()
         break;
     case Go::NextLevel: goToNextLevel(); break;
     case Go::MainMenu:
+        santaCallStop();
         startLevel(0);
         openMenu(GameState::MainMenu);
         break;
@@ -1709,10 +1718,16 @@ void Game::update(float dt)
             openMenu(GameState::Paused);
             return;
         }
+        // Les bugs marchent aussi contre SANTA.EXE (fige, plafond, murs...), sans surchauffe
+        for (int k = 0; k < 9; ++k)
+            if (IsKeyPressed(KEY_ONE + k)) toggleGlitch(k);
+        for (int i = 0; i < bugsAvailable(); ++i) glitches[i]->tick(world, dt);
+        for (Glitch* g : active) g->update(world, dt);
         updatePlayer(world, dt, readPlayerInput(camYaw, camUp < 0));
         updateCamera(dt, world.player.pos);
         bossUpdate(world, dt);
         if (bossDone()) {
+            stopAllGlitches();
             playSfx(SFX_WIN);
             openMenu(GameState::Victory);
         }
@@ -2293,6 +2308,7 @@ void Game::drawPlayingHud(bool banner)
     DrawRectangle(6, 6, 232, 52, { 0, 0, 0, 110 });
     drawHUD(world);
     drawRunHud();   // etoiles en direct, R maintenu (lot progression)
+    santaCallDraw();   // le Pere Noel sur l'ecran geant (en jeu et sous le menu pause)
     if (state == GameState::Playing) {
         drawOffscreenMarkers();
         drawHeatGauge();
@@ -2543,6 +2559,16 @@ void Game::drawScene(const Camera3D& cam)
     drawLevel(world, cam);
     drawBonus(world, cam);   // fichier corrompu du niveau, s'il n'est pas encore ramasse
     if (state == GameState::Playing || state == GameState::Paused || state == GameState::Boss) drawPlayer(world, cam);
+    if (state == GameState::Boss || (state == GameState::Paused && bossPaused)) bossDraw3D(world, cam);   // SANTA.EXE
+    else if (levelInfo(level).finale
+             && (state == GameState::Playing || state == GameState::Paused || state == GameState::LevelComplete
+                 || state == GameState::Defeat)) {
+        // Avant le combat : le Pere Noel dans l'ecran bleu, corrompu au fil des livraisons puis de la surchauffe
+        int total = chimneyCount(world), done = chimneysDelivered(world);
+        float c = crashPhase || completeDelay > 0.f ? 0.45f + 0.55f * heat : (total ? 0.45f * done / total : 0.f);
+        if (state == GameState::LevelComplete) c = 1.f;
+        bossScreenDraw(cam, c);
+    }
     drawRecordGhost();   // course contre le record (en jeu et en pause)
     if (state == GameState::Playing) { drawMarkers(world, cam); drawGuide(world); }
     particles().draw();
