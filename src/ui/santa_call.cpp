@@ -16,7 +16,7 @@ constexpr int kPanelW = 520, kPanelH = 176;
 constexpr int kTextFont = 20, kNameFont = 16;
 
 // Repliques par niveau (sans accents : la police n'en a pas). '!' en tete : SANTA.EXE parle a sa place.
-// '~' en tete : pareil, avec sa voix enregistree (assets/sfx/robot/lastlevel.ogg), la replique dure aussi longtemps.
+// '~' en tete : pareil, avec sa voix enregistree (merrychristmasCorro.ogg), la replique dure aussi longtemps.
 const std::vector<std::vector<const char*>> kCalls = {
     // 0 Premier jour (a l'entree de l'atelier)
     { "Allo ? Ici le Pere Noel, depuis la salle des serveurs !", "Le serveur qui gere la tournee tousse depuis ce matin.",
@@ -55,7 +55,7 @@ const std::vector<std::vector<const char*>> kCalls = {
     { "Mise en production. Un 24 decembre. Quelle idee.", "C'est le dernier test. Apres, on part en traineau.",
       "Si ca casse, on dira que c'est la neige." },
     // 13 Finale
-    { "!H0, H0, H0... J0IE, J0IE, J0YEUX N0EL !", "...Pardon. C'etait lui, pas moi. Tu es dans la salle du serveur central.",
+    { "~H0, H0, H0... J0IE, J0IE, J0YEUX N0EL !", "...Pardon. C'etait lui, pas moi. Tu es dans la salle du serveur central.",
       "Livre les trois cheminees, puis allume tout. Fais-le planter !",
       "!SANTA.EXE A PRIS LE CONTROLE. AU REVOIR, STAGIAIRE." },
 };
@@ -88,7 +88,7 @@ float lineDuration(int i) { return voiced(i) ? 5.6f : (float)text(i).size() / kC
 void startLine()
 {
     lineTime = 0.f;
-    if (voiced(line)) playSantaVoice();
+    if (voiced(line)) playVoice(VOICE_MERRY_CORRUPT);
     else if (evil(line)) playGlitchSfx(GLITCH_SFX_2, 0.7f);
 }
 

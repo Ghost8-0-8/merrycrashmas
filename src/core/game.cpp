@@ -1298,7 +1298,7 @@ void Game::updatePlaying(float dt)
         if (completeDelay <= 0.f) {
             openMenu(GameState::LevelComplete);
             // Avant la finale : la voix de SANTA.EXE ("Ho, ho, ho. Joie, joie, joyeux Noel") au lieu de "bug ajoute"
-            if (nextLevelIndex(level) == finaleIndex()) playSantaVoice();
+            if (nextLevelIndex(level) == finaleIndex()) playVoice(VOICE_LAST_LEVEL);
             else playLevelUp();
         }
         return;
@@ -1744,7 +1744,9 @@ void Game::update(float dt)
     bool fromPause = (state == GameState::Settings || state == GameState::Controls) && returnState == GameState::Paused;
     bool inGame = state == GameState::Playing || state == GameState::Boss || state == GameState::Paused
                || state == GameState::LevelComplete || fromPause;
-    updateMusic(inGame ? MUSIC_GAME : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
+    // Finale et combat contre SANTA.EXE : boss.ogg (qui glitche)
+    bool bossMusic = state == GameState::Boss || bossPaused || levelInfo(level).finale;
+    updateMusic(inGame ? (bossMusic ? MUSIC_BOSS : MUSIC_GAME) : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
 
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
     camera.fovy = settings().fov;
