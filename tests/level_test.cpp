@@ -1058,6 +1058,17 @@ int ghostTests(int& ran)
     if (!staleOld.empty()) writeAll(stalePath.c_str(), staleOld);
     settings().bestTime[kept] = 0.f;
     check(written && keptOk && staleOk, "fantome du disque lie au record", TextFormat("garde %d, perime ignore %d", keptOk, staleOk));
+
+    // 6. Fantome d'une ancienne version du niveau (il ne part pas du depart actuel) : ignore au debut du niveau
+    keepGhost(kept, rec);
+    const Vec3 start = rec.frames.front().pos;
+    dropStaleGhost(kept, start);
+    bool sameKept = bestGhost(kept) != nullptr;
+    SetTraceLogLevel(LOG_ERROR);   // avertissement attendu
+    dropStaleGhost(kept, { start.x + 5.f, start.y, start.z });
+    SetTraceLogLevel(LOG_WARNING);
+    bool movedDropped = bestGhost(kept) == nullptr;
+    check(sameKept && movedDropped, "fantome d'un niveau modifie ignore", TextFormat("garde %d, ignore %d", sameKept, movedDropped));
     return failed;
 }
 }

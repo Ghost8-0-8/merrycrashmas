@@ -57,6 +57,9 @@ private:
 // Fantome du record du niveau : celui de la session, sinon ghost<N>.dat (lu une seule fois, garde s'il va
 // avec le record de settings.cfg) ; nullptr si aucun
 const GhostRun* bestGhost(int level);
+// Debut de niveau : oublie le fantome s'il ne part pas de start (depart du lutin) : enregistre sur une
+// ancienne version du niveau, il courrait ailleurs
+void dropStaleGhost(int level, Vec3 start);
 // Nouveau record de la session : devient le fantome du niveau, en memoire seulement (comme le mode jury)
 void keepGhost(int level, const GhostRun& run);
 // Ecrit ghost<N>.dat ; rien en mode capture (settings.cfg en lecture seule). false si rien n'est ecrit

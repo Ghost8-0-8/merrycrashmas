@@ -501,6 +501,7 @@ void Game::startLevel(int index)
     restartHold = 0.f;
     trail.clear();
     ghostRec.reset();   // le fantome du record repart avec le chrono (R, Rejouer, Reessayer)
+    dropStaleGhost(index, world.player.pos);   // fantome d'une ancienne version du niveau : ignore
     for (float& v : panelPulse) v = 0.f;
     for (float& v : rowOpen) v = 0.f;
     // Le bug du niveau clignote s'il vient d'etre debloque (pas dans le mode histoire)

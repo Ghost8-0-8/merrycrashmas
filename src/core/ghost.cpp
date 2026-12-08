@@ -13,6 +13,7 @@ constexpr float kSnap = 1.5f;   // m entre deux echantillons : teleportation, pa
 constexpr size_t kMaxFrames = (size_t)(kGhostMaxSeconds * kGhostRate) + 1;
 constexpr float kMaxTime = 5999.f;   // 99:59, comme les records de settings.cfg
 constexpr float kRecordMatch = 0.011f;   // s : settings.cfg garde le record au centieme pres
+constexpr float kStartMatch = 1.5f;      // m entre le debut du fantome et le depart du niveau : sinon niveau modifie
 
 // Fichier : en-tete puis echantillons, petit-boutiste (x86, x64 et ARM : l'ordre natif)
 //   "MCMG", version, niveau, frequence (Hz), chrono (float), nombre d'echantillons
@@ -114,6 +115,17 @@ const GhostRun* bestGhost(int level)
         }
     }
     return saved[level].empty() ? nullptr : &saved[level];
+}
+
+void dropStaleGhost(int level, Vec3 start)
+{
+    const GhostRun* run = bestGhost(level);
+    if (!run) return;
+    const Vec3& p = run->frames.front().pos;
+    float dx = p.x - start.x, dy = p.y - start.y, dz = p.z - start.z;
+    if (dx * dx + dy * dy + dz * dz <= kStartMatch * kStartMatch) return;
+    TraceLog(LOG_WARNING, "GHOST niveau %d ignore : il ne part pas du depart actuel (niveau modifie)", level);
+    saved[level] = GhostRun{};
 }
 
 void keepGhost(int level, const GhostRun& run)
