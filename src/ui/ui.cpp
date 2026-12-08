@@ -9,9 +9,9 @@ namespace {
 // --- Musique ---
 constexpr float kMusicFade = 1.f;   // secondes pour un fondu entrant ou sortant
 const char* const kMusicPaths[MUSIC_COUNT] = { nullptr, "assets/music/menu.ogg", "assets/music/ost1.ogg",
-                                               "assets/music/boss.ogg" };
+                                               "assets/music/boss.ogg", "assets/music/epicboss.ogg" };
 // Volume propre a chaque morceau (boss.ogg est mixe plus bas que les autres)
-const float kMusicTrackGain[MUSIC_COUNT] = { 0.f, 1.f, 1.f, 1.45f };
+const float kMusicTrackGain[MUSIC_COUNT] = { 0.f, 1.f, 1.f, 1.45f, 1.9f };
 Music music[MUSIC_COUNT]{};
 bool musicOk[MUSIC_COUNT]{};
 float musicGain[MUSIC_COUNT]{};      // 0 a 1, suit le fondu
@@ -41,6 +41,7 @@ constexpr float kRewindSlow = 0.45f;     // hauteur au moment ou la bande repart
 float rewindT = -1.f;                    // < 0 : pas de rembobinage en cours
 float rewindFrom = 0.f, rewindBack = 0.f, rewindChunk = 0.f;
 int currentTrack = 0;
+bool musicPaused = false;   // menu pause : flux suspendus (setMusicPaused)
 // Musique du boss qui glitche (glitch5.wav par-dessus, la musique bégaie un instant)
 constexpr float kMusicGlitchMin = 5.f, kMusicGlitchMax = 11.f;   // s entre deux glitchs
 constexpr float kStutterTime = 0.32f;    // s de begaiement
@@ -543,6 +544,7 @@ void unloadAssets()
 
 void updateMusic(int track, float dt)
 {
+    if (musicPaused) return;   // menu pause : rien ne bouge (ni fondu, ni glitch, ni rembobinage)
     // Musique baissee tant qu'un effet joue, avec un court fondu
     float duckTarget = duckTime > 0.f ? duckLevel : 1.f;
     float duckStep = (1.f - duckLevel) * dt / kDuckFade;
@@ -551,11 +553,14 @@ void updateMusic(int track, float dt)
     if (duckTime > 0.f) duckTime -= dt;
 
     float step = dt / kMusicFade;
+    if (track != currentTrack)
+        TraceLog(LOG_INFO, "MUSIC: piste %s", track > 0 && track < MUSIC_COUNT ? kMusicPaths[track] : "aucune");
     currentTrack = track;
     if (rewindT >= 0.f) rewindT += dt;
     // Musique du boss : de temps en temps, glitch5.wav et la musique begaie
     if (stutterT >= 0.f) stutterT += dt;
-    if (track == MUSIC_BOSS && musicOk[MUSIC_BOSS] && musicGain[MUSIC_BOSS] > 0.5f && rewindT < 0.f) {
+    const bool glitchy = track == MUSIC_BOSS || track == MUSIC_SANTA_EXE;   // finale et SANTA.EXE
+    if (glitchy && musicOk[track] && musicGain[track] > 0.5f && rewindT < 0.f) {
         musicGlitchIn -= dt;
         if (musicGlitchIn <= 0.f) {
             musicGlitchIn = kMusicGlitchMin + (kMusicGlitchMax - kMusicGlitchMin) * GetRandomValue(0, 1000) / 1000.f;
@@ -567,7 +572,7 @@ void updateMusic(int track, float dt)
                 PlaySound(g);
             }
             stutterT = 0.f;
-            stutterPos = GetMusicTimePlayed(music[MUSIC_BOSS]);
+            stutterPos = GetMusicTimePlayed(music[track]);
             stutterLoop = kStutterLoop;
             TraceLog(LOG_INFO, "MUSIC: glitch de la musique du boss");
         }
@@ -589,7 +594,7 @@ void updateMusic(int track, float dt)
             continue;
         }
         float gain = duckGain;
-        bool stutter = wanted && i == MUSIC_BOSS && stutterT >= 0.f && rewindT < 0.f;
+        bool stutter = wanted && (i == MUSIC_BOSS || i == MUSIC_SANTA_EXE) && stutterT >= 0.f && rewindT < 0.f;
         if (stutter && stutterT >= kStutterTime) { stutter = false; stutterT = -1.f; }
         if ((!wanted || rewindT < 0.f) && !stutter) SetMusicPitch(music[i], 1.f);   // effets finis ou coupes
         if (stutter) {   // begaiement : le meme petit bout repete, un peu plus grave
@@ -701,6 +706,18 @@ void playGlitchSfx(int sound, float pitch)
     PlaySound(s);
     duck(glitchSeconds[sound] / (pitch > 0.f ? pitch : 1.f));
     TraceLog(LOG_INFO, "SFX: %s (pitch %.1f)", kGlitchSfxPaths[sound], pitch);
+}
+
+void setMusicPaused(bool paused)
+{
+    if (paused == musicPaused) return;
+    musicPaused = paused;
+    for (int i = 1; i < MUSIC_COUNT; ++i) {
+        if (!musicOk[i] || musicGain[i] <= 0.f) continue;
+        if (paused) PauseMusicStream(music[i]);
+        else ResumeMusicStream(music[i]);
+    }
+    TraceLog(LOG_INFO, "MUSIC: %s", paused ? "pause" : "reprise");
 }
 
 void musicRewind(float seconds)

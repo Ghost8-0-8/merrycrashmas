@@ -1746,9 +1746,11 @@ void Game::update(float dt)
     bool fromPause = (state == GameState::Settings || state == GameState::Controls) && returnState == GameState::Paused;
     bool inGame = state == GameState::Playing || state == GameState::Boss || state == GameState::Paused
                || state == GameState::LevelComplete || fromPause;
-    // Finale et combat contre SANTA.EXE : boss.ogg (qui glitche)
-    bool bossMusic = state == GameState::Boss || bossPaused || levelInfo(level).finale;
-    updateMusic(inGame ? (bossMusic ? MUSIC_BOSS : MUSIC_GAME) : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
+    // Finale : boss.ogg ; combat contre SANTA.EXE : epicboss.ogg (les deux glitchent)
+    bool santaExe = state == GameState::Boss || bossPaused;
+    int track = santaExe ? MUSIC_SANTA_EXE : levelInfo(level).finale ? MUSIC_BOSS : MUSIC_GAME;
+    setMusicPaused(state == GameState::Paused || fromPause);   // pause : la musique s'arrete aussi
+    updateMusic(inGame ? track : MUSIC_MENU, dt);   // avant le plafonnement : vrai temps ecoule
 
     if (dt > 0.1f) dt = 0.1f;   // pas de tunnel a travers les murs apres un lag
     camera.fovy = settings().fov;
@@ -1758,6 +1760,12 @@ void Game::update(float dt)
         settings().fullscreen = !settings().fullscreen;
         applySettings();
         saveSettings();
+    }
+    // F8 (test) : combat contre SANTA.EXE directement, depuis un menu ou une partie
+    if (IsKeyPressed(KEY_F8) && !transit.waiting()) {
+        TraceLog(LOG_INFO, "GAME F8 : boss SANTA.EXE");
+        transitionTo(Go::Level, levelCount());
+        return;
     }
     // Mode jury (soutenance) : tous les niveaux ouverts pour la session, la sauvegarde n'est pas touchee.
     // Ignore tant qu'une transition attend : un niveau verrouille choisi en jury serait sinon sauvegarde
