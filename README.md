@@ -94,6 +94,7 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Pause (indice, recommencer) | Échap ou P |
 | Plein écran | F11 |
 | Mode jury (soutenance) : tous les niveaux ouverts, F5 termine le niveau, rien n'est sauvegardé | F9 |
+| Test : combat contre SANTA.EXE directement | F8 |
 | Menus | flèches / ZQSD ou souris, Entrée ou Espace pour valider, Échap pour revenir |
 
 ## Lancer le jeu
