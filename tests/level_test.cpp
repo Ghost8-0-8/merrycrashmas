@@ -8,8 +8,12 @@
 //   ./build/level_test 9 10       seulement ces niveaux
 //   ./build/level_test -s42       autre graine (cadeaux places autrement sur la pile)
 #include "core/contract.hpp"
+#include "core/ghost.hpp"
+#include "core/settings.hpp"
 #include "glitches/registry.hpp"
+#include "level/bonus.hpp"
 #include "level/level.hpp"
+#include "level/npc.hpp"
 #include "player/player.hpp"
 #include "ui/ui.hpp"
 #include "raylib.h"
@@ -28,6 +32,8 @@ void drawHUD(const World&) {}
 void playSfx(int) {}
 void playLevelUp() {}
 void playFootstep(float) {}
+void playSnowStep(float) {}
+void playDoorSfx(int) {}
 void playGlitchSfx(int, float) {}
 void updateMusic(int, float) {}
 
@@ -48,9 +54,18 @@ bool overlaps(const Entity& a, const Entity& b)
         && std::fabs(a.pos.z - b.pos.z) * 2 < a.size.z + b.size.z;
 }
 
+// Fantome du record : trajectoire enregistree pendant un scenario (comme Game::recordGhost), et les
+// positions exactes de chaque pas pour verifier le rejeu
+struct GhostCheck {
+    GhostRecorder rec;
+    std::vector<std::pair<float, GhostFrame>> exact;
+    GhostRun run;
+};
+
 // --- Simulation : reprend Game::stepPlaying et Game::toggleGlitch ---
 struct Sim {
     World w;
+    GhostCheck* ghost = nullptr;
     std::vector<std::unique_ptr<Glitch>> glitches;
     std::vector<Glitch*> active;
     int level = 0;
@@ -117,7 +132,19 @@ struct Sim {
         for (Glitch* g : active) g->update(w, kDt);
         bool crushed = updateMovers(w, kDt);
         updatePlayer(w, kDt, in);
+        updateBonus(w);   // fichier corrompu : ramasse au contact
         in.jumpPressed = in.interact = false;   // un appui = un seul pas
+        if (ghost) {
+            GhostFrame f;
+            f.pos = w.player.pos;
+            f.facing = playerFacing();
+            f.height = w.player.size.y;
+            bool running = w.player.vel.x * w.player.vel.x + w.player.vel.z * w.player.vel.z > 1.f;
+            f.flags = (unsigned char)((w.gravity < 0 ? kGhostInverted : 0) | (playerGrounded() ? 0 : kGhostAirborne)
+                                      | (running ? kGhostRunning : 0));
+            ghost->rec.record(t, f);
+            ghost->exact.push_back({ t, f });
+        }
         int n = (int)active.size();
         if (n >= 2) heat += (n - 1) * kHeatPerExtraBug * (crashPhase ? kCrashPhaseHeat : 1.f) * kDt;
         else heat -= (n == 1 ? kCoolOneBug : kCoolNoBug) * kDt;
@@ -142,6 +169,12 @@ struct Sim {
         return false;
     }
 
+    // Message sans argument : copie telle quelle (pas de format non litteral, -Wformat-security sous gcc)
+    bool fail(const char* msg)
+    {
+        if (error.empty()) error = msg;
+        return false;
+    }
     template <typename... A> bool fail(const char* fmt, A... a)
     {
         char buf[256];
@@ -274,10 +307,13 @@ float feet(const Sim& s)
 Action above(float y) { return until("feet above", [=](const Sim& s) { return feet(s) > y; }); }
 Action below(float y) { return until("feet below", [=](const Sim& s) { return feet(s) < y; }); }
 
-bool run(int index, const Script& script, bool verbose, const char* blocked = nullptr)
+// bonus : scenario qui va chercher le fichier corrompu (level/bonus.hpp) au lieu de livrer les cheminees
+bool run(int index, const Script& script, bool verbose, const char* blocked = nullptr, GhostCheck* ghost = nullptr,
+         bool bonus = false)
 {
     Sim s;
     s.start(index);
+    s.ghost = ghost;
     if (verbose)
         for (const Entity& e : s.w.entities)
             if (e.model == -1)
@@ -315,12 +351,25 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
             return false;
         }
     }
+    if (bonus) {
+        // Fichier ramasse, puis lutin pose au sol, bugs coupes : la cachette ne bloque pas et ne fait pas tomber
+        bool ok = bonusTaken() && s.onGround() && s.active.empty();
+        std::printf("  %s niveau %d, fichier corrompu %s : %s%s en %.1f s\n", ok ? "OK   " : "ECHEC", index, bonusName(index),
+                    bonusTaken() ? "ramasse" : "pas atteint", ok ? ", lutin au sol, bugs coupes" : !bonusTaken() ? "" : ", lutin en l'air ou bug actif",
+                    s.t);
+        return ok;
+    }
+    if (!blocked && hasBonus(index) && bonusTaken()) {
+        std::printf("  ECHEC niveau %d, le fichier corrompu est sur le chemin de la solution\n", index);
+        return false;
+    }
     int total = chimneyCount(s.w), done = chimneysDelivered(s.w);
     if (blocked) {
         std::printf("  ECHEC niveau %d, le raccourci passe (%s)\n", index, blocked);
         return false;
     }
     bool ok = done == total && (!info.finale || s.serverDown);   // finale : il faut aussi faire planter le serveur
+    if (ghost) ghost->run = ghost->rec.finish(s.t);
     std::printf("  %s niveau %d \"%s\" : %d / %d cheminees%s en %.1f s (chrono %.0f s)\n", ok ? "OK   " : "ECHEC", index, info.name, done,
                 total, info.finale ? (s.serverDown ? " + serveur plante" : ", serveur debout") : "", s.t, info.time);
     return ok;
@@ -330,9 +379,13 @@ bool run(int index, const Script& script, bool verbose, const char* blocked = nu
 // Scenarios : une solution par niveau (tutoriel et mode histoire)
 // ---------------------------------------------------------------------------
 std::vector<std::pair<int, Script>> scenarios();
+// Fichiers corrompus : un scenario par niveau qui va chercher le fichier cache, puis revient au sol
+std::vector<std::pair<int, Script>> bonusScenarios();
 // Raccourcis qui doivent echouer (le scenario doit planter ou se bloquer avant la fin)
 struct Shortcut { int index; const char* name; Script script; };
 std::vector<Shortcut> shortcuts();
+// Fantome du record : enregistrement sur une vraie partie, rejeu, fichier, fichiers abimes (renvoie les echecs)
+int ghostTests(int& ran);
 }
 
 int main(int argc, char** argv)
@@ -356,6 +409,21 @@ int main(int argc, char** argv)
         ++ran;
         failed += !run(sc.index, sc.script, verbose, sc.name);
     }
+    // Chaque fichier corrompu est atteignable (et pas sur le chemin des solutions, verifie plus haut)
+    std::vector<int> proven;
+    for (auto& [index, script] : bonusScenarios()) {
+        if (!only.empty() && std::find(only.begin(), only.end(), index) == only.end()) continue;
+        ++ran;
+        bool ok = run(index, script, verbose, nullptr, nullptr, true);
+        failed += !ok;
+        if (ok) proven.push_back(index);
+    }
+    for (int i = 0; i < levelCount() && only.empty(); ++i) {
+        if (!hasBonus(i) || std::find(proven.begin(), proven.end(), i) != proven.end()) continue;
+        ++ran;
+        ++failed;
+        std::printf("  ECHEC niveau %d : fichier corrompu sans scenario qui l'atteint\n", i);
+    }
     // Chaque cheminee a un indice (affiche si le joueur bloque), tutoriel compris
     for (int i = 0; i < levelCount() && only.empty(); ++i) {
         World w;
@@ -366,6 +434,47 @@ int main(int argc, char** argv)
         failed += missing > 0;
         std::printf("  %s niveau %d : %d cheminee(s) sans indice\n", missing ? "ECHEC" : "OK   ", i, missing);
     }
+    // Lutins PNJ : poses sur un sol visible, a l'ecart des solides, pieges (toute leur course), cadeaux et depart
+    if (only.empty()) {
+        int bad = 0, count = 0;
+        for (int i = 0; i < levelCount(); ++i) {
+            World w;
+            buildLevel(w, i);
+            for (const Npc& n : npcs()) {
+                ++count;
+                Entity body;
+                body.pos = { n.feet.x, n.feet.y + n.height / 2 + 0.02f, n.feet.z };
+                body.size = { 0.8f, n.height, 0.8f };   // marge de 25 cm autour du sprite
+                bool floor = false, clear = true;
+                for (const Entity& e : w.entities) {
+                    if (e.solid && e.visible && std::fabs(e.pos.y + e.size.y / 2 - n.feet.y) < 0.03f
+                        && std::fabs(n.feet.x - e.pos.x) * 2 < e.size.x && std::fabs(n.feet.z - e.pos.z) * 2 < e.size.z)
+                        floor = true;
+                    Entity zone = e;
+                    if (e.period > 0.f) {   // objet mobile : toute sa course
+                        zone.pos = { e.origin.x + e.travel.x / 2, e.origin.y + e.travel.y / 2, e.origin.z + e.travel.z / 2 };
+                        zone.size = { e.size.x + std::fabs(e.travel.x), e.size.y + std::fabs(e.travel.y),
+                                      e.size.z + std::fabs(e.travel.z) };
+                    }
+                    if ((e.solid || e.kind == Kind::Hazard || e.kind == Kind::Gift || e.kind == Kind::Chimney)
+                        && overlaps(body, zone))
+                        clear = false;
+                }
+                Entity start = w.player;
+                start.size = { 1.6f, 1.2f, 1.6f };
+                if (overlaps(body, start)) clear = false;
+                if (!floor || !clear) {
+                    ++bad;
+                    std::printf("  ECHEC niveau %d : PNJ (%.1f, %.1f, %.1f) %s\n", i, n.feet.x, n.feet.y, n.feet.z,
+                                !floor ? "sans sol" : "dans un obstacle");
+                }
+            }
+        }
+        ++ran;
+        failed += bad > 0;
+        std::printf("  %s lutins PNJ : %d places, %d mal places\n", bad ? "ECHEC" : "OK   ", count, bad);
+    }
+    if (only.empty()) failed += ghostTests(ran);
     std::printf("%d / %d scenarios reussis\n", ran - failed, ran);
     return failed ? 1 : 0;
 }
@@ -437,8 +546,9 @@ void finaleDeliveries(B& b)
 std::vector<std::pair<int, Script>> scenarios()
 {
     std::vector<std::pair<int, Script>> all;
-    // Niveau 0 : controle du banc lui-meme (aucun bug)
+    // Niveau 0 : controle du banc lui-meme (aucun bug). Depart dehors dans le village : entrer par la porte (x = -2)
     all.push_back({ 0, {
+        go(-2.f, 9.f), go(-2.f, 5.f, 0.3f),
         toGift(), pick(), go(7.4f, -5.5f), deliver(),
         toGift(), pick(), go(0.f, 4.f), aim(1.5f, 4.f), jump(), land(), aim(3.f, 4.f), jump(), land(),
         aim(6.3f, 4.f), jump(), land(), go(6.3f, 4.f), deliver(),
@@ -609,6 +719,10 @@ std::vector<std::pair<int, Script>> scenarios()
           << until("platform east, laser far", [=](const Sim& s) { return platformX(s) > 8.85f && std::fabs(laserZ(s)) > 2.f; }, 9.f)
           << bug(8) << go(11.3f, 0.f, 0.1f) << deliver() << go(9.2f, 0.f, 0.1f) << bug(8) << halt()
           << until("platform west", [=](const Sim& s) { return platformX(s) < 5.1f; }) << go(3.f, 0.f);
+        // C4 : tunnel au tapis roulant, fige avant d'entrer (le tapis s'arrete), relance une fois ressorti
+        b << toGift() << pick() << go(-5.6f, 4.25f, 0.1f) << bug(8) << aim(0.f, 4.25f) << xAbove(-4.9f) << jump(0.3f) << land()
+          << go(1.7f, 4.25f, 0.1f) << deliver() << go(-2.6f, 4.25f, 0.1f) << aim(-7.f, 4.25f) << xBelow(-2.8f) << jump(0.3f)
+          << land() << bug(8) << go(-6.f, 4.25f);
         // C3 : ascenseur, figer en haut
         auto liftTop = [](const Sim& s) { const Entity* l = moving(s, Kind::Floor, 3.f); return l ? l->pos.y + l->size.y / 2 : 0.f; };
         b << toGift() << pick() << go(-8.f, 5.6f, 0.1f) << until("lift down", [=](const Sim& s) { return liftTop(s) < 0.05f; })
@@ -620,6 +734,10 @@ std::vector<std::pair<int, Script>> scenarios()
     // Histoire 1 : Recette
     {
         B b;
+        // C4 : pilier sous le trou du plafond, ressort (Espace tenu) et clipping a travers la cage en bois
+        b << toGift() << pick() << go(-11.2f, -3.2f) << bug(2) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f)
+          << above(5.1f) << land() << bug(2) << go(-11.f, -6.4f, 0.1f) << deliver() << bug(2) << aim(-11.f, -1.f)
+          << zAbove(-3.f) << land() << bug(2);
         // C3 : reserve sans sol, chemin invisible (clipping + textures)
         b << toGift() << pick() << go(-7.6f, 4.7f) << bug(2) << bug(4) << go(-9.5f, 4.7f) << go(-11.f, 4.7f)
           << go(-11.f, 6.f) << deliver() << go(-11.f, 4.7f) << go(-7.4f, 4.7f, 0.1f) << bug(2) << bug(4);
@@ -710,6 +828,98 @@ std::vector<std::pair<int, Script>> scenarios()
     return all;
 }
 
+// Fichiers corrompus (level/bonus.hpp) : chaque scenario finit au sol, tous les bugs coupes
+std::vector<std::pair<int, Script>> bonusScenarios()
+{
+    std::vector<std::pair<int, Script>> all;
+    {   // Niveau 1 : au plafond, coin nord-est derriere le grand mur (gravite)
+        B b;
+        b << go(2.f, 5.f) << bug(1) << land() << go(10.7f, 6.7f, 0.1f) << bug(1) << land() << go(8.f, 3.f);
+        all.push_back({ 1, b.s });
+    }
+    {   // Niveau 2 : dans le haut du mur nord (gravite, clipping au plafond)
+        B b;
+        b << go(0.f, 6.f) << bug(1) << land() << bug(2) << go(0.f, 8.05f, 0.05f) << go(0.f, 6.f) << bug(2) << bug(1) << land();
+        all.push_back({ 2, b.s });
+    }
+    {   // Niveau 3 : au-dessus du gouffre, en haut du pont de rennes du retour (rennes, saut sur place)
+        B b;
+        b << bug(3) << go(-4.6f, -3.f);
+        b.hop(-3.f, -3.f).hop(-1.4f, -3.f).hop(0.2f, -3.f).hop(1.8f, -3.f).hop(3.4f, -3.f).hop(6.f, -3.f);
+        b << go(6.6f, 3.f);
+        b.hop(5.f, 3.f).hop(3.4f, 3.f).hop(1.8f, 3.f).hop(0.2f, 3.f).hop(-1.4f, 3.f);
+        b << go(-1.4f, 3.4f, 0.05f) << halt() << jump(0.6f) << land();
+        b.hop(-4.f, 3.f);
+        b << bug(3);
+        all.push_back({ 3, b.s });
+    }
+    {   // Niveau 4 : au coin d'une dalle invisible du gouffre (textures)
+        B b;
+        b << bug(4) << go(-6.5f, 0.f) << go(-1.f, 0.f) << go(-1.f, 4.f) << go(5.f, 4.f) << go(5.5f, 4.5f, 0.05f) << go(5.f, 4.f)
+          << go(-1.f, 4.f) << go(-1.f, 0.f) << go(-6.8f, 0.f) << bug(4);
+        all.push_back({ 4, b.s });
+    }
+    {   // Niveau 5 : en plein vide, on saute, on l'attrape, on revient en arriere
+        B b;
+        b << go(-5.f, -7.f) << aim(3.f, -7.f) << xAbove(-2.4f) << jump() << until("fichier", [](const Sim&) { return bonusTaken(); }, 3.f)
+          << bug(5) << halt() << land();
+        all.push_back({ 5, b.s });
+    }
+    {   // Niveau 6 : dans le ciel de la partie est (tomber dans le gouffre, le monde boucle)
+        B b;
+        b << go(1.f, -1.6f) << bug(6) << aim(3.f, -1.6f) << below(-1.5f) << aim(3.f, -2.9f)
+          << until("fichier", [](const Sim&) { return bonusTaken(); }, 5.f) << land(8.f) << bug(6);
+        all.push_back({ 6, b.s });
+    }
+    {   // Niveau 7 : sur la baie du coin ferme, sous le plafond (miniature + gravite)
+        B b;
+        b << go(1.f, 0.f, 0.1f) << bug(7) << go(3.f, 0.f, 0.1f) << bug(7);
+        b << go(4.f, -2.f, 0.1f) << bug(7) << bug(1) << land() << go(10.5f, -3.1f, 0.05f) << go(4.f, -2.f, 0.1f) << bug(1) << land()
+          << bug(7);
+        all.push_back({ 7, b.s });
+    }
+    {   // Niveau 8 : sous la premiere presse, figee en haut
+        B b;
+        b << go(-12.f, -5.5f) << go(-9.5f, -5.5f, 0.1f) << hazardUp(-6.75f, -5.5f, 1.5f) << bug(8) << go(-6.75f, -4.6f, 0.05f)
+          << go(-9.5f, -5.5f, 0.1f) << bug(8);
+        all.push_back({ 8, b.s });
+    }
+    {   // Histoire 1 : sur le toit, a cote du trou du plafond (gravite, coupee en plein vol)
+        B b;
+        b << bug(3) << go(-6.4f, 0.f);
+        b.hop(-4.8f, 0.f).hop(-3.2f, 0.f).hop(-1.6f, 0.f).hop(0.f, 0.f).hop(1.6f, 0.f).hop(5.5f, 0.f);
+        b << bug(3) << go(8.f, 4.f) << bug(1) << until("vers le trou", [](const Sim& s) { return s.w.player.pos.y > 7.f; }) << bug(1) << aim(11.2f, 5.f) << land() << go(11.f, 5.f, 0.1f)
+          << go(8.f, 4.f) << land();
+        all.push_back({ 9, b.s });
+    }
+    {   // Histoire 2 : sous la bonde du puits (miniature, puis retour en arriere)
+        B b;
+        b << go(-3.f, 3.3f) << bug(7) << wait(1.f) << go(-3.f, 4.f, 0.1f) << below(-2.f) << aim(-3.8f, 4.8f)
+          << until("fichier", [](const Sim&) { return bonusTaken(); }, 3.f) << bug(5) << land() << halt() << go(-3.f, 2.f) << bug(7);
+        all.push_back({ 10, b.s });
+    }
+    {   // Histoire 3 : sous le plafond de la halle aux lasers (figer, gravite)
+        B b;
+        b << go(4.f, 0.f) << go(6.f, 4.f) << lasersCentered(2.5f) << bug(8) << bug(1) << land() << go(6.f, 6.f, 0.1f) << go(6.f, 4.f, 0.1f)
+          << bug(1) << land() << bug(8);
+        all.push_back({ 11, b.s });
+    }
+    {   // Histoire 4 : sur l'ile invisible (gravite, boucle, textures, puis gravite coupee en plein vol)
+        B b;
+        b << go(1.4f, -5.5f) << bug(1) << land() << bug(6) << bug(4) << go(9.f, -5.f) << bug(4) << aim(12.5f, -5.5f)
+          << until("au-dessus de l'ile", [](const Sim& s) { return s.w.player.pos.y > 9.8f; }) << bug(1) << aim(9.5f, -5.5f) << land() << go(9.5f, -5.5f, 0.1f) << aim(6.5f, -5.5f) << xBelow(7.f) << aim(7.f, 0.f) << zAbove(-2.5f)
+          << land(8.f) << bug(6);
+        all.push_back({ 12, b.s });
+    }
+    {   // Finale : derriere le conduit nord, dans le vide (miniature, puis retour en arriere)
+        B b;
+        b << go(-6.5f, 6.5f) << bug(7) << wait(1.f) << aim(-6.5f, 11.f)
+          << until("fichier", [](const Sim&) { return bonusTaken(); }, 4.f) << bug(5) << halt() << land() << go(-6.5f, 6.f) << bug(7);
+        all.push_back({ 13, b.s });
+    }
+    return all;
+}
+
 std::vector<Shortcut> shortcuts()
 {
     std::vector<Shortcut> all;
@@ -769,6 +979,19 @@ std::vector<Shortcut> shortcuts()
         b << toGift() << pick() << go(-12.f, -5.5f) << go(-0.1f, -5.5f);
         all.push_back({ 8, "presses sans figer", b.s });
     }
+    {   // Niveau 8, C4 : le tapis roulant non fige ramene le lutin dans la fosse
+        B b;
+        b << toGift() << pick() << go(-5.6f, 4.25f, 0.1f) << aim(0.f, 4.25f) << xAbove(-4.9f) << jump(0.3f) << land()
+          << go(1.7f, 4.25f, 0.1f) << deliver();
+        all.push_back({ 8, "tapis sans figer", b.s });
+    }
+    {   // Niveau 8, C4 : tapis non fige, on ne le remonte pas en sautillant (le saut garde l'elan du tapis)
+        B b;
+        b << toGift() << pick() << go(-5.6f, 4.25f, 0.1f) << aim(3.f, 4.25f) << xAbove(-4.9f) << jump(0.3f);
+        for (int i = 0; i < 12; ++i) b << jump(0.3f) << land();
+        b << go(1.7f, 4.25f, 0.1f) << deliver();
+        all.push_back({ 8, "tapis en sautillant", b.s });
+    }
     // Niveau 8, C2 (ile au laser) et C3 (ascenseur) : PAS de raccourci, ils passent sans figer.
     // Ile : plateforme, livrer, remonter sur la plateforme avant le passage du laser (entre deux
     // passages, 1,5 s). Ascenseur : sauter sur la corniche a son passage en haut.
@@ -780,6 +1003,25 @@ std::vector<Shortcut> shortcuts()
         b.hop(12.f, -1.f).hop(12.f, 0.6f).hop(12.f, 2.2f).hop(12.f, 3.8f).hop(12.f, 5.4f);
         b << go(12.f, 5.7f, 0.1f) << go(11.6f, 5.7f, 0.05f) << aim(5.9f, 5.7f) << jump(0.6f) << land() << above(5.f);
         all.push_back({ 9, "bloc sans marche invisible", b.s });
+    }
+    // Histoire 1, C4 : sur le pilier (au sol, pieds au-dessus de 4,9 m)
+    auto onPillar = [] { return until("sur le pilier", [](const Sim& s) { return feet(s) > 4.9f && s.onGround(); }); };
+    {   // Histoire 1, C4 : rebond sans Espace tenu, trop court pour le pilier de 5 m
+        B b;
+        b << toGift() << pick() << go(-11.2f, -3.2f) << bug(2) << aim(-11.2f, -4.6f) << jump(0.2f) << aim(-11.f, -6.4f)
+          << onPillar();
+        all.push_back({ 9, "pilier sans tenir Espace", b.s });
+    }
+    {   // Histoire 1, C4 : ressort fige (interblocage), il ne renvoie plus
+        B b;
+        b << toGift() << pick() << go(-11.2f, -3.2f) << bug(8) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f)
+          << onPillar();
+        all.push_back({ 9, "pilier avec ressort fige", b.s });
+    }
+    {   // Histoire 1, C4 : la cage en bois arrete le lutin sans clipping
+        B b;
+        b << toGift() << pick() << go(-11.2f, -3.2f) << aim(-11.2f, -4.6f) << jump(0.9f) << aim(-11.f, -6.4f) << onPillar();
+        all.push_back({ 9, "cage du pilier sans clipping", b.s });
     }
     {   // Histoire 1, C1 : salle suspendue sans clipping
         B b;
@@ -844,5 +1086,195 @@ std::vector<Shortcut> shortcuts()
         all.push_back({ 13, "serveur debout avec un seul bug", b.s });
     }
     return all;
+}
+}
+
+// ---------------------------------------------------------------------------
+// Fantome du record (core/ghost.hpp)
+// ---------------------------------------------------------------------------
+namespace {
+bool report(bool ok, const char* what, const std::string& detail)
+{
+    std::printf("  %s fantome : %s%s%s\n", ok ? "OK   " : "ECHEC", what, detail.empty() ? "" : " : ", detail.c_str());
+    return ok;
+}
+
+float distance(Vec3 a, Vec3 b)
+{
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+bool sameRun(const GhostRun& a, const GhostRun& b)
+{
+    if (a.time != b.time || a.frames.size() != b.frames.size()) return false;
+    for (size_t i = 0; i < a.frames.size(); ++i) {
+        const GhostFrame& f = a.frames[i];
+        const GhostFrame& g = b.frames[i];
+        if (f.pos.x != g.pos.x || f.pos.y != g.pos.y || f.pos.z != g.pos.z || f.facing != g.facing
+            || f.height != g.height || f.flags != g.flags)
+            return false;
+    }
+    return true;
+}
+
+std::vector<unsigned char> readAll(const char* path)
+{
+    std::vector<unsigned char> b;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return b;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) b.push_back((unsigned char)c);
+    std::fclose(f);
+    return b;
+}
+
+void writeAll(const char* path, const std::vector<unsigned char>& b)
+{
+    FILE* f = std::fopen(path, "wb");
+    if (!f) return;
+    if (!b.empty()) std::fwrite(b.data(), 1, b.size(), f);
+    std::fclose(f);
+}
+
+int ghostTests(int& ran)
+{
+    int failed = 0;
+    auto check = [&](bool ok, const char* what, const std::string& detail) {
+        ++ran;
+        failed += !report(ok, what, detail);
+    };
+
+    // 1. Enregistrement pendant la vraie solution du niveau 1 (gravite inversee)
+    GhostCheck g;
+    bool solved = false;
+    for (auto& [index, script] : scenarios())
+        if (index == 1) { solved = run(index, script, false, nullptr, &g); break; }
+    const GhostRun& rec = g.run;
+    bool inverted = false, upright = false, airborne = false, running = false;
+    for (const GhostFrame& f : rec.frames) {
+        ((f.flags & kGhostInverted) ? inverted : upright) = true;
+        airborne = airborne || (f.flags & kGhostAirborne);
+        running = running || (f.flags & kGhostRunning);
+    }
+    size_t want = (size_t)(rec.time * kGhostRate + 1e-3f) + 1;   // un echantillon par 1 / 30 s, instant 0 compris
+    check(solved && !rec.empty() && rec.frames.size() + 1 >= want && rec.frames.size() <= want + 1 && inverted && upright
+              && airborne && running,
+          "enregistrement (niveau 1)",
+          TextFormat("%d echantillons pour %.2f s, a l'envers %d, debout %d, saut %d, course %d", (int)rec.frames.size(), rec.time,
+                     inverted, upright, airborne, running));
+
+    // 2. Rejeu : a chaque pas, la position interpolee colle a la vraie. Ecart max : un atterrissage ou un
+    // plafond heurte entre deux echantillons (angle coupe, au plus quelques cm) ; sens : la gravite qui
+    // s'inverse entre deux echantillons (au plus 2 pas de 1/120 s par bascule)
+    float worst = 0.f, sum = 0.f;
+    int flagMiss = 0, flips = 0;
+    for (size_t i = 0; i < g.exact.size(); ++i) {
+        const auto& [t, real] = g.exact[i];
+        GhostSample s = ghostAt(rec, t);
+        float d = distance(s.frame.pos, real.pos);
+        worst = std::max(worst, d);
+        sum += d;
+        flagMiss += (s.frame.flags & kGhostInverted) != (real.flags & kGhostInverted);
+        flips += i > 0 && (real.flags & kGhostInverted) != (g.exact[i - 1].second.flags & kGhostInverted);
+    }
+    float mean = g.exact.empty() ? 1.f : sum / g.exact.size();
+    GhostSample end = ghostAt(rec, rec.duration() + kGhostFadeOut * 0.5f), gone = ghostAt(rec, rec.duration() + kGhostFadeOut);
+    GhostSample mid = ghostAt(rec, rec.duration() * 0.5f);
+    check(worst < 0.25f && mean < 0.01f && flagMiss <= 2 * flips && mid.fade == 1.f && std::fabs(end.fade - 0.5f) < 0.01f
+              && gone.fade == 0.f,
+          "rejeu au chrono",
+          TextFormat("ecart moyen %.4f m (max %.3f), sens faux sur %d pas pour %d bascules, fondu final %.2f puis %.2f", mean, worst,
+                     flagMiss, flips, end.fade, gone.fade));
+
+    // 3. Teleportation (plantage, monde qui boucle) : saut net, pas de glissade a travers le niveau
+    GhostRun jump;
+    jump.time = 1.f;
+    GhostFrame a, b;
+    a.pos = { 0.f, 1.f, 0.f };
+    b.pos = { 10.f, 1.f, 0.f };
+    jump.frames = { a, a, b, b };
+    float x1 = ghostAt(jump, 1.4f / kGhostRate).frame.pos.x, x2 = ghostAt(jump, 1.6f / kGhostRate).frame.pos.x;
+    float x3 = ghostAt(jump, 0.5f / kGhostRate).frame.pos.x;
+    check(x1 == 0.f && x2 == 10.f && x3 == 0.f, "teleportation sans glissade", TextFormat("x %.2f puis %.2f", x1, x2));
+
+    // 4. Fichier : aller-retour identique ; absent ou abime = pas de fantome (et rien d'ecrase)
+    const char* path = "ghost_test.dat";
+    GhostRun back;
+    bool saved = saveGhostFile(path, 1, rec), loaded = loadGhostFile(path, 1, back);
+    std::vector<unsigned char> good = readAll(path);
+    check(saved && loaded && sameRun(rec, back), "fichier (aller-retour)", TextFormat("%d octets", (int)good.size()));
+
+    int accepted = 0;
+    SetTraceLogLevel(LOG_ERROR);   // les fichiers abimes sont signales par un avertissement chacun : attendu ici
+    auto rejects = [&](const char* why, const std::vector<unsigned char>& bytes, int level) {
+        writeAll(path, bytes);
+        GhostRun out = jump;
+        if (loadGhostFile(path, level, out) || !sameRun(out, jump)) {
+            ++accepted;
+            std::printf("    accepte a tort : %s\n", why);
+        }
+    };
+    if (good.size() > 40) {
+        auto bad = good;
+        bad[0] = 'X';
+        rejects("signature", bad, 1);
+        bad = good;
+        bad[4] = 99;
+        rejects("version", bad, 1);
+        rejects("autre niveau", good, 2);
+        rejects("coupe", std::vector<unsigned char>(good.begin(), good.end() - 1), 1);
+        rejects("en-tete seul", std::vector<unsigned char>(good.begin(), good.begin() + 24), 1);
+        bad = good;
+        bad.push_back(0);
+        rejects("octet en trop", bad, 1);
+        bad = good;
+        for (int i = 0; i < 4; ++i) bad[24 + i] = 0xFF;   // x du premier echantillon : nan
+        rejects("nan", bad, 1);
+        bad = good;
+        for (int i = 0; i < 4; ++i) bad[20 + i] = 0xFF;   // nombre d'echantillons enorme
+        rejects("nombre enorme", bad, 1);
+        rejects("vide", {}, 1);
+        rejects("texte", { 'b', 'e', 's', 't', '1', ' ', '4', '2' }, 1);
+    }
+    std::remove(path);
+    GhostRun out;
+    bool missing = !loadGhostFile(path, 1, out) && out.frames.empty();
+    SetTraceLogLevel(LOG_WARNING);
+    setSettingsReadOnly(true);   // mode capture : aucun fichier fantome ecrit
+    bool readOnly = !saveGhost(1, rec);
+    setSettingsReadOnly(false);
+    check(good.size() > 40 && accepted == 0 && missing && readOnly, "fichiers absents ou abimes ignores",
+          TextFormat("%d accepte(s) a tort", accepted));
+
+    // 5. ghost<N>.dat va avec le record de settings.cfg (au centieme pres) : sans ce record (settings.cfg
+    // efface ou remplace), fantome perime ignore. Deux derniers emplacements ; un vrai fichier de joueur y
+    // est remis apres le test
+    const int kept = Settings::kMaxSavedLevels - 2, stale = Settings::kMaxSavedLevels - 1;
+    const std::string keptPath = "ghost" + std::to_string(kept) + ".dat", stalePath = "ghost" + std::to_string(stale) + ".dat";
+    const std::vector<unsigned char> keptOld = readAll(keptPath.c_str()), staleOld = readAll(stalePath.c_str());
+    bool written = saveGhostFile(keptPath.c_str(), kept, rec) && saveGhostFile(stalePath.c_str(), stale, rec);
+    settings().bestTime[kept] = std::round(rec.time * 100.f) / 100.f;   // relu de settings.cfg (%.2f)
+    settings().bestTime[stale] = 0.f;
+    SetTraceLogLevel(LOG_ERROR);   // le fantome perime est signale par un avertissement : attendu ici
+    bool keptOk = bestGhost(kept) != nullptr, staleOk = bestGhost(stale) == nullptr;
+    SetTraceLogLevel(LOG_WARNING);
+    std::remove(keptPath.c_str());
+    std::remove(stalePath.c_str());
+    if (!keptOld.empty()) writeAll(keptPath.c_str(), keptOld);
+    if (!staleOld.empty()) writeAll(stalePath.c_str(), staleOld);
+    settings().bestTime[kept] = 0.f;
+    check(written && keptOk && staleOk, "fantome du disque lie au record", TextFormat("garde %d, perime ignore %d", keptOk, staleOk));
+
+    // 6. Fantome d'une ancienne version du niveau (il ne part pas du depart actuel) : ignore au debut du niveau
+    keepGhost(kept, rec);
+    const Vec3 start = rec.frames.front().pos;
+    dropStaleGhost(kept, start);
+    bool sameKept = bestGhost(kept) != nullptr;
+    SetTraceLogLevel(LOG_ERROR);   // avertissement attendu
+    dropStaleGhost(kept, { start.x + 5.f, start.y, start.z });
+    SetTraceLogLevel(LOG_WARNING);
+    bool movedDropped = bestGhost(kept) == nullptr;
+    check(sameKept && movedDropped, "fantome d'un niveau modifie ignore", TextFormat("garde %d, ignore %d", sameKept, movedDropped));
+    return failed;
 }
 }

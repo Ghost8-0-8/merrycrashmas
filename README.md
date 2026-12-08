@@ -25,7 +25,7 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
 
   | Niveau | Bug débloqué | Ce qu'il faut faire |
   |---|---|---|
-  | 0 Premier jour | aucun | apprendre : ramasser, sauter, livrer |
+  | 0 Premier jour | aucun | départ dehors, dans le village (le chrono démarre à l'entrée de l'atelier) ; apprendre : ramasser, sauter, livrer |
   | 1 Le premier plantage | 1 Gravité inversée | cheminée au plafond, mur à franchir par le plafond, pilier où retomber |
   | 2 Fuite de mémoire | 2 Clipping | réserve fermée en bois ; salle suspendue (gravité + clipping) ; bunker en brique au toit en bois, en haut d'un escalier de caisses (clipping pour tomber dedans) |
   | 3 Rennes en double | 3 Rennes dupliqués | gouffre à franchir sur un pont de rennes ; pilier à gravir par un escalier de rennes ; réserve fermée de l'autre côté (clipping) |
@@ -33,13 +33,13 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
   | 5 Désynchronisation | 5 Retour en arrière | cadeaux au fond d'une cave sans sortie : y sauter, prendre un cadeau, revenir 3 s en arrière ; cheminées flottant au-dessus du vide |
   | 6 Hors limites | 6 Monde qui boucle | sortir par un mur pour revenir par l'autre ; tomber dans le gouffre pour retomber du plafond sur un pilier ; noclip + boucle vers un compartiment fermé |
   | 7 Mise à l'échelle | 7 Lutin miniature | conduit au ras du sol ; armoire serveur ouverte en hauteur (rennes + miniature, retour en arrière pour ressortir) ; coin fermé (miniature au plafond) |
-  | 8 Interblocage | 8 Tout se fige | couloir de presses, île balayée par un laser, ascenseur : figer le temps au bon moment |
+  | 8 Interblocage | 8 Tout se fige | couloir de presses, île balayée par un laser, ascenseur, tunnel au tapis roulant trop rapide : figer le temps au bon moment |
 
 - Mode histoire (après le niveau 8) : les 8 bugs sont disponibles, chaque cheminée en demande deux ou trois à la fois, et la surchauffe oblige à les allumer dans le bon ordre.
 
   | Histoire | Ce qu'il faut faire |
   |---|---|
-  | 1 Recette | réserve sans sol (clipping + textures) ; salle suspendue sous le plafond (gravité + clipping) ; bloc sous un trou du plafond (rennes + marche invisible) |
+  | 1 Recette | réserve sans sol (clipping + textures) ; salle suspendue sous le plafond (gravité + clipping) ; bloc sous un trou du plafond (rennes + marche invisible) ; pilier fermé par une cage en bois, sous un trou du plafond (ressort, Espace maintenu, + clipping) |
   | 2 Régression | chambre forte sous un trou du plafond : sortir par le haut, revenir par le sol, dedans (gravité + boucle) ; puits sous une grille (miniature, puis retour en arrière) ; ouverture en hauteur qui boucle dans un compartiment fermé (rennes + boucle) |
   | 3 Montée en charge | conduit derrière un broyeur (figer + miniature) ; salle noire par un conduit sous le plafond, dalle invisible (gravité + miniature + textures) ; salle suspendue dans une halle balayée par des lasers (figer + gravité + clipping) |
   | 4 Mise en production | pare-feu derrière le mur opposé, deux presses (clipping + boucle + figer deux fois) ; grenier en haut d'un escalier de rennes (rennes + miniature + retour en arrière) ; île invisible au-dessus d'un gouffre, cheminée accrochée dessous (gravité + boucle + textures) |
@@ -51,9 +51,14 @@ La difficulté monte en crescendo : chaque niveau exige le nouveau bug, puis des
 - Surchauffe : un bug seul est gratuit, mais chaque bug cumulé fait chauffer le serveur (jauge au-dessus du lutin et dans le panneau). À 100 %, tous les bugs sont coupés et on repart du départ : on jongle entre les bugs au lieu de tout laisser allumé.
 - Tomber dans un trou ou toucher un piège (presse, laser) ramène au départ du niveau et compte un plantage. Chrono écoulé : « Continuer » rend 60 s en gardant les livraisons, ou on réessaie le niveau.
 - Étoiles : jusqu'à 3 par niveau (niveau fini, temps objectif tenu, aucun plantage). Fin de niveau sur un écran bleu avec le bilan ; « Rejouer » pour battre son record. Meilleur temps et étoiles sont sauvegardés et affichés dans « Choisir un niveau ».
+- Fantôme du record : une silhouette dorée rejoue ta meilleure partie du niveau en même temps que toi, avec son temps sous les étoiles. Il est sauvegardé avec le record (pas en mode jury, où il ne vaut que pour la session).
+- Transitions : lancer un niveau, recommencer ou revenir au menu passe par un glitch d'écran et une carte de chargement façon démarrage de serveur (fondu au noir si les flashs sont coupés). Au départ du niveau et après un plantage, le lutin regarde vers la suite du niveau.
 - Indices : après un moment sans livraison (25 s dans le tutoriel, 60 s dans le mode histoire), l'indice de la cheminée la plus proche s'affiche en bas de l'écran ; il est aussi disponible à tout moment dans le menu pause.
+- Ressorts et tapis roulants : un ressort renvoie le lutin en l'air (plus haut si Espace est maintenu), un tapis roulant l'emporte et lui laisse son élan quand il saute. « Tout se fige » arrête les deux.
+- Lutins de l'atelier : dans chaque pièce, un ou deux lutins collègues regardent le lutin et lui parlent dans une bulle quand il s'approche (blagues de serveur et coups de pouce sur le bug du niveau).
+- Fichiers corrompus : un fichier caché par niveau, du niveau 1 à la finale, hors des objectifs, qu'on n'atteint qu'en détournant un bug. Il se ramasse au contact, mais il retourne à sa place en cas de plantage et ne compte qu'une fois le niveau terminé. Affichés en jeu (en bas à gauche), sur l'écran de fin de niveau, dans « Choisir un niveau » (icône par niveau et total) et sur l'écran de victoire, et sauvegardés.
 - La jauge de stabilité suit la progression sur l'ensemble des niveaux.
-- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide, crédits), menu pause (indice, recommencer), paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS, secousses, flashs et clignotements).
+- Menu principal (continuer, nouvelle partie, choix d'un niveau déjà atteint, paramètres, aide, crédits), menu pause (indice, recommencer), paramètres sauvegardés (sensibilité, inversion Y, champ de vision, volumes, plein écran, FPS, éclairage, secousses, flashs et clignotements, fantôme du record).
 - Victoire : bilan de la tournée (étoiles, temps total des records, rang de « Stagiaire » à « Père Noël du code »).
 
 ## Équipe et répartition
@@ -89,11 +94,11 @@ Règle d'or : chacun ne modifie que ses dossiers.
 | Pause (indice, recommencer) | Échap ou P |
 | Plein écran | F11 |
 | Mode jury (soutenance) : tous les niveaux ouverts, F5 termine le niveau, rien n'est sauvegardé | F9 |
-| Menus | flèches / ZQSD ou souris, Entrée pour valider, Échap pour revenir |
+| Menus | flèches / ZQSD ou souris, Entrée ou Espace pour valider, Échap pour revenir |
 
 ## Lancer le jeu
 
-Voir `TECH.md`.
+Voir `TECH.md` (Windows et Linux).
 
 ## Travailler avec Claude
 

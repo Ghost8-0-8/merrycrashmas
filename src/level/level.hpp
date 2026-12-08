@@ -25,6 +25,9 @@ void buildLevel(World& world, int index);
 // Orientation de depart de la camera (radians) pour le niveau construit : le niveau 0 commence
 // dehors, face a l'atelier.
 float spawnYaw();
+// Village (niveau 0) : le lutin est encore dehors, hors de l'atelier (le chrono attend qu'il entre).
+// Toujours false dans les autres niveaux.
+bool outsideWorkshop(const World& world);
 // Neige du village (niveau 0) : le lutin y est-il pose ? Empreinte de botte a `feet`,
 // orientee selon `facing` (radians, 0 = +z), pied gauche (side = 0) ou droit (1).
 bool isOnSnow(const World& world);
@@ -43,18 +46,25 @@ bool isCeilingMounted(const Entity& chimney);
 // Indice du mode histoire pour cette cheminee (affiche si le joueur bloque), nullptr s'il n'y en a pas
 const char* chimneyHint(const Entity& chimney);
 // Mur exterieur (boite entierement au-dela d'une face interieure de la piece en x ou en z) : la camera
-// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe)
+// le traverse et il n'est pas dessine quand elle est derriere (vue en coupe). Jamais au village (niveau 0)
 bool isOuterShell(const World& world, const Entity& e);
 
 // Fait avancer les objets mobiles (sauf si World::frozen) et emporte le lutin pose dessus.
 // Renvoie true si le lutin est ecrase (pousse contre un solide sans aucune place libre).
 bool updateMovers(World& world, float dt);
+// Ressort (sol Kind::Floor) : le lutin vient de se poser sur e, pieds du cote up (1 : dessus, gravite normale ;
+// -1 : dessous, gravite inversee). Renvoie la hauteur du rebond (m), 0 si e n'est pas un ressort qui marche
+// (autre face, World::frozen). Lance l'animation et le son. jumpHeld : Espace tenu, le rebond va plus haut.
+float springBounce(const World& world, const Entity& e, float up, bool jumpHeld);
 // Le lutin touche-t-il un piege ?
 bool touchesHazard(const World& world);
 
 // Planches de sprites du niveau : a charger apres InitWindow, a liberer avant CloseWindow.
 void loadLevel();
 void unloadLevel();
+// Eclairage du monde (reglage "Eclairage", applique par applySettings ; actif par defaut). Coupe : le monde
+// est dessine sans le shader d'eclairage, comme si le pilote l'avait refuse. Appelable avant loadLevel.
+void setWorldLighting(bool on);
 // Dessine toutes les entites (appele dans BeginMode3D). Cadeaux, cheminees et decor sont des sprites.
 void drawLevel(const World& world, const Camera3D& camera);
 // Dessine le cadeau numero `variant` (Entity::model d'un cadeau), pose sur `bottom`.

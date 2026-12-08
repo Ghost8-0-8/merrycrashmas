@@ -36,10 +36,21 @@ void loadPlayer();
 void unloadPlayer();
 // Dessine le lutin (appele dans BeginMode3D), face a la camera.
 void drawPlayer(const World& world, const Camera3D& camera);
-// Silhouette du lutin (au repos, face camera) placee en pos, teintee : apercu d'un glitch (retour en arriere).
+// Pose d'une silhouette ; par defaut : au repos face camera, a la taille et dans le sens du lutin
+struct GhostPose {
+    float up = 0.f;          // 1 a l'endroit, -1 a l'envers (gravite inversee) ; 0 : sens de la gravite actuelle
+    float height = 0.f;      // taille (m) ; 0 : celle du lutin
+    bool turned = false;     // tourne vers facing (planche choisie selon la camera) au lieu de faire face
+    float facing = 0.f;      // radians, comme playerFacing()
+    bool running = false;    // animation de course (si turned)
+    bool airborne = false;   // pose de saut d'apres vy (si turned)
+    float vy = 0.f;          // vitesse vers le haut du lutin (m/s)
+    float clock = 0.f;       // temps des animations (s) (si turned)
+};
+// Silhouette du lutin placee en pos (centre), teintee : apercu d'un glitch (retour en arriere), fantome du record.
 // A appeler dans BeginMode3D apres drawPlayer, en BLEND_ADDITIVE : l'alpha de tint dose la luminosite.
 // Sans textures : boite en fil de fer.
-void drawPlayerGhost(const World& world, Vec3 pos, Color tint);
+void drawPlayerGhost(const World& world, Vec3 pos, Color tint, const GhostPose& pose = {});
 // Le lutin est-il dans un solide (ex. clipping coupe au milieu d'un mur) ?
 bool playerStuck(const World& world);
 // Sort le lutin d'un solide dans lequel il se retrouve (copie de renne, retour en arriere, monde qui boucle) :
@@ -54,3 +65,7 @@ bool canPickup(const World& world);
 bool canDeliver(const World& world);
 // Direction du lutin (radians, memes axes que PlayerInput::camYaw) : recentrer la camera derriere lui
 float playerFacing();
+// Tourne le lutin d'un coup vers yaw (memes axes) : debut de niveau, retour au depart apres un plantage.
+// resetPlayerMotion() ne touche pas a la direction (retour en arriere : le lutin garde son cap).
+void setPlayerFacing(float yaw);
+bool playerGrounded();   // au sol (ou sur une plateforme) au dernier pas

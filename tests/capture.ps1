@@ -1,5 +1,5 @@
 # Capture d'ecran du jeu sans y toucher (outil de dev, mode MCM_CAPTURE de src/main.cpp).
-# Fenetre sans focus, son coupe, settings.cfg intact. Depuis la racine du repo :
+# Fenetre cachee et sans focus, son coupe, settings.cfg intact. Depuis la racine du repo :
 #   powershell -NoProfile -File tests/capture.ps1 -Spec "level=9 t=0.5,2 banner=0" -Out shots/l9
 # Options de -Spec : voir le commentaire de readCapture() dans src/main.cpp.
 param(
